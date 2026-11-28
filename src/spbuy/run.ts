@@ -78,6 +78,8 @@ export interface SpBuyRecord {
   host: string;
   url: string;
   category: string;
+  /** The seller's description of the endpoint (curated.json). */
+  description?: string | null;
   price_usd: number;
   /** Why it was chosen. */
   selection: Target["reason"];
@@ -433,6 +435,7 @@ export async function runSpBuy(opts: SpBuyOptions = {}): Promise<SpBuyRun> {
       host: t.host,
       url: t.url,
       category: t.category,
+      description: t.description,
       price_usd: t.priceUsd,
       selection: t.reason,
       request: req,
