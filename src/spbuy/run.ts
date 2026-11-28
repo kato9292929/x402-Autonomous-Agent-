@@ -55,6 +55,7 @@ export type Verdict =
   | "paid_then_rejected"
   | "paid_not_delivered"
   | "not_settled"
+  | "delivered_unconfirmed"
   | "not_bought";
 
 export const VERDICT_LABELS: Record<Verdict, string> = {
@@ -64,6 +65,7 @@ export const VERDICT_LABELS: Record<Verdict, string> = {
   paid_then_rejected: "受け付けない要求で先に決済した",
   paid_not_delivered: "送金したが届かなかった",
   not_settled: "送金されず届かなかった",
+  delivered_unconfirmed: "届いた・送金は確認中",
   not_bought: "買わなかった",
 };
 
@@ -96,6 +98,12 @@ export interface SpBuyRecord {
   checks: Check[] | null;
   /** When the paid call did not answer 200: the 402's error field and the body's first 300 characters. */
   error_body: string | null;
+  /**
+   * What we signed, kept when the transfer was not found during the run, so a
+   * later run can look for it (settle-search.ts). Not secret: the Base nonce is
+   * an idempotency value, the Solana signatures are public once landed.
+   */
+  payment_ref?: import("./settle-search").SentPayment | null;
   verdict: Verdict;
   verdict_reason: string;
   /** Seller Probe said 説明どおり; this purchase did not get that. */
@@ -115,6 +123,20 @@ export interface SpBuyRun {
   refused: Refusal[];
   /** Targets not called today: cooled down or over the day's budget. */
   notCalled: Array<{ id: string; host: string; url: string; reason: string }>;
+  /** Delivered calls whose transfer was not found during the run (quoted amounts). */
+  pendingUsd?: number;
+  /** Earlier records whose transfer this run found on chain. */
+  reconciled?: Reconciliation[];
+}
+
+/** A transfer found after its run, laid over that run's record when runs are read. */
+export interface Reconciliation {
+  date: string;
+  url: string;
+  at: string;
+  tx: string;
+  network: string;
+  amountUsd: number;
 }
 
 const FRESH = /idempot|request_?key|nonce|request_?id|client_?ref/i;
@@ -214,6 +236,11 @@ export function verdictOf(a: { status: number; tx: string | null; bodyLength: nu
       ? { verdict: "paid_then_rejected", reason: `transfer, then HTTP ${a.status}` }
       : { verdict: "paid_not_delivered", reason: a.status ? `transfer, then HTTP ${a.status}` : `transfer, then ${a.error ?? "no response"}` };
   }
+  // Delivered, but the transfer was not found yet: some sellers answer before
+  // their settlement lands. A later run looks for it again (reconcilePending).
+  if (a.status === 200 && a.bodyLength > 0) {
+    return { verdict: "delivered_unconfirmed", reason: "200 with a body; transfer not found yet" };
+  }
   return { verdict: "not_settled", reason: a.status ? `no transfer; HTTP ${a.status}` : `no transfer; ${a.error ?? "no response"}` };
 }
 
@@ -239,6 +266,68 @@ export async function saveSpBuyRun(run: SpBuyRun): Promise<void> {
   } catch {
     /* best effort */
   }
+}
+
+const RECON_KEY = "spbuy_reconciled";
+const reconFile = () => path.join(process.cwd(), "data", "spbuy", "reconciled.jsonl");
+
+export async function saveReconciliations(list: Reconciliation[]): Promise<void> {
+  if (!list.length) return;
+  if (upstashConfigured()) {
+    try {
+      await upstashCommand(["LPUSH", RECON_KEY, ...list.map((r) => JSON.stringify(r))]);
+      await upstashCommand(["LTRIM", RECON_KEY, 0, 999]);
+    } catch (err) {
+      console.warn(`[SP-BUY] reconciliation save failed: ${String(err)}`);
+    }
+  }
+  try {
+    fs.mkdirSync(path.dirname(reconFile()), { recursive: true });
+    fs.appendFileSync(reconFile(), list.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  } catch {
+    /* best effort */
+  }
+}
+
+export async function loadReconciliations(): Promise<Reconciliation[]> {
+  if (upstashConfigured()) {
+    try {
+      const raw = await upstashCommand<string[]>(["LRANGE", RECON_KEY, 0, 999]);
+      if (Array.isArray(raw)) return raw.map((x) => JSON.parse(x) as Reconciliation);
+    } catch (err) {
+      console.warn(`[SP-BUY] reconciliation load failed: ${String(err)}`);
+    }
+  }
+  try {
+    return fs.readFileSync(reconFile(), "utf-8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Reconciliation);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Looks again for the transfers of earlier delivered-but-unconfirmed calls
+ * (the last `days` runs) and stores what it finds. Runs at the start of each run.
+ */
+export async function reconcilePending(
+  runs: SpBuyRun[],
+  known: Reconciliation[],
+  find: typeof findSettlementOnChain,
+  fetchImpl?: typeof fetch
+): Promise<Reconciliation[]> {
+  const done = new Set(known.map((r) => `${r.date}|${r.url}`));
+  const out: Reconciliation[] = [];
+  for (const run of runs) {
+    for (const r of run.records) {
+      if (r.tx || r.verdict !== "delivered_unconfirmed" || !r.payment_ref) continue;
+      if (done.has(`${run.date}|${r.url}`)) continue;
+      const found = await find(r.payment_ref, { fetchImpl, tries: 1, since: new Date(r.at) }).catch(() => null);
+      if (found) {
+        out.push({ date: run.date, url: r.url, at: r.at, tx: found.tx, network: r.network ?? (r.payment_ref.chain === "base" ? "eip155:8453" : "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"), amountUsd: r.quoted_usd ?? r.price_usd });
+      }
+    }
+  }
+  return out;
 }
 
 export async function loadSpBuyRuns(limit = 14): Promise<SpBuyRun[]> {
@@ -294,6 +383,18 @@ export async function runSpBuy(opts: SpBuyOptions = {}): Promise<SpBuyRun> {
     notCalled: [],
   };
   console.log(`[SP-BUY] ${date}: ${targets.length} targets from ${src.items.length} Seller Probe items (${refused.length} refused), budget $${cap}`);
+
+  // Earlier delivered-but-unconfirmed calls: look for their transfers again.
+  if (write) {
+    try {
+      const found = await reconcilePending(await loadSpBuyRuns(3), await loadReconciliations(), opts.findSettlement ?? findSettlementOnChain, fetchImpl);
+      await saveReconciliations(found);
+      run.reconciled = found;
+      if (found.length) console.log(`[SP-BUY] found ${found.length} earlier transfers on chain`);
+    } catch (err) {
+      console.warn(`[SP-BUY] reconcile failed: ${String(err)}`);
+    }
+  }
 
   let spent = opts.spentToday ?? (write ? await readWeekSpend("spbuy", date) : 0);
   let preferNet: string | undefined;
@@ -405,12 +506,15 @@ export async function runSpBuy(opts: SpBuyOptions = {}): Promise<SpBuyRun> {
     // No settlement header: look for what we signed on chain, as Seller Probe does.
     if (!base.tx) {
       const sent = sentPaymentFromHeader(client.lastPaymentHeader?.() ?? null, client.solanaAddress);
-      const found = sent ? await (opts.findSettlement ?? findSettlementOnChain)(sent, { fetchImpl }) : null;
+      const found = sent ? await (opts.findSettlement ?? findSettlementOnChain)(sent, { fetchImpl, since: new Date(started) }) : null;
       if (found) {
         base.tx = found.tx;
         base.tx_source = found.source;
         base.network = pf.network;
         base.amount_usd = pf.quoted;
+      } else if (sent) {
+        base.payment_ref = sent;
+        base.network = pf.network;
       }
     }
     base.http_status = status || null;
@@ -419,6 +523,10 @@ export async function runSpBuy(opts: SpBuyOptions = {}): Promise<SpBuyRun> {
       spent += base.amount_usd ?? pf.quoted;
       run.spentUsd += base.amount_usd ?? pf.quoted;
       if (write) await recordWeekSpend("spbuy", base.amount_usd ?? pf.quoted, { target: t.host, path: new URL(t.url).pathname }, date);
+    } else if (status === 200 && body.length && base.payment_ref) {
+      // Delivered and signed for: counted against the day's budget as pending.
+      spent += pf.quoted;
+      run.pendingUsd = (run.pendingUsd ?? 0) + pf.quoted;
     }
     if (status === 200 && body.length) {
       base.checks = contentChecks({
@@ -443,7 +551,13 @@ export async function runSpBuy(opts: SpBuyOptions = {}): Promise<SpBuyRun> {
 
     // Fold into the cooldown: content counts as live; a paid body without it as a fallback day.
     if (write) {
-      const outcome = v.verdict === "as_described" ? "live" : v.verdict === "not_as_described" ? "fallback" : "error";
+      const contentOk = !!base.checks && !base.checks.some((c) => c.result === "fail");
+      const outcome =
+        v.verdict === "as_described" || (v.verdict === "delivered_unconfirmed" && contentOk)
+          ? "live"
+          : v.verdict === "not_as_described" || v.verdict === "delivered_unconfirmed"
+            ? "fallback"
+            : "error";
       const ns = nextState(cd, date, outcome, plan.probe);
       if (outcome === "fallback") ns.lastReason = v.reason.slice(0, 160);
       await saveCooldown(ns);

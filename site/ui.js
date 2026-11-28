@@ -431,6 +431,12 @@ async function spBuySection() {
           (good ? '' : reason(fails.length ? fails.join(' / ') : tr(r.verdict_reason))),
       });
     }).join('');
+    const pend = recs.filter((r) => r.verdict === 'delivered_unconfirmed');
+    const pendUsd = pend.reduce((a, r) => a + (r.quoted_usd || 0), 0).toFixed(3);
+    const pendingNote = pend.length
+      ? note(L(`送金を確認中 ${pend.length} 件($${pendUsd}): 届いたが、送金がまだチェーンで見つかっていない。次の実行でもう一度探す。`,
+          `${pend.length} delivered, transfer being confirmed ($${pendUsd}): not yet found on chain; the next run looks again.`))
+      : '';
     const nc = run.notCalled || [];
     const skipped = nc.length
       ? note(L(`今日は買わなかった ${nc.length} 件: `, `Not bought today (${nc.length}): `) + `${esc(nc.slice(0, 3).map((n) => `${n.host} (${tr(n.reason)})`).join(L('、', ', ')))}${nc.length > 3 ? L(' ほか', ' and more') : ''}`)
@@ -438,7 +444,7 @@ async function spBuySection() {
     return {
       stats: [[String(paid.length), 'Bought'], [String(ops.size), 'Operators'], [`${ok.length}/${paid.length}`, 'Content OK'], [money(run.spentUsd), 'USDC']],
       when: run.date,
-      html: group(L(`毎朝 · Seller Probe 連動 · ${run.date}`, `Daily · driven by Seller Probe · ${run.date}`)) + rows + skipped +
+      html: group(L(`毎朝 · Seller Probe 連動 · ${run.date}`, `Daily · driven by Seller Probe · ${run.date}`)) + rows + pendingNote + skipped +
         note(L(`Seller Probe が直近 14 日に「説明どおり」と判定した外部エンドポイントを、その判定のときと同じ要求で毎朝 1 回ずつ買う(1 回 $0.01 以下、1 日 $${Number(run.dailyCapUsd).toFixed(2)} まで、1 事業者 2 本まで)。中身の判定は Seller Probe と同じ 5 つの確認。`,
           `External endpoints that Seller Probe judged "as described" in the last 14 days, bought once every morning with the same request Seller Probe used (≤ $0.01 a call, ≤ $${Number(run.dailyCapUsd).toFixed(2)} a day, ≤ 2 per operator). The content is judged with Seller Probe's five checks.`)),
     };

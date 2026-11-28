@@ -20,7 +20,15 @@ const BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 /** keccak256("AuthorizationUsed(address,bytes32)") */
 const AUTHORIZATION_USED = "0x98de503528ee59b575ef0c0a2576a82497bfc029a5685b209e9ec333479b10a5";
 
-export const baseRpc = () => process.env.BASE_RPC_URL ?? "https://mainnet.base.org";
+/**
+ * Base RPCs tried in order. mainnet.base.org refuses eth_getLogs under load
+ * ("request limit reached"), which is why every Base search in production
+ * came back empty from 11-17 to 11-28; a second public RPC follows it.
+ */
+export const baseRpcs = () =>
+  [process.env.BASE_RPC_URL, "https://base-rpc.publicnode.com", "https://mainnet.base.org"].filter(
+    (u, i, a): u is string => !!u && a.indexOf(u) === i
+  );
 export const solanaRpc = () => process.env.SOLANA_RPC_URL ?? "https://api.mainnet-beta.solana.com";
 
 export type SentPayment =
@@ -79,31 +87,67 @@ async function rpc(url: string, method: string, params: unknown[], fetchImpl: ty
   return j.result;
 }
 
+/** The first RPC in the list that answers. */
+async function rpcAny(urls: string[], method: string, params: unknown[], f: typeof fetch): Promise<any> {
+  let last: unknown;
+  for (const u of urls) {
+    try {
+      return await rpc(u, method, params, f);
+    } catch (err) {
+      last = err;
+    }
+  }
+  throw last instanceof Error ? last : new Error(String(last));
+}
+
 const pad32 = (hex: string) => "0x" + hex.replace(/^0x/, "").toLowerCase().padStart(64, "0");
 
-/** The landed transaction for what we signed, or null when none is found. */
+/**
+ * The Base block at or just before a time, estimated from the chain's own
+ * recent rate. Blocks are not 2 s apart any more (0.2 s in 11-2026), so a
+ * window given in blocks silently shrank tenfold; windows are given in time.
+ */
+async function baseBlockAt(sec: number, urls: string[], f: typeof fetch): Promise<number> {
+  const head = parseInt(await rpcAny(urls, "eth_blockNumber", [], f), 16);
+  const ts = async (b: number) => parseInt((await rpcAny(urls, "eth_getBlockByNumber", ["0x" + b.toString(16), false], f)).timestamp, 16);
+  const headTs = await ts(head);
+  const back = 10_000;
+  const rate = (headTs - (await ts(head - back))) / back; // seconds per block
+  return Math.max(0, Math.min(head, head - Math.ceil((headTs - sec) / Math.max(rate, 0.01))));
+}
+
+/**
+ * The landed transaction for what we signed, or null when none is found.
+ * `since` is when the payment was sent (default: 15 minutes ago); the search
+ * covers from then to now, in chunks a public RPC accepts.
+ */
 export async function findSettlement(
   sent: SentPayment,
-  opts: { fetchImpl?: typeof fetch; tries?: number; waitMs?: number; lookbackBlocks?: number } = {}
+  opts: { fetchImpl?: typeof fetch; tries?: number; waitMs?: number; since?: Date; urls?: string[] } = {}
 ): Promise<{ tx: string; source: "onchain_search" } | null> {
   const f = opts.fetchImpl ?? fetch;
   const tries = opts.tries ?? 4;
+  const since = Math.floor((opts.since?.getTime() ?? Date.now() - 15 * 60_000) / 1000) - 60;
   for (let t = 0; t < tries; t++) {
     try {
       if (sent.chain === "base") {
-        const head = parseInt(await rpc(baseRpc(), "eth_blockNumber", [], f), 16);
-        const logs: any[] = await rpc(
-          baseRpc(),
-          "eth_getLogs",
-          [{ address: BASE_USDC, fromBlock: "0x" + Math.max(0, head - (opts.lookbackBlocks ?? 900)).toString(16), toBlock: "latest", topics: [AUTHORIZATION_USED, pad32(sent.from), pad32(sent.nonce)] }],
-          f
-        );
-        if (logs.length) return { tx: logs[0].transactionHash, source: "onchain_search" };
+        const urls = opts.urls ?? baseRpcs();
+        const head = parseInt(await rpcAny(urls, "eth_blockNumber", [], f), 16);
+        const from = await baseBlockAt(since, urls, f);
+        for (let b = from; b <= head; b += 9_000) {
+          const logs: any[] = await rpcAny(
+            urls,
+            "eth_getLogs",
+            [{ address: BASE_USDC, fromBlock: "0x" + b.toString(16), toBlock: "0x" + Math.min(head, b + 8_999).toString(16), topics: [AUTHORIZATION_USED, pad32(sent.from), pad32(sent.nonce)] }],
+            f
+          );
+          if (logs.length) return { tx: logs[0].transactionHash, source: "onchain_search" };
+        }
       } else if (sent.payer && sent.signatures.length) {
-        const sigs: any[] = await rpc(solanaRpc(), "getSignaturesForAddress", [sent.payer, { limit: 20 }], f);
+        const sigs: any[] = await rpc(solanaRpc(), "getSignaturesForAddress", [sent.payer, { limit: 100 }], f);
         const ours = new Set(sent.signatures);
         for (const s of sigs) {
-          if (s.err) continue;
+          if (s.err || (s.blockTime && s.blockTime < since)) continue;
           const tx = await rpc(solanaRpc(), "getTransaction", [s.signature, { encoding: "json", maxSupportedTransactionVersion: 0 }], f);
           if ((tx?.transaction?.signatures ?? []).some((x: string) => ours.has(x))) return { tx: s.signature, source: "onchain_search" };
         }

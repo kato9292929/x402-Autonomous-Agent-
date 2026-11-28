@@ -157,5 +157,6 @@ export const VERDICT_EN = {
   paid_then_rejected: 'Paid, then the request was refused',
   paid_not_delivered: 'Paid, nothing delivered',
   not_settled: 'No transfer, nothing delivered',
+  delivered_unconfirmed: 'Delivered; transfer being confirmed',
   not_bought: 'Not bought',
 };
