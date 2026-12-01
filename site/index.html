@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ja">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -20,9 +20,10 @@
   <div class="crt" aria-hidden="true"></div>
 
   <header class="nav" id="nav">
-    <a class="nav__brand" href="#top">
+    <a class="nav__brand" href="#top" aria-label="x402 Autonomous Agent">
       <span class="nav__mark" aria-hidden="true"></span>
-      <span class="holo-sm">x402 AA</span>
+      <span class="brand__x holo-sm" aria-hidden="true">x402</span>
+      <span class="brand__stack" aria-hidden="true"><span>Autonomous</span><span>Agent</span></span>
     </a>
     <nav class="nav__links" aria-label="Sections">
       <a href="#paid">Paid APIs</a>
@@ -32,9 +33,6 @@
       <a href="#edinet">EDINET</a>
     </nav>
     <div class="nav__right">
-      <button class="nav__btn nav__lang" id="lang-toggle" type="button"
-              data-ja="EN" data-en="日本語" data-ja-title="Switch to English" data-en-title="日本語に切り替え"
-              data-ja-aria="Switch to English" data-en-aria="日本語に切り替え">EN</button>
       <button class="nav__btn nav__cta" type="button" id="endpoints-open" aria-expanded="false" aria-controls="endpoints">
         <span>Endpoints</span>
         <svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"

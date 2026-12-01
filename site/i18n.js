@@ -1,9 +1,9 @@
 /**
  * Japanese / English for aa.x402jp.com.
  *
- * Language: ?lang=ja|en, else the last choice (localStorage), else the
- * browser's language (Japanese for ja-*, English otherwise). The toggle in the
- * nav stores the choice and reloads.
+ * The site is served in English only (overseas sales use it). The Japanese
+ * strings and detect() are kept so a toggle can be brought back by making
+ * LANG = detect() again.
  *
  *   L('日本語', 'English')  picks the string for the current language.
  *   tr(text)               English for the Japanese the server writes into
@@ -29,7 +29,7 @@ function detect() {
   return /^ja\b/i.test(navigator.language || '') ? 'ja' : 'en';
 }
 
-export const LANG = detect();
+export const LANG = 'en';
 export const L = (ja, en) => (LANG === 'ja' ? ja : en);
 /** Locale for numbers and dates. */
 export const LOCALE = LANG === 'ja' ? 'ja-JP' : 'en-US';

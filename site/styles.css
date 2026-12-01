@@ -107,7 +107,15 @@ code, .mono { font-family: var(--mono); }
   border-bottom-color: var(--line);
 }
 @media (min-width: 768px) { .nav { padding: 0 40px; } }
-.nav__brand { display: flex; align-items: center; gap: 0.6rem; text-decoration: none; font-weight: 500; font-size: 1.05rem; letter-spacing: -0.01em; }
+.nav__brand { display: flex; align-items: center; gap: 0.55rem; text-decoration: none; }
+/* Lockup: "x402", then "Autonomous / Agent" stacked to the height of the digits. */
+.brand__x { font-size: 1.6rem; line-height: 1; font-weight: 500; letter-spacing: -0.03em; }
+.brand__stack {
+  display: flex; flex-direction: column; justify-content: space-between;
+  height: 1.2rem; margin-top: 0.1rem;
+  font-size: 0.56rem; line-height: 1; font-weight: 500; letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--muted);
+}
 .nav__mark {
   width: 9px; height: 9px; border-radius: 2px; background: var(--cyan);
   box-shadow: 0 0 10px var(--cyan-glow), 0 0 2px #fff;
