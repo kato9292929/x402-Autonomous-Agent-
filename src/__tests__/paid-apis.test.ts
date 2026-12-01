@@ -27,6 +27,7 @@ test("one row per endpoint, days counted, latest tx kept, unpaid and old records
   assert.equal(a.method, "POST");
   assert.equal(a.chain, "base");
   assert.equal(a.paidCount, 2);
+  assert.equal(a.spentUsd, 0.014);
   assert.equal(a.lastTx, "0xbbb");
   assert.equal(a.label, "Web search.");
   assert.equal(a.contentOk, true);

@@ -1,4 +1,4 @@
-/** Menu, endpoints overlay, and the live "latest run" card. */
+/** Paid APIs, hero figures, the live record panels, menu and endpoints overlay. */
 import { L, tr, LOCALE, LANG, setLang, applyStatic, MXE_FN_EN, STAGE_EN, VERDICT_EN } from './i18n.js';
 
 applyStatic();
@@ -618,6 +618,139 @@ async function loadMxe() {
   } catch (e) { list.innerHTML = empty(`Could not load (${e})`); }
 }
 loadMxe();
+
+/* ── Paid APIs + hero figures ──────────────────────────────────────────────
+   Every endpoint the agent paid for in the last 7 days (/api/paid-apis), one
+   row per endpoint, split by chain. Third-party sellers and our own x402jp
+   services are shown on separate tabs and summed apart, so the list cannot be
+   read as external demand where it is not. */
+const paid = { data: null, scope: 'third' };
+const trimUsd = (n) => '$' + String(+Number(n || 0).toFixed(6));
+const shortAddr = (a) => (a ? a.slice(0, 6) + '…' + a.slice(-4) : '');
+const addrUrl = (chain, a) => (chain === 'solana' ? 'https://solscan.io/account/' + a : 'https://basescan.org/address/' + a);
+
+function freqOf(a, days) {
+  if (a.via === 'weekly-sweep') return L(`毎週 · ${a.sweepCount}社`, `weekly · ${a.sweepCount} companies`);
+  if (a.via === 'weekly-probe') return L('毎週', 'weekly');
+  return L(`毎朝 ${a.paidCount}/${days}日`, `daily · ${a.paidCount}/${days} days`);
+}
+
+/** One card per operator; its endpoints listed inside. */
+function opCard(op, xs, days) {
+  const chains = [...new Set(xs.map((a) => (a.chain === 'solana' ? 'Solana' : 'Base')))];
+  const hosts = [...new Set(xs.map((a) => a.host))];
+  const cat = [...new Set(xs.map((a) => a.category).filter(Boolean))][0];
+  const spent = xs.reduce((s, a) => s + (a.spentUsd || 0), 0);
+  const eps = xs.map((a) => {
+    const meta = [trimUsd(a.priceUsd), freqOf(a, days), L(`7日 ${money(a.spentUsd)}`, `7d ${money(a.spentUsd)}`)];
+    const tags = [
+      a.contentOk === false && `<span class="tag tag--bad">${L('中身なし', 'empty')}</span>`,
+      a.via === 'weekly-probe' && `<span class="tag">${L('週次プローブ', 'weekly probe')}</span>`,
+    ].filter(Boolean).join('');
+    return `
+      <li class="opep">
+        <div class="opep__line">
+          <code class="opep__path"><b>${esc(a.method)}</b>${hosts.length > 1 ? esc(a.host) : ''}${esc(a.path)}</code>
+          <a class="paidchip" href="${txUrl(a.lastTx)}" target="_blank" rel="noopener" title="${esc(L('直近の送金', 'Latest transfer'))} ${esc(a.lastPaidAt.slice(0, 10))}">Paid ↗</a>
+        </div>
+        ${a.label ? `<div class="opep__what">${esc(a.label)}</div>` : ''}
+        <div class="opep__meta">${meta.map((m) => `<span>${esc(m)}</span>`).join('')}${tags}</div>
+      </li>`;
+  }).join('');
+  return `
+    <article class="opcard">
+      <div class="opcard__head">
+        <h3 class="opcard__name">${esc(op)}</h3>
+        <span class="opcard__chains">${chains.map((c) => `<span class="tag">${c}</span>`).join('')}</span>
+      </div>
+      <div class="opcard__host">${esc([hosts.length === 1 ? hosts[0] : L(`${hosts.length} ホスト`, `${hosts.length} hosts`), cat].filter(Boolean).join(' · '))}<span class="opcard__sum">${money(spent)}</span></div>
+      <ul class="opcard__eps">${eps}</ul>
+    </article>`;
+}
+
+function renderPaid() {
+  const box = document.getElementById('paid-cols');
+  const d = paid.data;
+  if (!box || !d) return;
+  const rows = d.apis.filter((a) => (paid.scope === 'ours' ? a.ours : !a.ours));
+  const sum = (xs) => xs.reduce((s, a) => s + (a.spentUsd || 0), 0);
+  const byOp = new Map();
+  for (const a of rows) byOp.set(a.operator, [...(byOp.get(a.operator) || []), a]);
+  document.getElementById('paid-sum').textContent =
+    L(`${rows.length} API · ${byOp.size} 事業者 · 7日 ${money(sum(rows))}`, `${rows.length} APIs · ${byOp.size} operators · ${money(sum(rows))} in 7 days`);
+  if (!rows.length) { box.innerHTML = `<p class="empty">${esc(L('この期間の支払いはない。', 'No payments in this window.'))}</p>`; return; }
+  box.innerHTML = [...byOp].map(([op, xs]) => opCard(op, xs, d.days)).join('');
+}
+
+async function loadPaid() {
+  try {
+    const res = await fetch('/api/paid-apis?days=7');
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const d = await res.json();
+    paid.data = d;
+    const third = d.apis.filter((a) => !a.ours);
+    const ours = d.apis.filter((a) => a.ours);
+    const sum = (xs) => xs.reduce((s, a) => s + (a.spentUsd || 0), 0);
+    const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    set('tab-third-n', String(third.length));
+    set('tab-ours-n', String(ours.length));
+    set('kpi-apis', String(d.apis.length));
+    set('kpi-apis-sub', L(`他社 ${third.length} · 自社 ${ours.length}`, `${third.length} third-party · ${ours.length} own`));
+    set('kpi-ops', String(new Set(third.map((a) => a.operator)).size));
+    set('kpi-ops-sub', L(`Base ${third.filter((a) => a.chain !== 'solana').length} 本 · Solana ${third.filter((a) => a.chain === 'solana').length} 本`,
+      `Base ${third.filter((a) => a.chain !== 'solana').length} · Solana ${third.filter((a) => a.chain === 'solana').length} endpoints`));
+    set('kpi-third', money(sum(third)));
+    set('kpi-third-sub', L(`1日あたり ${money(sum(third) / d.days)}`, `${money(sum(third) / d.days)} a day`));
+    set('kpi-own', money(sum(ours)));
+    set('kpi-own-sub', L(`${ours.length} API · x402jp`, `${ours.length} APIs · x402jp`));
+    const w = d.wallets || {};
+    const wl = document.getElementById('paid-wallets');
+    if (wl) wl.innerHTML = L('支払い元（Circle）: ', 'Paid from (Circle): ') + [
+      w.base && `Base <a class="settle__tx" href="${addrUrl('base', w.base)}" target="_blank" rel="noopener">${esc(shortAddr(w.base))}</a>`,
+      w.solana && `Solana <a class="settle__tx" href="${addrUrl('solana', w.solana)}" target="_blank" rel="noopener">${esc(shortAddr(w.solana))}</a>`,
+    ].filter(Boolean).join(' · ');
+    const note = document.getElementById('paid-note');
+    if (note) note.textContent = L(
+      `${d.since.slice(0, 10)} 以降。「7日」はその期間の支払い額の合計。「中身なし」は Seller Probe と同じ 5 つの確認に外れたもので、データとして使えるかまでは見ていない（毎週の分は判定していない）。外部の集計で x402 の実需を数えるときは、このエージェントのウォレット${w.base ? `（Base ${shortAddr(w.base)}` : ''}${w.solana ? `・Solana ${shortAddr(w.solana)}）` : w.base ? '）' : ''}を除いてください。`,
+      `Since ${d.since.slice(0, 10)}. “7d” is the sum paid in the window. “empty” failed Seller Probe's five checks; whether the data is useful is not judged (weekly rows are not judged). When counting real x402 demand from outside aggregates, leave out this agent's wallets${w.base ? ` (Base ${shortAddr(w.base)}` : ''}${w.solana ? `, Solana ${shortAddr(w.solana)})` : w.base ? ')' : ''}.`);
+    renderPaid();
+  } catch (e) {
+    const box = document.getElementById('paid-cols');
+    if (box) box.innerHTML = `<p class="empty">${esc(L(`読み込めなかった (${e})`, `Could not load (${e})`))}</p>`;
+  }
+}
+document.querySelectorAll('#paid-tabs .tab').forEach((t) => t.addEventListener('click', () => {
+  paid.scope = t.dataset.scope;
+  document.querySelectorAll('#paid-tabs .tab').forEach((x) => {
+    const on = x === t;
+    x.classList.toggle('is-on', on);
+    x.setAttribute('aria-selected', String(on));
+  });
+  renderPaid();
+}));
+loadPaid();
+
+/* ── Scroll: solid nav, active section, reveal ──────────────────────────── */
+const nav = document.getElementById('nav');
+const onScroll = () => nav?.classList.toggle('is-solid', window.scrollY > 24);
+window.addEventListener('scroll', onScroll, { passive: true });
+onScroll();
+
+const reveals = document.querySelectorAll('.reveal');
+if ('IntersectionObserver' in window) {
+  const io = new IntersectionObserver((entries) => entries.forEach((en) => {
+    if (en.isIntersecting) { en.target.classList.add('is-in'); io.unobserve(en.target); }
+  }), { rootMargin: '0px 0px -8% 0px' });
+  reveals.forEach((el) => io.observe(el));
+  const navLinks = [...document.querySelectorAll('.nav__links a')];
+  const spy = new IntersectionObserver((entries) => entries.forEach((en) => {
+    if (!en.isIntersecting) return;
+    navLinks.forEach((a) => a.classList.toggle('is-active', a.getAttribute('href') === '#' + en.target.id));
+  }), { rootMargin: '-45% 0px -50% 0px' });
+  document.querySelectorAll('main .sec').forEach((s) => spy.observe(s));
+} else {
+  reveals.forEach((el) => el.classList.add('is-in'));
+}
 
 /* ── Menu ───────────────────────────────────────────────────────────────── */
 const menu = document.getElementById('menu');

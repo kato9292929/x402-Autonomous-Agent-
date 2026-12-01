@@ -39,6 +39,8 @@ export interface PaidApi {
   ours: boolean;
   /** Days (or weeks, for weekly paths) in the window with a payment. */
   paidCount: number;
+  /** Sum of every payment to it in the window, USDC. */
+  spentUsd: number;
   lastPaidAt: string;
   lastTx: string;
   /** Latest content verdict: true = had content / as described, false = not, null = not judged. */
@@ -96,17 +98,19 @@ export function buildPaidApis(input: {
   const days = input.days ?? 7;
   const since = new Date(now.getTime() - days * 86_400_000).toISOString();
   const byKey = new Map<string, PaidApi & { _days: Set<string> }>();
+  const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
   const day = (at: string) => new Date(Date.parse(at) + 9 * 3_600_000).toISOString().slice(0, 10);
 
-  const add = (r: Omit<PaidApi, "paidCount"> & { at: string }) => {
+  const add = (r: Omit<PaidApi, "paidCount" | "spentUsd"> & { at: string; amountUsd?: number }) => {
     if (r.at < since) return;
     const key = `${r.host}|${r.method}|${r.path}`;
     const cur = byKey.get(key);
     if (!cur) {
-      const { at, ...rest } = r;
-      byKey.set(key, { ...rest, paidCount: 1, _days: new Set([day(at)]) });
+      const { at, amountUsd, ...rest } = r;
+      byKey.set(key, { ...rest, paidCount: 1, spentUsd: round6(amountUsd ?? r.priceUsd), _days: new Set([day(at)]) });
       return;
     }
+    cur.spentUsd = round6(cur.spentUsd + (r.amountUsd ?? r.priceUsd));
     cur._days.add(day(r.at));
     cur.paidCount = cur._days.size;
     if (r.at >= cur.lastPaidAt) {
@@ -210,6 +214,7 @@ export function buildPaidApis(input: {
       lastTx: s.sampleTx,
       contentOk: c ? c.missing === 0 : null,
       sweepCount: s.settlements,
+      amountUsd: s.totalUsdc,
       at: s.at,
     });
   }
