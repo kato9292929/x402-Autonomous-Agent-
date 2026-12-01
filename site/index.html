@@ -1,160 +1,223 @@
 <!DOCTYPE html>
-<html lang="ja">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>x402 Autonomous Agent</title>
+  <meta name="description" content="An agent with an on-chain identity that buys the data it needs, one call at a time, and settles every call in USDC." />
+  <meta name="theme-color" content="#0e0f12" />
   <link rel="icon" href="/favicon.ico" sizes="48x48" />
   <link rel="icon" type="image/png" href="/favicon-32.png" sizes="32x32" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://db.onlinewebfonts.com/c/0e6de1ec911a2e267ff136bbdd384a44?family=Helvetica+Neue+Light" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+JP:wght@300;400;500&display=swap" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
 
-  <!-- Background: full-bleed, untinted. No crossorigin — the host sends no CORS
-       headers and the attribute would break loading. -->
-  <video id="bg-video" class="bg-video" aria-hidden="true"
-         autoplay muted loop playsinline preload="auto"
-         src="https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260816_125506_3a597378-ec85-4ebd-bd22-03b45508ac62.mp4"></video>
+  <!-- Page-wide CRT scanlines and grain; decorative only. -->
+  <div class="crt" aria-hidden="true"></div>
 
-  <main class="hero">
-
-    <div class="rule rule--left" aria-hidden="true">
-      <span class="rule__seg rule__seg--end"></span>
-      <span class="rule__plus">+</span>
-      <span class="rule__seg rule__seg--mid"></span>
-      <span class="rule__plus">+</span>
-      <span class="rule__seg rule__seg--end"></span>
-    </div>
-    <div class="rule rule--right" aria-hidden="true">
-      <span class="rule__seg rule__seg--end"></span>
-      <span class="rule__plus">+</span>
-      <span class="rule__seg rule__seg--mid"></span>
-      <span class="rule__plus">+</span>
-      <span class="rule__seg rule__seg--end"></span>
-    </div>
-
-    <nav class="nav">
-      <button class="nav__item" id="menu-open" type="button" aria-expanded="false" aria-controls="menu">
-        <svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-             stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <line x1="4" y1="6" x2="20" y2="6" />
-          <line x1="4" y1="12" x2="20" y2="12" />
-          <line x1="4" y1="18" x2="20" y2="18" />
-        </svg>
-        <span class="nav__label nav__label--menu">Menu</span>
-      </button>
-
-      <div class="nav__right">
-        <button class="nav__item nav__lang" id="lang-toggle" type="button"
-                data-ja="EN" data-en="日本語" data-ja-title="Switch to English" data-en-title="日本語に切り替え"
-                data-ja-aria="Switch to English" data-en-aria="日本語に切り替え">EN</button>
-        <button class="chamfer chamfer--nav" type="button" id="endpoints-open"
-                aria-expanded="false" aria-controls="endpoints">
-          <span class="chamfer__glass" aria-hidden="true"></span>
-          <svg class="chamfer__outline" viewBox="0 0 260 48" preserveAspectRatio="none" aria-hidden="true">
-            <polygon points="14,0 260,0 260,34 246,48 0,48 0,14"
-                     fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" />
-          </svg>
-          <span class="chamfer__label">View endpoints</span>
-          <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-               stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M5 12h14" /><path d="m12 5 7 7-7 7" />
-          </svg>
-        </button>
-
-        <a class="nav__item" href="https://x402jp.com" target="_blank" rel="noopener">
-          <span class="nav__dot" aria-hidden="true"></span>
-          <span class="nav__label">x402 Inc.</span>
-        </a>
-      </div>
+  <header class="nav" id="nav">
+    <a class="nav__brand" href="#top" aria-label="x402 Autonomous Agent">
+      <span class="nav__mark" aria-hidden="true"></span>
+      <span class="brand__x holo-sm" aria-hidden="true">x402</span>
+      <span class="brand__stack" aria-hidden="true"><span>Autonomous</span><span>Agent</span></span>
+    </a>
+    <nav class="nav__links" aria-label="Sections">
+      <a href="#paid">Paid APIs</a>
+      <a href="#external" data-ja="外部の購入" data-en="External">External</a>
+      <a href="#run" data-ja="毎朝の実行" data-en="Daily run">Daily run</a>
+      <a href="#mxe">Arcium MXE</a>
+      <a href="#edinet">EDINET</a>
     </nav>
+    <div class="nav__right">
+      <button class="nav__btn nav__cta" type="button" id="endpoints-open" aria-expanded="false" aria-controls="endpoints">
+        <span>Endpoints</span>
+        <svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M5 12h14" /><path d="m12 5 7 7-7 7" />
+        </svg>
+      </button>
+      <button class="nav__btn nav__menu" id="menu-open" type="button" aria-expanded="false" aria-controls="menu" aria-label="Menu">
+        <svg class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+          <line x1="4" y1="7" x2="20" y2="7" /><line x1="4" y1="12" x2="20" y2="12" /><line x1="4" y1="17" x2="20" y2="17" />
+        </svg>
+      </button>
+    </div>
+  </header>
 
-    <!-- Single screen: the copy at the top left, and four cards along the
-         bottom — three weekly/experimental runs from the bottom-left corner and
-         "Latest run" on the right. Every record is inside its card; each list
-         scrolls within its card, never the page. -->
-    <div class="hero-bottom">
+  <main id="top">
 
-      <div class="lede">
-        <h1 class="lede__title">x402<br />Autonomous Agent</h1>
-        <p class="lede__body"
-           data-ja="オンチェーンの ID を持つエージェントが、必要なデータを 1 コールずつ買い、そのたびに USDC で決済します。"
-           data-en="An agent with an on-chain identity that buys the data it needs, one call at a time, and settles every call in USDC.">
-          An agent with an on-chain identity that buys the data it needs, one
-          call at a time, and settles every call in USDC.
+    <!-- ── Hero: the name, one sentence, and four figures. Nothing else. ── -->
+    <section class="hero">
+      <div class="hero__grid" aria-hidden="true"></div>
+      <div class="hero__glow" aria-hidden="true"></div>
+
+      <div class="wrap hero__inner">
+        <p class="hero__id mono">ERC-8004 · agentId 55560 (Base) · 845265 (Arc)</p>
+        <h1 class="hero__title glow rise">
+          <span class="holo flicker">x402</span>
+          <span class="holo">Autonomous Agent</span>
+        </h1>
+        <p class="hero__lead rise rise--2"
+           data-ja="オンチェーンの ID を持つエージェントが、必要なデータを 1 コールずつ買い、そのたびに USDC で決済します。人の承認なしに、毎朝決まった時刻に。"
+           data-en="An agent with an on-chain identity that buys the data it needs, one call at a time, and settles every call in USDC. No human approval; every morning, on schedule.">
+          An agent with an on-chain identity that buys the data it needs, one call at a time, and settles every call in USDC.
         </p>
+        <p class="hero__via mono rise rise--3">&gt; Circle wallets × Base / Solana × x402</p>
+
+        <div class="hero__actions rise rise--3">
+          <a class="btn btn--solid" href="#paid">
+            <span data-ja="払った API を見る" data-en="See what it paid for">See what it paid for</span>
+            <svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14" /><path d="m19 12-7 7-7-7" /></svg>
+          </a>
+          <button class="btn btn--ghost" type="button" data-open-endpoints>
+            <span data-ja="エンドポイント一覧" data-en="Endpoint catalog">Endpoint catalog</span>
+          </button>
+        </div>
       </div>
 
-      <section class="card card--panel" id="panel-probe" aria-label="External x402">
-        <div class="card__frost" aria-hidden="true"></div>
-        <div class="card__head">
-          <h2 class="card__title">External x402</h2>
-          <span class="card__index" id="probe-when">—</span>
+      <div class="wrap">
+        <dl class="kpis rise rise--4" id="kpis">
+          <div class="kpi"><dt data-ja="払った API · 7日" data-en="APIs paid · 7 days">APIs paid · 7 days</dt><dd id="kpi-apis">—</dd><span class="kpi__sub" id="kpi-apis-sub"></span></div>
+          <div class="kpi"><dt data-ja="他社の事業者" data-en="Third-party operators">Third-party operators</dt><dd id="kpi-ops">—</dd><span class="kpi__sub" id="kpi-ops-sub"></span></div>
+          <div class="kpi"><dt data-ja="他社への支払い · 7日" data-en="Paid to third parties · 7 days">Paid to third parties · 7 days</dt><dd id="kpi-third">—</dd><span class="kpi__sub" id="kpi-third-sub"></span></div>
+          <div class="kpi"><dt data-ja="自社への支払い · 7日" data-en="Paid to our own APIs · 7 days">Paid to our own APIs · 7 days</dt><dd id="kpi-own">—</dd><span class="kpi__sub" id="kpi-own-sub"></span></div>
+        </dl>
+      </div>
+    </section>
+
+    <!-- ── Paid APIs ─────────────────────────────────────────────────────── -->
+    <section class="sec reveal" id="paid" aria-labelledby="paid-title">
+      <div class="wrap">
+        <p class="eyebrow" data-ja="PAID BY THIS AGENT · 直近 7 日" data-en="PAID BY THIS AGENT · LAST 7 DAYS">PAID BY THIS AGENT · LAST 7 DAYS</p>
+        <h2 class="h2 holo" id="paid-title" data-ja="AA が実際に払った API。" data-en="APIs this agent has actually paid for.">APIs this agent has actually paid for.</h2>
+        <p class="sec__lead"
+           data-ja="本番の支払い記録のうち、送金の記録（tx）があるものだけを 1 エンドポイント 1 行で並べています。「Paid ↗」でその送金を開きます。他社と自社（x402jp のサービス）は分けて数えています。"
+           data-en="Only payments with a settlement transaction in the production records, one row per endpoint. “Paid ↗” opens the transfer. Third-party sellers and our own x402jp services are counted apart.">
+        </p>
+
+        <div class="tabs" role="tablist" id="paid-tabs">
+          <button class="tab is-on" type="button" role="tab" data-scope="third" aria-selected="true">
+            <span data-ja="他社" data-en="Third-party">Third-party</span> <span class="tab__n" id="tab-third-n"></span>
+          </button>
+          <button class="tab" type="button" role="tab" data-scope="ours" aria-selected="false">
+            <span data-ja="自社（x402jp）" data-en="Our own (x402jp)">Our own (x402jp)</span> <span class="tab__n" id="tab-ours-n"></span>
+          </button>
+          <span class="tabs__sum mono" id="paid-sum"></span>
         </div>
-        <div class="card__body">
-          <div class="stats" id="probe-stats"></div>
+
+        <div class="paid" id="paid-cols"><p class="empty">Loading…</p></div>
+        <p class="paid__wallets mono" id="paid-wallets"></p>
+        <p class="fineprint" id="paid-note"></p>
+      </div>
+    </section>
+
+    <!-- ── Daily external purchase + weekly probe ────────────────────────── -->
+    <section class="sec reveal" id="external" aria-labelledby="external-title">
+      <div class="wrap">
+        <p class="eyebrow" data-ja="毎朝 · SELLER PROBE 連動" data-en="DAILY · DRIVEN BY SELLER PROBE">DAILY · DRIVEN BY SELLER PROBE</p>
+        <h2 class="h2 holo" id="external-title" data-ja="確かめた売り手から、毎朝買う。" data-en="Every morning, it buys from verified sellers.">Every morning, it buys from verified sellers.</h2>
+        <p class="sec__lead"
+           data-ja="Seller Probe が「説明どおり」と判定した外部の x402 エンドポイントを、同じ要求で毎朝 1 回ずつ買い、届いた中身を同じ 5 つの確認で判定します。週に一度は、外部の売り手への実費も測っています。"
+           data-en="External x402 endpoints that Seller Probe judged “as described” are bought once every morning with the same request, and what comes back is judged with the same five checks. Once a week it also measures what third-party sellers actually charge.">
+        </p>
+        <article class="panel" id="panel-probe">
+          <div class="panel__head">
+            <div class="stats" id="probe-stats"></div>
+            <span class="panel__when mono" id="probe-when">—</span>
+          </div>
           <ul class="settle" id="probe-list"><li class="settle__empty">Loading…</li></ul>
-        </div>
-      </section>
-      <section class="card card--panel" id="panel-mxe" aria-label="Arcium MXE">
-        <div class="card__frost" aria-hidden="true"></div>
-        <div class="card__head">
-          <h2 class="card__title">Arcium MXE</h2>
-          <span class="card__index" id="mxe-when">—</span>
-        </div>
-        <div class="card__body">
-          <div class="stats" id="mxe-stats"></div>
-          <ul class="settle" id="mxe-list"><li class="settle__empty">Loading…</li></ul>
-        </div>
-      </section>
-      <section class="card card--panel" id="panel-edinet" aria-label="EDINET weekly" data-ja-aria="EDINET 週次" data-en-aria="EDINET weekly">
-        <div class="card__frost" aria-hidden="true"></div>
-        <div class="card__head">
-          <h2 class="card__title" data-ja="EDINET 週次" data-en="EDINET weekly">EDINET weekly</h2>
-          <span class="card__index" id="edinet-when">—</span>
-        </div>
-        <div class="card__body">
-          <div class="stats" id="edinet-stats"></div>
-          <ul class="settle" id="edinet-list"><li class="settle__empty">Loading…</li></ul>
-        </div>
-      </section>
+        </article>
+      </div>
+    </section>
 
-      <section class="card card--panel" id="panel-run" aria-label="Latest run">
-        <div class="card__frost" aria-hidden="true"></div>
-
-        <div class="card__head">
-          <h2 class="card__title">Latest run</h2>
-          <span class="card__index" id="run-when">—</span>
-        </div>
-
-        <div class="card__body">
-          <div class="stats">
-            <div class="stat"><span class="stat__n" id="stat-spend">—</span><span class="stat__l">USDC spent</span></div>
-            <div class="stat"><span class="stat__n" id="stat-tx">—</span><span class="stat__l">Settled</span></div>
-            <div class="stat" data-ja-title="支払って 200 が返った呼び出し / 実際に呼んだ数(休止中は除く)" data-en-title="Calls that were paid and answered 200 / calls made (paused endpoints excluded)"><span class="stat__n" id="stat-ok">—</span><span class="stat__l">Calls OK</span></div>
-            <div class="stat" data-ja-title="Calls OK のうち、本文に中身があったもの(空のリスト・入力の繰り返し・ダミーの値・前日と同じ本文は数えない)" data-en-title="Of Calls OK, those whose body had content (empty lists, echoed input, placeholder values and a body unchanged from the day before are not counted)"><span class="stat__n" id="stat-content">—</span><span class="stat__l">Content OK</span></div>
+    <!-- ── Daily run (own APIs) ──────────────────────────────────────────── -->
+    <section class="sec reveal" id="run" aria-labelledby="run-title">
+      <div class="wrap">
+        <p class="eyebrow" data-ja="毎朝の実行 · 06:00 JST" data-en="DAILY RUN · 06:00 JST">DAILY RUN · 06:00 JST</p>
+        <h2 class="h2 holo" id="run-title" data-ja="自社のデータ API を、毎朝 1 コールずつ。" data-en="Our own data APIs, one call each, every morning.">Our own data APIs, one call each, every morning.</h2>
+        <p class="sec__lead"
+           data-ja="x402jp の各サービスに毎朝支払い、返ってきた本文に中身があるかを確かめます。劣化したデータや空の応答が続く API は、買うのを止めます。"
+           data-en="Each x402jp service is paid every morning and the body that comes back is checked for content. An API that keeps returning fallback or empty data stops being bought.">
+        </p>
+        <article class="panel" id="panel-run">
+          <div class="panel__head">
+            <div class="stats">
+              <div class="stat"><span class="stat__n" id="stat-spend">—</span><span class="stat__l">USDC spent</span></div>
+              <div class="stat"><span class="stat__n" id="stat-tx">—</span><span class="stat__l">Settled</span></div>
+              <div class="stat" data-ja-title="支払って 200 が返った呼び出し / 実際に呼んだ数(休止中は除く)" data-en-title="Calls that were paid and answered 200 / calls made (paused endpoints excluded)"><span class="stat__n" id="stat-ok">—</span><span class="stat__l">Calls OK</span></div>
+              <div class="stat" data-ja-title="Calls OK のうち、本文に中身があったもの(空のリスト・入力の繰り返し・ダミーの値・前日と同じ本文は数えない)" data-en-title="Of Calls OK, those whose body had content (empty lists, echoed input, placeholder values and a body unchanged from the day before are not counted)"><span class="stat__n" id="stat-content">—</span><span class="stat__l">Content OK</span></div>
+            </div>
+            <span class="panel__when mono" id="run-when">—</span>
           </div>
           <ul class="settle" id="settle"><li class="settle__empty">Loading…</li></ul>
-        </div>
-      </section>
+        </article>
+      </div>
+    </section>
 
-    </div>
+    <!-- ── Arcium MXE ─────────────────────────────────────────────────────── -->
+    <section class="sec reveal" id="mxe" aria-labelledby="mxe-title">
+      <div class="wrap">
+        <p class="eyebrow">ARCIUM MXE · SEALED COMPUTATION</p>
+        <h2 class="h2 holo" id="mxe-title" data-ja="入力を明かさずに、エージェント同士で取引する。" data-en="Agents dealing with each other, without revealing their inputs.">Agents dealing with each other, without revealing their inputs.</h2>
+        <p class="sec__lead"
+           data-ja="留保価格の照合、封印見積り、評価者を明かさない採点など 5 つの機能を、Arcium の暗号化計算で毎日実行し、支払いは x402 で Solana に決済します。"
+           data-en="Five functions — sealed reservation-price matching, sealed-quote RFQ, scoring without revealing raters and more — run daily on Arcium's encrypted computation, with payments settled on Solana over x402.">
+        </p>
+        <article class="panel" id="panel-mxe">
+          <div class="panel__head">
+            <div class="stats" id="mxe-stats"></div>
+            <span class="panel__when mono" id="mxe-when">—</span>
+          </div>
+          <ul class="settle" id="mxe-list"><li class="settle__empty">Loading…</li></ul>
+        </article>
+      </div>
+    </section>
+
+    <!-- ── EDINET weekly ──────────────────────────────────────────────────── -->
+    <section class="sec reveal" id="edinet" aria-labelledby="edinet-title">
+      <div class="wrap">
+        <p class="eyebrow" data-ja="毎週 · EDINET" data-en="WEEKLY · EDINET">WEEKLY · EDINET</p>
+        <h2 class="h2 holo" id="edinet-title" data-ja="日本の開示書類を、1 社 1 コールで。" data-en="Japanese disclosures, one company per call.">Japanese disclosures, one company per call.</h2>
+        <p class="sec__lead"
+           data-ja="毎週、日本の上場会社の最新の開示書類のメタデータを、1 社ごとに $0.001 で買います。"
+           data-en="Every week, the latest disclosure metadata of Japanese listed companies is bought at $0.001 per company.">
+        </p>
+        <article class="panel" id="panel-edinet">
+          <div class="panel__head">
+            <div class="stats" id="edinet-stats"></div>
+            <span class="panel__when mono" id="edinet-when">—</span>
+          </div>
+          <ul class="settle" id="edinet-list"><li class="settle__empty">Loading…</li></ul>
+        </article>
+      </div>
+    </section>
   </main>
 
-  <!-- ── Endpoints overlay ─────────────────────────────────────────────────
-       The hero itself never scrolls; the catalog lives in an overlay that
-       scrolls internally. -->
+  <footer class="foot">
+    <div class="wrap foot__inner">
+      <span class="foot__brand">x402 Autonomous Agent · <a href="https://x402jp.com" target="_blank" rel="noopener">x402 Inc.</a></span>
+      <nav class="foot__links">
+        <a href="https://agentpay.x402jp.com" target="_blank" rel="noopener">AgentPay402</a>
+        <a href="https://probe.x402jp.com" target="_blank" rel="noopener">Seller Probe</a>
+        <a href="#" data-open-endpoints>Endpoints</a>
+        <a href="mailto:hello@x402jp.com">hello@x402jp.com</a>
+      </nav>
+    </div>
+  </footer>
+
+  <!-- ── Endpoints overlay ─────────────────────────────────────────────── -->
   <div class="sheet" id="endpoints">
     <div class="sheet__backdrop" id="endpoints-backdrop"></div>
     <div class="sheet__panel">
       <div class="sheet__bar">
-        <h2 class="sheet__title">Endpoints</h2>
+        <h2 class="sheet__title holo">Endpoints</h2>
         <button class="sheet__close" id="endpoints-close" type="button">
-          <svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          <svg class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M18 6 6 18" /><path d="m6 6 12 12" />
           </svg>
@@ -165,20 +228,18 @@
       <p class="sheet__lede"
          data-ja='機械が支払えるエンドポイントの一覧。<span class="pill pill--pay">402</span> は有料のコールで、クライアントがリクエストごとに USDC で払い、同じ往復でデータを受け取る。<span class="chip-on">daily ✓</span> はこのエージェントが毎日 06:00 JST に呼ぶもの、<span class="chip-stop">購入停止</span> は今は買っていないもの。'
          data-en='Machine-payable endpoints. <span class="pill pill--pay">402</span> means the call is priced — a client pays per request in USDC and gets the data back in the same round trip. Rows marked <span class="chip-on">daily ✓</span> are the ones this agent calls every day at 06:00 JST; <span class="chip-stop">Stopped</span> ones are no longer bought.'>
-        Machine-payable endpoints. <span class="pill pill--pay">402</span> means the call is
-        priced — a client pays per request in USDC and gets the data back in the same round trip.
-        Rows marked <span class="chip-on">daily ✓</span> are the ones this agent calls every day at 06:00 JST.
       </p>
 
       <div class="sheet__scroll" id="groups"><!-- filled by ui.js --></div>
     </div>
   </div>
 
+  <!-- ── Menu (narrow screens) ─────────────────────────────────────────── -->
   <div class="menu" id="menu">
     <div class="menu__backdrop" id="menu-backdrop"></div>
     <div class="menu__panel">
       <button class="menu__close" id="menu-close" type="button">
-        <svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        <svg class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
              stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M18 6 6 18" /><path d="m6 6 12 12" />
         </svg>
@@ -186,25 +247,17 @@
       </button>
 
       <nav class="menu__nav">
-        <a class="menu__link" href="#" data-open-endpoints>
-          <span class="menu__linkText">Endpoints</span>
-          <svg class="menu__arrow icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-               stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M5 12h14" /><path d="m12 5 7 7-7 7" />
-          </svg>
-        </a>
-        <a class="menu__link" href="https://x402jp.com" target="_blank" rel="noopener">
-          <span class="menu__linkText">x402 Inc.</span>
-          <svg class="menu__arrow icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-               stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M5 12h14" /><path d="m12 5 7 7-7 7" />
-          </svg>
-        </a>
+        <a class="menu__link" href="#paid"><span class="menu__linkText">Paid APIs</span></a>
+        <a class="menu__link" href="#external"><span class="menu__linkText" data-ja="外部の購入" data-en="External">External</span></a>
+        <a class="menu__link" href="#run"><span class="menu__linkText" data-ja="毎朝の実行" data-en="Daily run">Daily run</span></a>
+        <a class="menu__link" href="#mxe"><span class="menu__linkText">Arcium MXE</span></a>
+        <a class="menu__link" href="#edinet"><span class="menu__linkText">EDINET</span></a>
+        <a class="menu__link" href="#" data-open-endpoints><span class="menu__linkText">Endpoints</span></a>
       </nav>
 
       <div class="menu__foot">
         <span class="menu__footLabel">On-chain identity</span>
-        <span class="menu__ident" id="menu-ident">ERC-8004 · agentId 55560 (Base) · 845265 (Arc)</span>
+        <span class="menu__ident mono" id="menu-ident">ERC-8004 · agentId 55560 (Base) · 845265 (Arc)</span>
         <a class="menu__mail" href="mailto:hello@x402jp.com">hello@x402jp.com</a>
       </div>
     </div>

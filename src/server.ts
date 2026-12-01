@@ -19,8 +19,9 @@ import { loadSweepSummaries } from "./store/sweep-summary";
 import { EDINET_SURFACE, osdBase } from "./paycall/surface";
 import { loadSweepItems } from "./store/sweep-items";
 import { loadProbeRuns } from "./store/probe-store";
-import { loadSpBuyRuns, VERDICT_LABELS, DAILY_CAP_USD, spBuyEnabled } from "./spbuy/run";
-import { applyReconciled } from "./spbuy/reconciled";
+import { buildPaidApis } from "./paid-apis";
+import { loadSpBuyRuns, loadReconciliations, VERDICT_LABELS, DAILY_CAP_USD, spBuyEnabled } from "./spbuy/run";
+import { applyReconciled, RECONCILED } from "./spbuy/reconciled";
 import { PROBE_TARGETS } from "./probe/targets";
 import { buildDashboardPage } from "./dashboard";
 import { handleMxeApi } from "./mxe/api";
@@ -570,14 +571,50 @@ export function startHttpServer(): void {
     if (urlPath === "/api/spbuy" && req.method === "GET") {
       const q = new URL(req.url ?? "/", "http://localhost").searchParams.get("limit");
       const limit = Math.min(60, Math.max(1, parseInt(q ?? "7", 10) || 7));
-      loadSpBuyRuns(limit)
-        .then((runs) => {
+      Promise.all([loadSpBuyRuns(limit), loadReconciliations()])
+        .then(([runs, stored]) => {
           res.setHeader("Access-Control-Allow-Origin", "*");
           // Transfers found on chain after a run are laid over it (reconciled.ts).
-          sendJson(res, 200, { runs: runs.map((r) => applyReconciled(r)), labels: VERDICT_LABELS, dailyCapUsd: DAILY_CAP_USD(), enabled: spBuyEnabled() });
+          const list = [...RECONCILED, ...stored];
+          sendJson(res, 200, { runs: runs.map((r) => applyReconciled(r, list)), labels: VERDICT_LABELS, dailyCapUsd: DAILY_CAP_USD(), enabled: spBuyEnabled() });
         })
         .catch((err: unknown) => {
           console.error("[SERVER] /api/spbuy error:", err);
+          if (!res.headersSent) sendJson(res, 500, { error: String(err) });
+        });
+      return;
+    }
+
+    // Every API this agent paid for in the window, from its own records (paid-apis.ts).
+    if (urlPath === "/api/paid-apis" && req.method === "GET") {
+      const q = new URL(req.url ?? "/", "http://localhost").searchParams.get("days");
+      const days = Math.min(30, Math.max(1, parseInt(q ?? "7", 10) || 7));
+      Promise.all([loadRuns(days * 4 + 4), loadSpBuyRuns(days + 1), loadReconciliations(), loadProbeRuns(Math.ceil(days / 7) + 2), loadSweepSummaries()])
+        .then(([runs, spbuy, stored, probes, sweeps]) => {
+          const list = [...RECONCILED, ...stored];
+          const out = buildPaidApis({
+            runs,
+            spbuyRuns: spbuy.map((r) => applyReconciled(r, list)),
+            probeRuns: probes,
+            sweeps,
+            endpoints: [...ENDPOINTS_MODE_B, ...ENDPOINTS_MODE_C, ...ENDPOINTS_MODE_D],
+            probeNames: Object.fromEntries(PROBE_TARGETS.map((t) => [t.id, t.name])),
+            probeHosts: Object.fromEntries(PROBE_TARGETS.map((t) => [t.id, t.host])),
+            osdBase: osdBase(),
+            days,
+          });
+          res.setHeader("Access-Control-Allow-Origin", "*");
+          sendJson(res, 200, {
+            days,
+            ...out,
+            wallets: {
+              base: process.env.CIRCLE_EVM_WALLET_ADDRESS ?? null,
+              solana: process.env.CIRCLE_SOLANA_WALLET_ADDRESS ?? null,
+            },
+          });
+        })
+        .catch((err: unknown) => {
+          console.error("[SERVER] /api/paid-apis error:", err);
           if (!res.headersSent) sendJson(res, 500, { error: String(err) });
         });
       return;

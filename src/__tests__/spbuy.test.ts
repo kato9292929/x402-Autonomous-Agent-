@@ -227,3 +227,61 @@ test("transfers found on chain afterwards are laid over the stored run, not writ
   assert.equal(run.records[0].tx, null, "the stored run is untouched");
   assert.equal(applyReconciled({ ...run, date: "2026-11-17" }).records[0].tx, null, "other days unaffected");
 });
+
+import { reconcilePending, loadReconciliations } from "../spbuy/run";
+
+test("delivered without a found transfer: kept as unconfirmed, with what we signed, counted as pending", async () => {
+  process.env.SP_BUY_DAILY_USD = "1";
+  const header = b64({ x402Version: 2, payload: { authorization: { from: "0xae7c", nonce: "0x02" } } });
+  const run = await runSpBuy({
+    sources: { items: [item({ id: "u", host: "u.example" })], generatedAt: null, catalog: new Map() },
+    fetchImpl: (async () => challenge("2000")) as unknown as typeof fetch,
+    client: {
+      fetch: async () => new Response('{"symbol":"AAPL","price":1}', { status: 200, headers: { "content-type": "application/json" } }),
+      takeChallenge: () => undefined,
+      walletAddress: "0xae7c",
+      lastPaymentHeader: () => header,
+    },
+    findSettlement: async () => null,
+    spentToday: 0,
+    now: NOW,
+    write: false,
+  });
+  delete process.env.SP_BUY_DAILY_USD;
+  const r = run.records[0];
+  assert.equal(r.verdict, "delivered_unconfirmed");
+  assert.deepEqual(r.payment_ref, { chain: "base", from: "0xae7c", nonce: "0x02" });
+  assert.equal(r.tx, null);
+  assert.equal(run.spentUsd, 0, "not counted as spent until the transfer is found");
+  assert.equal(run.pendingUsd, 0.002);
+});
+
+test("a later run finds the transfer and it is laid over the record", async () => {
+  const rec = {
+    at: "2026-11-27T21:00:50Z", url: "https://win.oneshotagent.com/v1/tools/search", tx: null, verdict: "delivered_unconfirmed",
+    http_status: 200, response_bytes: 1658, quoted_usd: 0.001, price_usd: 0.001, network: "eip155:8453",
+    checks: [{ name: "not_empty", result: "pass", detail: "1658 bytes" }],
+    payment_ref: { chain: "base", from: "0xae7c", nonce: "0x03" },
+  } as any;
+  const prior = { date: "2026-11-28", spentUsd: 0.1, records: [rec] } as any;
+  let since: Date | undefined;
+  const found = await reconcilePending([prior], [], async (_ref, o) => {
+    since = o?.since;
+    return { tx: "0xlater", source: "onchain_search" as const };
+  });
+  assert.equal(found.length, 1);
+  assert.equal(since?.toISOString(), "2026-11-27T21:00:50.000Z", "searched from the call's time");
+  assert.deepEqual(await reconcilePending([prior], found, async () => ({ tx: "0xother", source: "onchain_search" as const })), [], "found once only");
+  const out = applyReconciled(prior, found);
+  assert.equal(out.records[0].verdict, "as_described");
+  assert.equal(out.records[0].tx, "0xlater");
+  assert.equal(out.spentUsd, 0.101);
+  assert.deepEqual(await loadReconciliations(), [], "nothing stored without a write");
+});
+
+test("the 11-17 → 11-28 transfers found afterwards are applied to those runs", async () => {
+  const { RECONCILED } = await import("../spbuy/reconciled");
+  const days = new Set(RECONCILED.filter((r) => r.date >= "2026-11-17").map((r) => r.date));
+  assert.equal(days.size, 12);
+  assert.equal(RECONCILED.filter((r) => r.date >= "2026-11-17").length, 36);
+});
