@@ -35,7 +35,7 @@ There is no daily schedule. The agent's own `schedule()` is used only to look at
   - The steps are: `check_approval` → approval via Circle if needed → `/quote` → Permit2 signature (Circle sign typed data) → `/swap` (with simulation) → `swap.data` as `callData` and `swap.value` as `amount` in a Circle contract execution.
   - It is confirmed both by Circle's state and by the Base receipt.
 - **Caps.**
-  - `SWAP_MAX_USD` per swap (a larger proposal is cut down to it) and `SWAP_DAILY_MAX_USD` per JST day.
+  - `SWAP_MAX_USD` per swap and `SWAP_DAILY_MAX_USD` per JST day. A proposal over either is not sent, never cut down to fit; the record keeps the proposal and the reason.
   - `SLIPPAGE_PCT`, which is also the price-impact limit.
   - `QUOTE_MAX_AGE_SEC` (the quote is fetched again when older).
   - Nothing below $0.50.

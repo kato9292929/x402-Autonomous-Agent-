@@ -28,7 +28,8 @@
     "SLIPPAGE_PCT": "0.5",
     "QUOTE_MAX_AGE_SEC": "30",
     "REVIEW_AFTER_SEC": "3600",
-    "NETFLOW_SATURATION_USD": "1000000",
+    // Mode A's own value. Lower it (e.g. 1000000) to let the swap size count for more.
+    "NETFLOW_SATURATION_USD": "10000000",
     "BASE_RPC_URL": "https://base-rpc.publicnode.com",
     // AA's existing Base wallet: pays x402 only (Circle DCW, EOA).
     "X402_WALLET_ID": "",

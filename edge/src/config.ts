@@ -92,7 +92,8 @@ export function settings(env: Partial<Env>): Settings {
     slippagePct: Math.min(5, Math.round(num(env.SLIPPAGE_PCT, 0.5) * 100) / 100),
     quoteMaxAgeMs: num(env.QUOTE_MAX_AGE_SEC, 30, 1) * 1000,
     reviewAfterSec: num(env.REVIEW_AFTER_SEC, 3600, 60),
-    netflowSaturationUsd: num(env.NETFLOW_SATURATION_USD, 1_000_000, 1),
+    // Mode A's own $10M unless the owner sets another (see decide.ts).
+    netflowSaturationUsd: num(env.NETFLOW_SATURATION_USD, 10_000_000, 1),
     baseRpc: env.BASE_RPC_URL || "https://base-rpc.publicnode.com",
   };
 }

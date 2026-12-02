@@ -20,7 +20,7 @@ export interface EventRunRecord {
     pendingUsd: number;
   };
   decision: { action: "buy" | "sell" | "hold"; reason: string; sizeUsd: number; market: { priceUsd: number | null } };
-  plan: { side: "buy" | "sell"; usd: number; proposedUsd: number; capped: string | null; forced: boolean } | null;
+  plan: { side: "buy" | "sell"; usd: number; proposedUsd: number; refused: string | null; forced: boolean } | null;
   swap: {
     side: "buy" | "sell";
     usd: number;

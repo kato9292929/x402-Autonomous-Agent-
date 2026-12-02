@@ -64,7 +64,7 @@ export interface EventRun {
   };
   decision: Omit<TriggerDecision, "market"> & { market: TriggerDecision["market"] };
   /** What was sent to the swap step, after the caps. */
-  plan: { side: "buy" | "sell"; usd: number; proposedUsd: number; capped: string | null; forced: boolean } | null;
+  plan: { side: "buy" | "sell"; usd: number; proposedUsd: number; refused: string | null; forced: boolean } | null;
   swap: SwapRecord | null;
   notes: string[];
   errors: string[];
@@ -240,13 +240,20 @@ export class SwapAgent extends Agent<Env, AgentState> {
     if (side) {
       const proposed = opts.force?.usd ?? run.decision.sizeUsd;
       const leftToday = Math.max(0, cfg.swapDailyMaxUsd - this.today(day).swap_usd);
-      const usd = Math.min(proposed, cfg.swapMaxUsd, leftToday);
-      const capped = usd < proposed ? (leftToday < cfg.swapMaxUsd && leftToday < proposed ? `daily cap $${cfg.swapDailyMaxUsd} (left $${leftToday.toFixed(2)})` : `per-swap cap $${cfg.swapMaxUsd}`) : null;
-      run.plan = { side, usd, proposedUsd: proposed, capped, forced: !!opts.force };
+      // Over a cap: not sent (as instructed), never cut down to fit.
+      const usd = proposed;
+      const refused =
+        proposed > cfg.swapMaxUsd + 1e-9
+          ? `over the per-swap cap $${cfg.swapMaxUsd}`
+          : proposed > leftToday + 1e-9
+            ? `over the daily cap $${cfg.swapDailyMaxUsd} (left $${leftToday.toFixed(2)})`
+            : null;
+      run.plan = { side, usd, proposedUsd: proposed, refused, forced: !!opts.force };
       const wallet = this.swapWallet();
       const creds = this.creds();
       const price = run.decision.market.priceUsd ?? (await poolPriceUsd(cfg.baseRpc, pool).catch(() => null));
-      if (usd < 0.5) run.notes.push(`swap not sent: $${usd.toFixed(2)} after caps is below $0.50`);
+      if (refused) run.notes.push(`swap not sent: $${proposed.toFixed(2)} is ${refused}`);
+      else if (usd < 0.5) run.notes.push(`swap not sent: $${usd.toFixed(2)} is below $0.50`);
       else if (!wallet || !creds || !this.env.UNISWAP_API_KEY) run.notes.push("swap wallet, Circle credentials or Uniswap API key not configured: swap not attempted");
       else if (side === "sell" && !price) run.notes.push("no WETH price to size a sell");
       else {
