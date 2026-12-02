@@ -29,6 +29,7 @@
       <a href="#paid">Paid APIs</a>
       <a href="#external" data-ja="外部の購入" data-en="External">External</a>
       <a href="#run" data-ja="毎朝の実行" data-en="Daily run">Daily run</a>
+      <a href="#events">On events</a>
       <a href="#mxe">Arcium MXE</a>
       <a href="#edinet">EDINET</a>
     </nav>
@@ -159,6 +160,22 @@
       </div>
     </section>
 
+    <!-- ── Event-driven research and swap (edge/, Cloudflare Agents) ─────── -->
+    <section class="sec reveal" id="events" aria-labelledby="events-title">
+      <div class="wrap">
+        <p class="eyebrow">ON EVENTS · CLOUDFLARE AGENTS</p>
+        <h2 class="h2 holo" id="events-title">When Base moves, it researches, then swaps.</h2>
+        <p class="sec__lead">A large swap in the watched Uniswap pool wakes the agent. It buys market data over x402 from sellers Seller Probe verified, scores the move with the same formula as its daily decisions, and swaps USDC ⇄ WETH on Uniswap within fixed caps. No schedule: only events wake it. Shown apart from the 06:00 purchase.</p>
+        <article class="panel" id="panel-events">
+          <div class="panel__head">
+            <div class="stats" id="events-stats"></div>
+            <span class="panel__when mono" id="events-when">—</span>
+          </div>
+          <ul class="settle" id="events-list"><li class="settle__empty">Loading…</li></ul>
+        </article>
+      </div>
+    </section>
+
     <!-- ── Arcium MXE ─────────────────────────────────────────────────────── -->
     <section class="sec reveal" id="mxe" aria-labelledby="mxe-title">
       <div class="wrap">
@@ -250,6 +267,7 @@
         <a class="menu__link" href="#paid"><span class="menu__linkText">Paid APIs</span></a>
         <a class="menu__link" href="#external"><span class="menu__linkText" data-ja="外部の購入" data-en="External">External</span></a>
         <a class="menu__link" href="#run"><span class="menu__linkText" data-ja="毎朝の実行" data-en="Daily run">Daily run</span></a>
+        <a class="menu__link" href="#events"><span class="menu__linkText">On events</span></a>
         <a class="menu__link" href="#mxe"><span class="menu__linkText">Arcium MXE</span></a>
         <a class="menu__link" href="#edinet"><span class="menu__linkText">EDINET</span></a>
         <a class="menu__link" href="#" data-open-endpoints><span class="menu__linkText">Endpoints</span></a>

@@ -32,32 +32,52 @@ const EIP712_DOMAIN_FIELD_TYPES: Record<string, string> = {
  * @param env Which Circle environment holds the wallet. Testnet chains such as
  *   Base Sepolia live under the TEST credentials; a LIVE key is rejected there
  *   with 156006, so the caller states this rather than it being guessed.
+ * @param auth The API key and a ciphertext builder, for runtimes where the
+ *   credentials do not come from process.env (Cloudflare Workers: edge/ builds
+ *   the ciphertext with WebCrypto, circle/web-ciphertext.ts). Omitted, the
+ *   signer reads the env as before.
  */
+export interface CircleSignerAuth {
+  apiKey: string;
+  ciphertext: () => Promise<string>;
+}
+
+/** The typed-data payload Circle's sign API takes, with EIP712Domain derived from the domain. */
+export function circleTypedData(args: { domain: Record<string, unknown>; types: Record<string, unknown>; primaryType: string; message: unknown }): string {
+  const eip712Domain = Object.keys(args.domain)
+    .filter((k) => k in EIP712_DOMAIN_FIELD_TYPES)
+    .map((k) => ({ name: k, type: EIP712_DOMAIN_FIELD_TYPES[k] }));
+  const { EIP712Domain: _ignored, ...rest } = args.types as Record<string, unknown> & { EIP712Domain?: unknown };
+  return JSON.stringify(
+    { domain: args.domain, types: { EIP712Domain: eip712Domain, ...rest }, primaryType: args.primaryType, message: args.message },
+    (_k, v) => (typeof v === "bigint" ? v.toString() : v)
+  );
+}
+
 export function createCircleEvmSigner(
   walletId: string,
   walletAddress: `0x${string}`,
-  env: CircleEnv = "live"
+  env: CircleEnv = "live",
+  auth?: CircleSignerAuth
 ): ClientEvmSigner {
   return {
     address: walletAddress,
 
     async signTypedData({ domain, types, primaryType, message }) {
-      const creds = getCircleCredentials(env);
-      const apiKey = creds.apiKey;
-      const entitySecretCiphertext = await buildCiphertextFor(creds);
+      let apiKey: string;
+      let entitySecretCiphertext: string;
+      if (auth) {
+        apiKey = auth.apiKey;
+        entitySecretCiphertext = await auth.ciphertext();
+      } else {
+        const creds = getCircleCredentials(env);
+        apiKey = creds.apiKey;
+        entitySecretCiphertext = await buildCiphertextFor(creds);
+      }
 
       // Circle requires EIP712Domain in types; viem/x402 omits it (uses domain object instead).
       // Derive EIP712Domain from the actual domain keys so it matches exactly.
-      const eip712Domain = Object.keys(domain)
-        .filter((k) => k in EIP712_DOMAIN_FIELD_TYPES)
-        .map((k) => ({ name: k, type: EIP712_DOMAIN_FIELD_TYPES[k] }));
-
-      const typesWithDomain = { EIP712Domain: eip712Domain, ...types };
-
-      const dataStr = JSON.stringify(
-        { domain, types: typesWithDomain, primaryType, message },
-        (_k, v) => (typeof v === "bigint" ? v.toString() : v)
-      );
+      const dataStr = circleTypedData({ domain: domain as Record<string, unknown>, types: types as Record<string, unknown>, primaryType, message });
 
       const res = await fetch(`${CIRCLE_API}/developer/sign/typedData`, {
         method: "POST",

@@ -1,0 +1,81 @@
+# edge — event-driven research and swap (Cloudflare Agents)
+
+AA's second way of working, next to the 06:00 run on Railway:
+
+1. A large swap happens in a watched Uniswap pool on Base.
+2. An Alchemy webhook wakes the agent (a Durable Object on Cloudflare Agents, one instance named `main`).
+3. It buys market data over x402 and judges what came back.
+4. It scores the move and swaps USDC ⇄ WETH on Uniswap, within fixed caps.
+
+There is no daily schedule. The agent's own `schedule()` is used only to look at a swap again an hour later and mark it to the pool price.
+
+## What it reuses from AA (`../src`)
+
+| Step | Shared code |
+|---|---|
+| Choosing data sellers | `spbuy/select.ts` `selectTargets`: Seller Probe's "as described" verdicts (criteria v2 aware), ≤ $0.01, listed on x402 Endpoint, not ours |
+| Buying one endpoint | `spbuy/buy.ts` `buyTarget`: unpaid 402 → pay once → settlement (header or on-chain search) → Seller Probe's five checks |
+| Paying | `probe/evm-client.ts` (ExactEvmScheme, EIP-3009) with `circle/evm-signer.ts`, from AA's existing Base wallet `0xAE7C…feC8` |
+| Entity Secret | `circle/web-ciphertext.ts` (WebCrypto RSA-OAEP/SHA-256, fresh per request) |
+| Deciding | `modes/scoring.ts` `scoreSmartMoney` (Mode A's formula: flow 0.6, market 0.4, act at \|score\| ≥ 0.15, size $10 × \|score\|) |
+| Records | `store/upstash-rest.ts`: appended to the same Upstash that aa.x402jp.com reads (`event_runs`, `event_reviews`) |
+
+## Flow of one trigger
+
+- **Event.** A Uniswap v3 `Swap` log in a watched pool (Alchemy Custom Webhook, GraphQL), or the USDC leg of an Address Activity webhook.
+  - The signature is checked: `X-Alchemy-Signature` = HMAC-SHA256 hex of the raw body.
+  - It is dropped when it is below `MIN_EVENT_USD`, inside `COOLDOWN_MIN` of the last wake, or already seen.
+- **Research.** Seller Probe's routes for CoinGecko pool search, CoinGecko token, x402engine price, Agent402 perp funding and Exa/Otto news, as many as are "as described" today.
+  - Each request is pointed at WETH on Base. The changed inputs are recorded, so the content check looks for them in the answer.
+  - Spending is capped by `DATA_BUDGET_PER_TRIGGER_USD` and `DATA_BUDGET_DAILY_USD`.
+- **Decision.** Mode A's score, with flow = the triggering swap and market = the pool's buy share over the last hour.
+  - The result is "buy", "sell" or "hold", with the reason and the data used.
+  - It holds when any data failed its checks, when nothing was bought, or when no price was found.
+- **Swap.** Uniswap Trading API, classic routing only (`protocols: V2,V3,V4`).
+  - The steps are: `check_approval` → approval via Circle if needed → `/quote` → Permit2 signature (Circle sign typed data) → `/swap` (with simulation) → `swap.data` as `callData` and `swap.value` as `amount` in a Circle contract execution.
+  - It is confirmed both by Circle's state and by the Base receipt.
+- **Caps.**
+  - `SWAP_MAX_USD` per swap (a larger proposal is cut down to it) and `SWAP_DAILY_MAX_USD` per JST day.
+  - `SLIPPAGE_PCT`, which is also the price-impact limit.
+  - `QUOTE_MAX_AGE_SEC` (the quote is fetched again when older).
+  - Nothing below $0.50.
+- **Dry run** (`DRY_RUN` ≠ `"false"`, the default). Everything above runs except sending: data is bought, the quote fetched, Permit2 signed and `/swap` built. Then it stops.
+
+## Endpoints
+
+| Method | Path | |
+|---|---|---|
+| POST | `/webhooks/alchemy` | Alchemy webhook |
+| POST | `/trigger` | Manual test, `Authorization: Bearer $TRIGGER_TOKEN`. Body: `{ "usd": 250000, "direction": 1, "dryRun": true, "force": { "side": "buy", "usd": 1 } }`. A request can force a dry run but never a live one. |
+| GET | `/status` | Settings, today's counters, recent runs (no secrets) |
+| GET | `/admin/wallets` | Circle `accountType` of the x402 and swap wallets (Bearer) |
+| POST | `/admin/create-swap-wallet` | Creates the swap wallet once: an EOA on Base in the x402 wallet's set (Bearer) |
+| GET | `/admin/graphql-query` | The Custom Webhook query for the watched pools |
+
+## Setup
+
+```sh
+cd edge
+npm ci
+npx wrangler login                    # or CLOUDFLARE_API_TOKEN=... in the environment
+npx wrangler secret put CIRCLE_API_KEY
+npx wrangler secret put CIRCLE_ENTITY_SECRET
+npx wrangler secret put UNISWAP_API_KEY
+npx wrangler secret put ALCHEMY_SIGNING_KEY
+npx wrangler secret put TRIGGER_TOKEN        # any long random string
+npx wrangler secret put UPSTASH_REDIS_REST_URL
+npx wrangler secret put UPSTASH_REDIS_REST_TOKEN
+# vars in wrangler.jsonc: X402_WALLET_ID (= Railway's CIRCLE_EVM_WALLET_ID)
+npx wrangler deploy
+curl -X POST -H "Authorization: Bearer $TRIGGER_TOKEN" https://aa-edge.<account>.workers.dev/admin/create-swap-wallet
+```
+
+The Alchemy webhook is a Custom Webhook on `BASE_MAINNET`. Its URL is `https://aa-edge.<account>.workers.dev/webhooks/alchemy`, and its query is the one from `GET /admin/graphql-query`.
+
+## Tests
+
+```sh
+cd edge && npm test          # webhook, research requests, decision, swap step against mocks
+npx tsc --noEmit -p .        # Worker typecheck
+npx wrangler dev             # local run; POST /trigger with TRIGGER_TOKEN from .dev.vars
+```

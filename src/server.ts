@@ -20,6 +20,7 @@ import { EDINET_SURFACE, osdBase } from "./paycall/surface";
 import { loadSweepItems } from "./store/sweep-items";
 import { loadProbeRuns } from "./store/probe-store";
 import { buildPaidApis } from "./paid-apis";
+import { loadEventReviews, loadEventRuns, summarizeEvents } from "./store/event-store";
 import { loadSpBuyRuns, loadReconciliations, VERDICT_LABELS, DAILY_CAP_USD, spBuyEnabled } from "./spbuy/run";
 import { applyReconciled, RECONCILED } from "./spbuy/reconciled";
 import { PROBE_TARGETS } from "./probe/targets";
@@ -585,12 +586,31 @@ export function startHttpServer(): void {
       return;
     }
 
+    // The event-driven agent (edge/, Cloudflare Workers): runs, reviews and totals.
+    if (urlPath === "/api/events" && req.method === "GET") {
+      Promise.all([loadEventRuns(200), loadEventReviews(1000)])
+        .then(([runs, reviews]) => {
+          const byRun = new Map(reviews.map((v) => [v.runId, v]));
+          res.setHeader("Access-Control-Allow-Origin", "*");
+          sendJson(res, 200, {
+            summary: summarizeEvents(runs, reviews),
+            runs: runs.slice(0, 50).map((r) => ({ ...r, review: byRun.get(r.id) ?? null })),
+            agent: process.env.EDGE_AGENT_URL ?? null,
+          });
+        })
+        .catch((err: unknown) => {
+          console.error("[SERVER] /api/events error:", err);
+          if (!res.headersSent) sendJson(res, 500, { error: String(err) });
+        });
+      return;
+    }
+
     // Every API this agent paid for in the window, from its own records (paid-apis.ts).
     if (urlPath === "/api/paid-apis" && req.method === "GET") {
       const q = new URL(req.url ?? "/", "http://localhost").searchParams.get("days");
       const days = Math.min(30, Math.max(1, parseInt(q ?? "7", 10) || 7));
-      Promise.all([loadRuns(days * 4 + 4), loadSpBuyRuns(days + 1), loadReconciliations(), loadProbeRuns(Math.ceil(days / 7) + 2), loadSweepSummaries()])
-        .then(([runs, spbuy, stored, probes, sweeps]) => {
+      Promise.all([loadRuns(days * 4 + 4), loadSpBuyRuns(days + 1), loadReconciliations(), loadProbeRuns(Math.ceil(days / 7) + 2), loadSweepSummaries(), loadEventRuns(500).catch(() => [])])
+        .then(([runs, spbuy, stored, probes, sweeps, eventRuns]) => {
           const list = [...RECONCILED, ...stored];
           const out = buildPaidApis({
             runs,
@@ -602,6 +622,7 @@ export function startHttpServer(): void {
             probeHosts: Object.fromEntries(PROBE_TARGETS.map((t) => [t.id, t.host])),
             osdBase: osdBase(),
             days,
+            eventRuns,
           });
           res.setHeader("Access-Control-Allow-Origin", "*");
           sendJson(res, 200, {

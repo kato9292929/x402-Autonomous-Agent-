@@ -632,6 +632,7 @@ const addrUrl = (chain, a) => (chain === 'solana' ? 'https://solscan.io/account/
 function freqOf(a, days) {
   if (a.via === 'weekly-sweep') return L(`毎週 · ${a.sweepCount}社`, `weekly · ${a.sweepCount} companies`);
   if (a.via === 'weekly-probe') return L('毎週', 'weekly');
+  if (a.via === 'event-research') return L(`イベント時 ${a.paidCount}日`, `on events · ${a.paidCount} days`);
   return L(`毎朝 ${a.paidCount}/${days}日`, `daily · ${a.paidCount}/${days} days`);
 }
 
@@ -729,6 +730,59 @@ document.querySelectorAll('#paid-tabs .tab').forEach((t) => t.addEventListener('
   renderPaid();
 }));
 loadPaid();
+
+/* ── On events: the event-driven agent (edge/, Cloudflare Agents) ─────────
+   Each run: what woke it, the data it bought, the decision, the swap. Totals
+   keep live swaps and dry runs apart, and live P&L apart from paper P&L. */
+async function loadEvents() {
+  const list = document.getElementById('events-list');
+  if (!list) return;
+  try {
+    const res = await fetch('/api/events');
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const p = await res.json();
+    const s = p.summary || {};
+    const runs = p.runs || [];
+    const pnl = (v) => (v == null ? '—' : (v >= 0 ? '+' : '−') + '$' + Math.abs(v).toFixed(2));
+    setStats('events-stats', [
+      [String(s.triggers ?? 0), 'Triggers', `${s.fromWebhook ?? 0} from the webhook, the rest manual tests`],
+      [String(s.swaps ?? 0), 'Swaps', `Sent and confirmed on Base. Dry runs (quoted and signed, not sent): ${s.dryRunSwaps ?? 0}`],
+      [money(s.dataUsd ?? 0), 'Data USDC', 'x402 data bought for the decisions'],
+      [pnl(s.pnlUsd), 'P&L', `Live swaps marked to the pool price an hour later, gas included (${(s.reviewed && s.reviewed.live) || 0} reviewed). Paper P&L of dry runs: ${pnl(s.paperPnlUsd)}`],
+    ]);
+    document.getElementById('events-when').textContent = s.lastAt ? new Date(s.lastAt).toLocaleString(LOCALE) : 'not started';
+    if (!runs.length) {
+      list.innerHTML = empty('No runs yet. The agent runs on Cloudflare once deployed, starting in dry-run mode (quotes and signs, sends nothing).');
+      return;
+    }
+    list.innerHTML = runs.map((r) => {
+      const t = r.trigger || {};
+      const side = t.direction > 0 ? 'USDC→WETH' : 'WETH→USDC';
+      const d = r.decision || {};
+      const sw = r.swap;
+      const bought = (r.research && r.research.bought) || [];
+      const paidData = bought.filter((b) => b.tx);
+      const review = r.review && r.review.pnlUsd != null ? r.review.pnlUsd : null;
+      let swapLine = '';
+      if (sw && sw.error) swapLine = reason(`swap ${sw.side} $${sw.usd}: ${sw.error}`);
+      else if (sw && sw.circle && sw.circle.txHash)
+        swapLine = facts([`${sw.side} $${sw.usd}`, sw.fillPriceUsd ? `fill $${sw.fillPriceUsd.toFixed(2)}` : null, sw.receipt ? `gas ${sw.receipt.gasEth.toFixed(6)} ETH` : null, review != null ? `P&L ${pnl(review)}` : null]);
+      else if (sw) swapLine = facts([`dry run · ${sw.side} $${sw.usd}`, (sw.quote && sw.quote.route) || null, review != null ? `paper ${pnl(review)}` : null]);
+      const spent = ((r.research && r.research.spentUsd) || 0) + ((r.research && r.research.pendingUsd) || 0);
+      const swapTx = sw && sw.circle && sw.circle.txHash;
+      return row({
+        name: `${t.manual ? 'manual' : 'swap'} ${side} $${Math.round(t.usd || 0).toLocaleString('en-US')} → <b>${esc(d.action || '—')}</b>`,
+        badge: r.dryRun ? 'dry run' : '', badgeOk: !r.dryRun,
+        cost: money(spent),
+        tx: swapTx ? txLink(swapTx, 'swap') : (t.tx && /^0x[0-9a-f]{64}$/i.test(t.tx) ? txLink(t.tx, 'trigger') : ''),
+        line: facts([new Date(r.at).toLocaleString(LOCALE), `${paidData.length}/${bought.length} data paid`, ...bought.map((b) => `${b.key}: ${b.verdict === 'as_described' ? 'ok' : b.verdict}`)]) +
+          `<div class="settle__note">${esc(String(d.reason || '').slice(0, 220))}</div>` + swapLine,
+        bad: !!(sw && sw.error),
+      });
+    }).join('') + note("Trigger: a swap of at least the threshold in the watched Uniswap v3 USDC/WETH pool on Base (Alchemy webhook), with a cooldown between wakes. Data: bought over x402 from AA's own wallet, chosen by Seller Probe's verdicts and judged with its checks. Decision: the daily Mode A score (trade flow 0.6, the pool's last hour 0.4). Swap: Uniswap Trading API, classic routing, sent from a separate Circle wallet, with per-swap and daily caps.");
+  } catch (e) { list.innerHTML = empty(`Could not load (${e})`); }
+}
+loadEvents();
 
 /* ── Scroll: solid nav, active section, reveal ──────────────────────────── */
 const nav = document.getElementById('nav');

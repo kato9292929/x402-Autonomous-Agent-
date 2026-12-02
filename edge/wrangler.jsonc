@@ -1,0 +1,42 @@
+{
+  // x402 Autonomous Agent — event-driven research and swap (Cloudflare Agents).
+  // Secrets are set with `wrangler secret put <NAME>` and never committed:
+  //   CIRCLE_API_KEY, CIRCLE_ENTITY_SECRET, UNISWAP_API_KEY, ALCHEMY_SIGNING_KEY,
+  //   TRIGGER_TOKEN, UPSTASH_REDIS_REST_URL, UPSTASH_REDIS_REST_TOKEN
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "aa-edge",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-11-20",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "durable_objects": {
+    "bindings": [{ "name": "SwapAgent", "class_name": "SwapAgent" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SwapAgent"] }],
+  "vars": {
+    // Swaps are sent only when this is "false". Everything else stops after
+    // the quote, the Permit2 signature and /swap's calldata.
+    "DRY_RUN": "true",
+    // Uniswap v3 USDC/WETH 0.3% on Base (largest by TVL/volume, 2026-12-02). Comma separated.
+    "WATCH_POOLS": "0x6c561b446416e1a00e8e93e221854d6ea4171372",
+    "MIN_EVENT_USD": "50000",
+    "COOLDOWN_MIN": "30",
+    "DATA_BUDGET_PER_TRIGGER_USD": "0.05",
+    "DATA_BUDGET_DAILY_USD": "0.5",
+    "SWAP_MAX_USD": "5",
+    "SWAP_DAILY_MAX_USD": "20",
+    "SLIPPAGE_PCT": "0.5",
+    "QUOTE_MAX_AGE_SEC": "30",
+    "REVIEW_AFTER_SEC": "3600",
+    "NETFLOW_SATURATION_USD": "1000000",
+    "BASE_RPC_URL": "https://base-rpc.publicnode.com",
+    // AA's existing Base wallet: pays x402 only (Circle DCW, EOA).
+    "X402_WALLET_ID": "",
+    "X402_WALLET_ADDRESS": "0xAE7C34B72D0f49605ee2448C5f0D0eCFB4fcfeC8",
+    // Filled after POST /admin/create-swap-wallet (or left empty: the agent keeps it in its state).
+    "SWAP_WALLET_ID": "",
+    "SWAP_WALLET_ADDRESS": "",
+    "CIRCLE_WALLET_SET_ID": "",
+    "SP_BUY_CURATED_URL": "https://probe.x402jp.com/data/curated.json"
+  }
+}

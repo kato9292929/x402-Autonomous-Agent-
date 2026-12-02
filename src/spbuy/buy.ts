@@ -13,7 +13,7 @@ import { x402Client, decodePaymentResponseHeader } from "@x402/fetch";
 import { x402HTTPClient } from "@x402/core/client";
 import type { PaymentRequirements } from "@x402/core/types";
 import { priceOf, isSignableLeg } from "../payment-guard";
-import type { ProbeClient } from "../probe/client";
+import type { ProbeClient } from "../probe/types";
 import { contentChecks, outputFromPaymentRequired } from "./judge";
 import { sentPaymentFromHeader, type findSettlement as FindSettlement } from "./settle-search";
 import { OWN_PAYTO, PAYABLE_NETWORKS, PER_CALL_CAP_USD, type Target } from "./select";

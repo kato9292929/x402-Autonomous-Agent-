@@ -16,10 +16,12 @@ export function upstashConfigured(): boolean {
 
 /** Run one Redis command via the Upstash REST API and return its `result`. */
 export async function upstashCommand<T = unknown>(
-  command: (string | number)[]
+  command: (string | number)[],
+  /** Explicit credentials (Cloudflare Workers, edge/); otherwise process.env. */
+  cfg?: { url?: string; token?: string }
 ): Promise<T> {
-  const url = process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
+  const url = cfg?.url ?? process.env.UPSTASH_REDIS_REST_URL;
+  const token = cfg?.token ?? process.env.UPSTASH_REDIS_REST_TOKEN;
   if (!url || !token) {
     throw new Error("Upstash not configured (UPSTASH_REDIS_REST_URL/TOKEN missing)");
   }

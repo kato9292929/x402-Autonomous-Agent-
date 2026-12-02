@@ -12,3 +12,8 @@ recovery_file*.dat
 
 # ローカルストア(Upstash 未設定時のフォールバック)。runtime 生成物でありコミットしない
 data/
+
+# edge/ (Cloudflare Workers): local state and secrets
+edge/.wrangler/
+edge/.dev.vars
+edge/dist-test/
