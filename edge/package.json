@@ -2,7 +2,7 @@
   "name": "aa-edge",
   "private": true,
   "version": "0.1.0",
-  "description": "x402 Autonomous Agent \u2014 event-driven research and swap on Cloudflare Agents (Durable Objects)",
+  "description": "x402 Autonomous Agent — event-driven research and swap on Cloudflare Agents (Durable Objects)",
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
@@ -11,7 +11,9 @@
     "test": "tsc -p tsconfig.test.json && node -e \"require('fs').writeFileSync('dist-test/package.json','{\\\"type\\\":\\\"commonjs\\\"}')\" && node --test dist-test/edge/test/*.test.js"
   },
   "dependencies": {
-    "agents": "0.33.0"
+    "@anthropic-ai/sdk": "1.8.0",
+    "agents": "0.33.0",
+    "zod": "3.25.76"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261119.1",

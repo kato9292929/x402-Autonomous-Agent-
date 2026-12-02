@@ -15,11 +15,20 @@ export interface EventRunRecord {
   trigger: { source: string; manual: boolean; pool: string; tx: string; usd: number; direction: 1 | -1 };
   research: {
     considered: number;
-    bought: Array<{ key: string; host: string; path: string; method: string; verdict: string; reason: string; quotedUsd: number | null; amountUsd: number | null; tx: string | null; network: string | null }>;
+    bought: Array<{ key: string; host: string; path: string; method: string; verdict: string; reason: string; quotedUsd: number | null; amountUsd: number | null; tx: string | null; network: string | null; usedByLlm?: boolean; unusedStreak?: number; unusedWhy?: string | null }>;
     spentUsd: number;
     pendingUsd: number;
   };
-  decision: { action: "buy" | "sell" | "hold"; reason: string; sizeUsd: number; market: { priceUsd: number | null } };
+  decision: {
+    action: "buy" | "sell" | "hold";
+    reason: string;
+    sizeUsd: number;
+    usedData?: string[];
+    unusedData?: Array<{ key: string; why: string }>;
+    market: { priceUsd: number | null };
+    /** Claude's call (full input kept by the agent, GET /admin/runs/:id/llm). */
+    llm?: { modelRequested: string; modelServed: string | null; fallback: boolean; effort: string; stopReason: string | null; output: string | null; usage: { inputTokens: number; outputTokens: number } | null; error: string | null; inputChars: number; inputSha256: string } | null;
+  };
   plan: { side: "buy" | "sell"; usd: number; proposedUsd: number; refused: string | null; forced: boolean } | null;
   swap: {
     side: "buy" | "sell";

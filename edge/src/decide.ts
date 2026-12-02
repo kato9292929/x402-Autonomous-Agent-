@@ -1,104 +1,150 @@
 /**
- * The decision for one trigger, with Mode A's scoring (src/modes/scoring.ts
- * scoreSmartMoney) — no new model:
+ * The decision for one trigger, made by Claude from what was bought.
  *
- *   flow  ← the triggering swap: its USDC size, its side as the direction
- *   score ← the market's own read of the same pool from the data bought:
- *           the share of buys in the last hour (CoinGecko pool data), mapped
- *           onto 0..1 in the event's direction (0.5 → 0, all one side → 1)
- *
- * BUY long → swap USDC→WETH, BUY short → WETH→USDC, SKIP → nothing.
- * Nothing is done when any data failed Seller Probe's checks, when no data
- * was bought, or when no price could be read.
+ * Claude receives the triggering swap (pool, size, side) and the response
+ * bodies of the data bought over x402, unedited, and returns JSON:
+ * buy / sell / hold, an amount in USD, the reason, the data it relied on and
+ * the data it did not use. The code keeps the guards that do not depend on
+ * judgment:
+ *   - nothing is decided (no Claude call) when no data was bought, when any
+ *     data failed Seller Probe's checks, or when no WETH price could be read;
+ *   - the caps (per swap, per day), slippage and price impact are enforced by
+ *     the agent and the swap step, whatever Claude proposes — an amount over a
+ *     cap is not sent.
+ * Every call is recorded with its full input, output and the model that served it.
  */
-import { scoreSmartMoney, SCORING, type Decision } from "../../src/modes/scoring";
+import Anthropic from "@anthropic-ai/sdk";
+import * as z from "zod/v4";
+import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import type { SwapEvent } from "./alchemy";
 import type { Bought } from "./research";
 import { WETH } from "./config";
 
 export interface MarketRead {
-  /** WETH in USD. */
+  /** WETH in USD, read from the bought data (needed to size a sell). */
   priceUsd: number | null;
   priceFrom: string | null;
-  /** The pool the read came from, and its last-hour trade counts. */
-  pool: { address: string; name: string | null; buysH1: number | null; sellsH1: number | null; priceChangeH1Pct: number | null } | null;
-  fundingRate: number | null;
 }
 
 const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === "object" && !Array.isArray(v);
 const n = (v: unknown): number | null => {
   const x = typeof v === "string" ? Number(v) : typeof v === "number" ? v : NaN;
-  return Number.isFinite(x) ? x : null;
+  return Number.isFinite(x) && x > 0 ? x : null;
 };
 
-/** WETH price, pool flow and funding from what was bought. */
-export function readMarket(bought: Bought[], watchedPool: string): MarketRead {
-  const out: MarketRead = { priceUsd: null, priceFrom: null, pool: null, fundingRate: null };
-  const weth = WETH.toLowerCase();
-
-  const token = bought.find((b) => b.key === "token" && b.record.verdict === "as_described");
+/** The WETH price in the bought data: CoinGecko token, else a WETH-based pool, else x402engine. */
+export function readPrice(bought: Bought[], watchedPool: string): MarketRead {
+  const ok = (k: string) => bought.find((b) => b.key === k && b.record.verdict === "as_described");
+  const token = ok("token");
   const attrs = isObj(token?.json) && isObj(token!.json.data) ? token!.json.data.attributes : null;
-  if (isObj(attrs) && n(attrs.price_usd)) {
-    out.priceUsd = n(attrs.price_usd);
-    out.priceFrom = "coingecko token";
-  }
-
-  const pools = bought.find((b) => b.key === "pools" && b.record.verdict === "as_described");
+  if (isObj(attrs) && n(attrs.price_usd)) return { priceUsd: n(attrs.price_usd), priceFrom: "coingecko token" };
+  const pools = ok("pools");
   const list: any[] = isObj(pools?.json) && Array.isArray(pools!.json.data) ? pools!.json.data : [];
-  const baseIsWeth = (p: any) => String(p?.relationships?.base_token?.data?.id ?? "").toLowerCase().endsWith(weth);
-  const pick =
-    list.find((p) => String(p?.attributes?.address ?? "").toLowerCase() === watchedPool.toLowerCase()) ??
-    list.find((p) => baseIsWeth(p) && /usdc/i.test(String(p?.attributes?.name ?? "")));
-  if (pick && isObj(pick.attributes)) {
-    const a = pick.attributes;
-    const h1 = a.transactions?.h1 ?? {};
-    out.pool = {
-      address: String(a.address ?? ""),
-      name: a.name ?? null,
-      buysH1: n(h1.buys),
-      sellsH1: n(h1.sells),
-      priceChangeH1Pct: n(a.price_change_percentage?.h1),
-    };
-    if (out.priceUsd === null && baseIsWeth(pick) && n(a.base_token_price_usd)) {
-      out.priceUsd = n(a.base_token_price_usd);
-      out.priceFrom = "coingecko pool";
-    }
-  }
-
-  const price = bought.find((b) => b.key === "price" && b.record.verdict === "as_described");
-  if (out.priceUsd === null && isObj(price?.json)) {
+  const wethBase = (p: any) => String(p?.relationships?.base_token?.data?.id ?? "").toLowerCase().endsWith(WETH.toLowerCase());
+  const pick = list.find((p) => String(p?.attributes?.address ?? "").toLowerCase() === watchedPool.toLowerCase() && wethBase(p)) ?? list.find(wethBase);
+  if (pick && n(pick.attributes?.base_token_price_usd)) return { priceUsd: n(pick.attributes.base_token_price_usd), priceFrom: "coingecko pool" };
+  const price = ok("price");
+  if (isObj(price?.json)) {
     const j = price!.json as Record<string, any>;
     const v = n(j.price ?? j.usd ?? j.ethereum?.usd ?? j.data?.price);
-    if (v) {
-      out.priceUsd = v;
-      out.priceFrom = "x402engine";
-    }
+    if (v) return { priceUsd: v, priceFrom: "x402engine" };
   }
+  return { priceUsd: null, priceFrom: null };
+}
 
-  const funding = bought.find((b) => b.key === "funding" && b.record.verdict === "as_described");
-  if (isObj(funding?.json)) {
-    const j = funding!.json as Record<string, any>;
-    const rows = Array.isArray(j.data) ? j.data : Array.isArray(j.history) ? j.history : Array.isArray(j) ? j : [];
-    const last = rows.length ? rows[rows.length - 1] : j;
-    out.fundingRate = n(last?.fundingRate ?? last?.funding_rate ?? last?.rate ?? j.fundingRate);
-  }
-  return out;
+/** What Claude must return. */
+export const DecisionSchema = z.object({
+  action: z.enum(["buy", "sell", "hold"]).describe("buy = swap USDC for WETH; sell = swap WETH for USDC; hold = do nothing"),
+  amount_usd: z.number().describe("USD notional to swap; 0 for hold"),
+  reason: z.string().describe("Why, in a few sentences, citing the figures used"),
+  used_data: z.array(z.string()).describe("Keys of the data that the decision rests on"),
+  unused_data: z
+    .array(z.object({ key: z.string(), why: z.string() }))
+    .describe("Keys of the data given but not used, each with the reason"),
+});
+export type LlmDecision = z.infer<typeof DecisionSchema>;
+
+export interface LlmCall {
+  modelRequested: string;
+  /** The model that answered (differs when a refusal fell back to another model). */
+  modelServed: string | null;
+  fallback: boolean;
+  effort: string;
+  stopReason: string | null;
+  input: { system: string; user: string };
+  /** The raw text Claude returned. */
+  output: string | null;
+  usage: { inputTokens: number; outputTokens: number } | null;
+  error: string | null;
 }
 
 export interface TriggerDecision {
   action: "buy" | "sell" | "hold";
   reason: string;
   sizeUsd: number;
-  score: Decision | null;
-  candidate: { netFlowUsd: number; direction: 1 | -1; normalizedScore: number | undefined; scoreFrom: string } | null;
-  market: MarketRead;
   usedData: string[];
+  unusedData: Array<{ key: string; why: string }>;
+  market: MarketRead;
+  llm: LlmCall | null;
 }
 
-export function decide(event: SwapEvent, bought: Bought[], watchedPool: string, o: { netflowSaturationUsd: number }): TriggerDecision {
-  const market = readMarket(bought, watchedPool);
-  const usedData = bought.filter((b) => b.record.verdict === "as_described").map((b) => `${b.key}: ${b.record.host}${new URL(b.record.url).pathname}`);
-  const hold = (reason: string): TriggerDecision => ({ action: "hold", reason, sizeUsd: 0, score: null, candidate: null, market, usedData });
+export interface LlmOptions {
+  client: Pick<Anthropic, "beta">;
+  model: string;
+  effort: "low" | "medium" | "high" | "xhigh" | "max";
+  caps: { swapMaxUsd: number; swapLeftTodayUsd: number; slippagePct: number };
+  /** The swap wallet's balances, so a sell is not proposed with no WETH. */
+  balances?: { usdc: number; weth: number } | null;
+}
+
+export const SYSTEM_PROMPT = [
+  "You decide one trade for an autonomous agent on Base: swap USDC for WETH (buy), WETH for USDC (sell), or do nothing (hold).",
+  "You are woken by one large swap in a watched Uniswap USDC/WETH pool. You get that swap and the responses of market data the agent has just bought, unedited.",
+  "Decide from the data. Hold when the data does not support a trade; holding is a normal outcome.",
+  "The amount is in USD. It must not exceed the per-swap cap or what is left of today's cap; anything over a cap is not sent. Use 0 for hold.",
+  "Do not propose a sell larger than the WETH the wallet holds, or a buy larger than its USDC.",
+  "In used_data list the keys of the data your decision rests on; in unused_data list every other key you were given, with why you did not use it.",
+].join("\n");
+
+export function buildUserPrompt(event: SwapEvent, bought: Bought[], o: Pick<LlmOptions, "caps" | "balances">, price: MarketRead): string {
+  const parts: string[] = [];
+  parts.push(
+    "## Trigger",
+    JSON.stringify({
+      pool: event.pool,
+      pool_tokens: "token0 WETH, token1 USDC (Uniswap v3, Base)",
+      swap_usd: event.usd,
+      side: event.direction > 0 ? "USDC in, WETH out (someone bought WETH)" : "WETH in, USDC out (someone sold WETH)",
+      tx: event.tx,
+      source: event.source,
+    }),
+    "## Limits",
+    JSON.stringify({
+      per_swap_cap_usd: o.caps.swapMaxUsd,
+      left_today_usd: Number(o.caps.swapLeftTodayUsd.toFixed(2)),
+      slippage_pct: o.caps.slippagePct,
+      wallet: o.balances ?? "unknown",
+      weth_price_usd: price.priceUsd,
+      weth_price_from: price.priceFrom,
+    }),
+    "## Data bought for this decision"
+  );
+  for (const b of bought) {
+    parts.push(
+      `### ${b.key}: ${b.record.request.method} ${b.record.request.url}`,
+      `seller: ${b.record.operator} (${b.record.host}); paid ${b.record.amount_usd ?? b.record.quoted_usd ?? "?"} USDC; Seller Probe checks: ${b.record.verdict}`,
+      "```",
+      b.body ?? "(no body)",
+      "```"
+    );
+  }
+  return parts.join("\n");
+}
+
+/** Claude's decision, with the code's guards before it. */
+export async function decide(event: SwapEvent, bought: Bought[], watchedPool: string, o: LlmOptions): Promise<TriggerDecision> {
+  const market = readPrice(bought, watchedPool);
+  const hold = (reason: string, llm: LlmCall | null = null): TriggerDecision => ({ action: "hold", reason, sizeUsd: 0, usedData: [], unusedData: [], market, llm });
 
   if (!bought.length) return hold("no data bought");
   const failed = bought.filter((b) => b.record.verdict !== "as_described");
@@ -107,21 +153,42 @@ export function decide(event: SwapEvent, bought: Bought[], watchedPool: string, 
   }
   if (!market.priceUsd) return hold("no WETH price in the data");
 
-  let normalizedScore: number | undefined;
-  let scoreFrom = "none (flow only)";
-  const p = market.pool;
-  if (p && p.buysH1 !== null && p.sellsH1 !== null && p.buysH1 + p.sellsH1 > 0) {
-    const share = p.buysH1 / (p.buysH1 + p.sellsH1);
-    const along = event.direction > 0 ? share : 1 - share;
-    normalizedScore = Math.max(0, Math.min(1, (along - 0.5) * 2));
-    scoreFrom = `h1 ${event.direction > 0 ? "buy" : "sell"} share ${(along * 100).toFixed(1)}% (${p.buysH1} buys / ${p.sellsH1} sells)`;
+  const user = buildUserPrompt(event, bought, o, market);
+  const call: LlmCall = {
+    modelRequested: o.model,
+    modelServed: null,
+    fallback: false,
+    effort: o.effort,
+    stopReason: null,
+    input: { system: SYSTEM_PROMPT, user },
+    output: null,
+    usage: null,
+    error: null,
+  };
+  try {
+    const res = await o.client.beta.messages.parse({
+      model: o.model,
+      max_tokens: 16000,
+      system: SYSTEM_PROMPT,
+      messages: [{ role: "user", content: user }],
+      output_config: { effort: o.effort, format: betaZodOutputFormat(DecisionSchema) },
+      // On a classifier refusal, retry on the model Anthropic recommends for that category.
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+    });
+    call.modelServed = res.model;
+    call.stopReason = res.stop_reason;
+    call.fallback = (res.usage.iterations ?? []).some((it: { type?: string }) => it.type === "fallback_message");
+    call.usage = { inputTokens: res.usage.input_tokens, outputTokens: res.usage.output_tokens };
+    call.output = res.content.map((b) => (b.type === "text" ? b.text : "")).join("") || null;
+    if (res.stop_reason === "refusal") return hold(`Claude declined (${res.stop_details?.category ?? "no category"})`, call);
+    const d = res.parsed_output;
+    if (!d) return hold(`Claude's answer did not match the schema (stop: ${res.stop_reason})`, call);
+    if (d.action === "hold") return { action: "hold", reason: d.reason, sizeUsd: 0, usedData: d.used_data, unusedData: d.unused_data, market, llm: call };
+    if (!(d.amount_usd > 0)) return hold(`Claude chose ${d.action} with amount ${d.amount_usd}`, call);
+    return { action: d.action, reason: d.reason, sizeUsd: Math.round(d.amount_usd * 100) / 100, usedData: d.used_data, unusedData: d.unused_data, market, llm: call };
+  } catch (err) {
+    call.error = String(err instanceof Error ? err.message : err).slice(0, 400);
+    return hold(`Claude call failed: ${call.error}`, call);
   }
-  const candidate = { netFlowUsd: event.direction * event.usd, direction: event.direction, normalizedScore, scoreFrom };
-  const d = scoreSmartMoney(candidate, { netflowSaturationUsd: o.netflowSaturationUsd });
-  const why =
-    `Mode A score ${d.score} (flow ${d.breakdown.flowComponent} × ${SCORING.W_FLOW} + market ${d.breakdown.scoreComponent} × ${SCORING.W_SCORE}; ` +
-    `buy at |score| ≥ ${SCORING.BUY_THRESHOLD}) | trigger ${event.direction > 0 ? "USDC→WETH" : "WETH→USDC"} $${Math.round(event.usd).toLocaleString("en-US")} ` +
-    `(saturates at $${o.netflowSaturationUsd.toLocaleString("en-US")}) | ${scoreFrom} | WETH $${market.priceUsd} (${market.priceFrom})`;
-  if (d.action === "SKIP") return { action: "hold", reason: `SKIP: ${why}`, sizeUsd: 0, score: d, candidate, market, usedData };
-  return { action: d.direction === "long" ? "buy" : "sell", reason: `BUY ${d.direction}: ${why}`, sizeUsd: d.sizeUsdProposal, score: d, candidate, market, usedData };
 }

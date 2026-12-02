@@ -117,6 +117,8 @@ export interface Bought {
   record: SpBuyRecord;
   /** Parsed JSON of a delivered body, when it is JSON. */
   json: unknown;
+  /** The delivered body as text, unedited (what Claude reads). */
+  body: string | null;
 }
 
 export interface ResearchResult {
@@ -164,6 +166,7 @@ export async function research(
     });
     res.spentUsd += r.paidUsd;
     res.pendingUsd += r.pendingUsd;
+    const body = r.body ? r.body.toString("utf8") : null;
     let json: unknown = undefined;
     if (r.body) {
       try {
@@ -172,7 +175,7 @@ export async function research(
         json = undefined;
       }
     }
-    res.bought.push({ key, record: r.record, json });
+    res.bought.push({ key, record: r.record, json, body });
   }
   return res;
 }

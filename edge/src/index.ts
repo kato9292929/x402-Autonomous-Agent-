@@ -8,6 +8,7 @@
  *                                { usd?, direction?, tx?, dryRun?, force?, wait? }
  *   GET  /status                 settings, today's counters, recent runs (no secrets)
  *   GET  /admin/wallets          Circle account type of each wallet (Bearer)
+ *   GET  /admin/runs/:id/llm     Claude's full input and output for one run (Bearer)
  *   POST /admin/create-swap-wallet   create the swap wallet once (Bearer)
  *   GET  /admin/graphql-query    the Custom Webhook query for the watched pools
  */
@@ -82,6 +83,8 @@ export default {
       if (url.pathname === "/admin/graphql-query") return json({ pools: cfg.pools, query: graphqlQuery(cfg.pools) });
       if (!authorized(req, env)) return json({ ok: false, error: "unauthorized" }, 401);
       if (req.method === "GET" && url.pathname === "/admin/wallets") return json(await (await agent(env)).walletInfo());
+      const m = url.pathname.match(/^\/admin\/runs\/(.+)\/llm$/);
+      if (req.method === "GET" && m) return json(await (await agent(env)).llmIo(decodeURIComponent(m[1])));
       if (req.method === "POST" && url.pathname === "/admin/create-swap-wallet") return json(await (await agent(env)).createSwapWallet());
     }
 

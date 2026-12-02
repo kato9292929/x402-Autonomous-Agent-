@@ -775,11 +775,13 @@ async function loadEvents() {
         badge: r.dryRun ? 'dry run' : '', badgeOk: !r.dryRun,
         cost: money(spent),
         tx: swapTx ? txLink(swapTx, 'swap') : (t.tx && /^0x[0-9a-f]{64}$/i.test(t.tx) ? txLink(t.tx, 'trigger') : ''),
-        line: facts([new Date(r.at).toLocaleString(LOCALE), `${paidData.length}/${bought.length} data paid`, ...bought.map((b) => `${b.key}: ${b.verdict === 'as_described' ? 'ok' : b.verdict}`)]) +
+        line: facts([new Date(r.at).toLocaleString(LOCALE), `${paidData.length}/${bought.length} data paid`,
+            d.llm ? `${d.llm.modelServed || d.llm.modelRequested}${d.llm.fallback ? ' (fallback)' : ''}` : null,
+            ...bought.map((b) => `${b.key}: ${b.verdict !== 'as_described' ? b.verdict : b.usedByLlm === false ? `not used${b.unusedStreak > 1 ? ` ×${b.unusedStreak}` : ''}` : 'used'}`)]) +
           `<div class="settle__note">${esc(String(d.reason || '').slice(0, 220))}</div>` + swapLine,
         bad: !!(sw && sw.error),
       });
-    }).join('') + note("Trigger: a swap of at least the threshold in the watched Uniswap v3 USDC/WETH pool on Base (Alchemy webhook), with a cooldown between wakes. Data: bought over x402 from AA's own wallet, chosen by Seller Probe's verdicts and judged with its checks. Decision: the daily Mode A score (trade flow 0.6, the pool's last hour 0.4). Swap: Uniswap Trading API, classic routing, sent from a separate Circle wallet, with per-swap and daily caps.");
+    }).join('') + note("Trigger: a swap of at least the threshold in the watched Uniswap v3 USDC/WETH pool on Base (Alchemy webhook), with a cooldown between wakes. Data: bought over x402 from AA's own wallet, chosen by Seller Probe's verdicts and judged with its checks. Decision: Claude reads the trigger and the bought responses as they came and returns buy, sell or hold with an amount and its reason; its input, output and model are kept for every run, and data it leaves unused is marked (×N = N runs in a row). Swap: Uniswap Trading API, classic routing, sent from a separate Circle wallet, with per-swap and daily caps.");
   } catch (e) { list.innerHTML = empty(`Could not load (${e})`); }
 }
 loadEvents();

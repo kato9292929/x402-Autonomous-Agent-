@@ -106,42 +106,97 @@ test("research requests: Seller Probe's, pointed at WETH on Base, changed inputs
 });
 
 const rec = (verdict: string, host = "pro-api.coingecko.com") =>
-  ({ verdict, verdict_reason: verdict === "as_described" ? "ok" : "fail: x", host, url: `https://${host}/p`, request: { method: "GET", url: `https://${host}/p`, body: null, values: [] } }) as any;
-const poolsJson = (buys: number, sells: number) => ({
-  data: [{ attributes: { address: POOL, name: "WETH / USDC 0.3%", base_token_price_usd: "3000.5", transactions: { h1: { buys, sells } }, price_change_percentage: { h1: "0.4" } }, relationships: { base_token: { data: { id: "base_" + WETH.toLowerCase() } } } }],
-});
+  ({ verdict, verdict_reason: verdict === "as_described" ? "ok" : "fail: x", host, operator: host, url: `https://${host}/p`, amount_usd: 0.005, quoted_usd: 0.005, request: { method: "GET", url: `https://${host}/p`, body: null, values: [] } }) as any;
+const poolsJson = {
+  data: [{ attributes: { address: POOL, name: "WETH / USDC 0.3%", base_token_price_usd: "3000.5", transactions: { h1: { buys: 80, sells: 20 } } }, relationships: { base_token: { data: { id: "base_" + WETH.toLowerCase() } } } }],
+};
 const tokenJson = { data: { attributes: { price_usd: "3001.2" } } };
 const ev = (usd: number, direction: 1 | -1) => ({ source: "alchemy" as const, pool: POOL, tx: "0x1", usd, direction });
+const boughtOk = (): Bought[] => [
+  { key: "pools", record: rec("as_described"), json: poolsJson, body: JSON.stringify(poolsJson) },
+  { key: "token", record: rec("as_described"), json: tokenJson, body: JSON.stringify(tokenJson) },
+  { key: "news", record: rec("as_described", "api.exa.ai"), json: { results: [] }, body: '{"results":[]}' },
+];
 
-test("decide: Mode A's score from flow + the pool's hour; buy, sell or hold", () => {
-  const bought = (buys: number, sells: number): Bought[] => [
-    { key: "pools", record: rec("as_described"), json: poolsJson(buys, sells) },
-    { key: "token", record: rec("as_described"), json: tokenJson },
-  ];
-  // $300k buy, 80% buys in the hour: flow 0.3, market 0.6 → 0.6*0.3 + 0.4*0.6 = 0.42 → BUY long, $4.2
-  const b = decide(ev(300_000, 1), bought(80, 20), POOL, { netflowSaturationUsd: 1_000_000 });
-  assert.equal(b.action, "buy");
-  assert.equal(b.score!.score, 0.42);
-  assert.equal(b.sizeUsd, 4.2);
-  assert.equal(b.market.priceUsd, 3001.2);
-  // Same flow selling into a buying market: market 0 → 0.18 short → sell
-  const s = decide(ev(300_000, -1), bought(80, 20), POOL, { netflowSaturationUsd: 1_000_000 });
-  assert.equal(s.action, "sell");
-  // $60k with a balanced hour: below the threshold → hold
-  assert.equal(decide(ev(60_000, 1), bought(50, 50), POOL, { netflowSaturationUsd: 1_000_000 }).action, "hold");
+/** A stand-in for the Anthropic client: records the request, returns what it is told. */
+function fakeClaude(reply: { parsed?: unknown; stop?: string; model?: string; fallback?: boolean; throws?: Error }) {
+  const calls: any[] = [];
+  const client = {
+    beta: {
+      messages: {
+        parse: async (params: any) => {
+          calls.push(params);
+          if (reply.throws) throw reply.throws;
+          return {
+            model: reply.model ?? params.model,
+            stop_reason: reply.stop ?? "end_turn",
+            stop_details: reply.stop === "refusal" ? { category: "cyber" } : null,
+            usage: { input_tokens: 1234, output_tokens: 210, iterations: reply.fallback ? [{ type: "message" }, { type: "fallback_message" }] : [{ type: "message" }] },
+            content: [{ type: "text", text: JSON.stringify(reply.parsed ?? {}) }],
+            parsed_output: reply.parsed ?? null,
+          };
+        },
+      },
+    },
+  };
+  return { client: client as any, calls };
+}
+const llmOpts = (client: any) => ({ client, model: "claude-opus-5-5", effort: "high" as const, caps: { swapMaxUsd: 5, swapLeftTodayUsd: 20, slippagePct: 0.5 }, balances: { usdc: 10, weth: 0 } });
+
+test("decide: Claude gets the trigger and every body unedited, and its JSON is the decision", async () => {
+  const { client, calls } = fakeClaude({ parsed: { action: "buy", amount_usd: 2.345, reason: "80% buys in the hour", used_data: ["pools", "token"], unused_data: [{ key: "news", why: "empty" }] } });
+  const d = await decide(ev(300_000, 1), boughtOk(), POOL, llmOpts(client));
+  assert.equal(d.action, "buy");
+  assert.equal(d.sizeUsd, 2.35);
+  assert.deepEqual(d.usedData, ["pools", "token"]);
+  assert.deepEqual(d.unusedData, [{ key: "news", why: "empty" }]);
+  assert.equal(d.market.priceUsd, 3001.2);
+  const req = calls[0];
+  assert.equal(req.model, "claude-opus-5-5");
+  assert.equal(req.output_config.effort, "high");
+  assert.ok(req.output_config.format, "structured output schema");
+  assert.equal(req.fallbacks, "default");
+  const user = req.messages[0].content as string;
+  assert.ok(user.includes(JSON.stringify(poolsJson)) && user.includes(JSON.stringify(tokenJson)), "bodies passed as they came");
+  assert.match(user, /"swap_usd":300000/);
+  assert.match(user, /"per_swap_cap_usd":5/);
+  // Recorded: input, output, model.
+  assert.equal(d.llm!.modelRequested, "claude-opus-5-5");
+  assert.equal(d.llm!.modelServed, "claude-opus-5-5");
+  assert.equal(d.llm!.input.user, user);
+  assert.match(d.llm!.output!, /"action":"buy"/);
+  assert.deepEqual(d.llm!.usage, { inputTokens: 1234, outputTokens: 210 });
 });
 
-test("decide: nothing when data failed its checks, none was bought, or there is no price", () => {
-  const failed: Bought[] = [
-    { key: "pools", record: rec("as_described"), json: poolsJson(90, 10) },
-    { key: "news", record: rec("not_as_described", "api.exa.ai"), json: {} },
-  ];
-  const d = decide(ev(900_000, 1), failed, POOL, { netflowSaturationUsd: 1_000_000 });
+test("decide: Claude's hold, a refusal, a failed call and a fallback model are all recorded", async () => {
+  let f = fakeClaude({ parsed: { action: "hold", amount_usd: 0, reason: "mixed", used_data: ["pools"], unused_data: [] } });
+  assert.equal((await decide(ev(300_000, 1), boughtOk(), POOL, llmOpts(f.client))).action, "hold");
+  f = fakeClaude({ stop: "refusal" });
+  const r = await decide(ev(300_000, 1), boughtOk(), POOL, llmOpts(f.client));
+  assert.equal(r.action, "hold");
+  assert.match(r.reason, /declined \(cyber\)/);
+  f = fakeClaude({ throws: new Error("overloaded") });
+  const e = await decide(ev(300_000, 1), boughtOk(), POOL, llmOpts(f.client));
+  assert.equal(e.action, "hold");
+  assert.equal(e.llm!.error, "overloaded");
+  f = fakeClaude({ parsed: { action: "sell", amount_usd: 1, reason: "x", used_data: [], unused_data: [] }, model: "claude-opus-5", fallback: true });
+  const fb = await decide(ev(300_000, -1), boughtOk(), POOL, llmOpts(f.client));
+  assert.equal(fb.llm!.modelServed, "claude-opus-5");
+  assert.equal(fb.llm!.fallback, true);
+  f = fakeClaude({ parsed: { action: "buy", amount_usd: 0, reason: "x", used_data: [], unused_data: [] } });
+  assert.equal((await decide(ev(300_000, 1), boughtOk(), POOL, llmOpts(f.client))).action, "hold", "buy with no amount is not a trade");
+});
+
+test("decide: no Claude call when data failed its checks, none was bought, or there is no price", async () => {
+  const f = fakeClaude({ parsed: { action: "buy", amount_usd: 1, reason: "x", used_data: [], unused_data: [] } });
+  const failed: Bought[] = [...boughtOk(), { key: "funding", record: rec("not_as_described", "agent402.tools"), json: {}, body: "{}" }];
+  const d = await decide(ev(900_000, 1), failed, POOL, llmOpts(f.client));
   assert.equal(d.action, "hold");
-  assert.match(d.reason, /content check not passed: news/);
-  assert.equal(decide(ev(900_000, 1), [], POOL, { netflowSaturationUsd: 1_000_000 }).reason, "no data bought");
-  const noPrice: Bought[] = [{ key: "funding", record: rec("as_described", "agent402.tools"), json: { data: [] } }];
-  assert.equal(decide(ev(900_000, 1), noPrice, POOL, { netflowSaturationUsd: 1_000_000 }).reason, "no WETH price in the data");
+  assert.match(d.reason, /content check not passed: funding/);
+  assert.equal((await decide(ev(900_000, 1), [], POOL, llmOpts(f.client))).reason, "no data bought");
+  const noPrice: Bought[] = [{ key: "news", record: rec("as_described", "api.exa.ai"), json: {}, body: "{}" }];
+  assert.equal((await decide(ev(900_000, 1), noPrice, POOL, llmOpts(f.client))).reason, "no WETH price in the data");
+  assert.equal(f.calls.length, 0);
 });
 
 test("Permit2 typed data: PermitSingle as the primary type; wei → ETH for Circle's amount", () => {

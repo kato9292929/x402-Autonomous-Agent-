@@ -2,7 +2,7 @@
   // x402 Autonomous Agent — event-driven research and swap (Cloudflare Agents).
   // Secrets are set with `wrangler secret put <NAME>` and never committed:
   //   CIRCLE_API_KEY, CIRCLE_ENTITY_SECRET, UNISWAP_API_KEY, ALCHEMY_SIGNING_KEY,
-  //   TRIGGER_TOKEN, UPSTASH_REDIS_REST_URL, UPSTASH_REDIS_REST_TOKEN
+  //   TRIGGER_TOKEN, UPSTASH_REDIS_REST_URL, UPSTASH_REDIS_REST_TOKEN, ANTHROPIC_API_KEY
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "aa-edge",
   "main": "src/index.ts",
@@ -28,8 +28,9 @@
     "SLIPPAGE_PCT": "0.5",
     "QUOTE_MAX_AGE_SEC": "30",
     "REVIEW_AFTER_SEC": "3600",
-    // Mode A's own value. Lower it (e.g. 1000000) to let the swap size count for more.
-    "NETFLOW_SATURATION_USD": "10000000",
+    // The decision: Claude reads the trigger and the bought data, returns buy/sell/hold + amount + reason.
+    "LLM_MODEL": "claude-opus-5-5",
+    "LLM_EFFORT": "high",
     "BASE_RPC_URL": "https://base-rpc.publicnode.com",
     // AA's existing Base wallet: pays x402 only (Circle DCW, EOA).
     "X402_WALLET_ID": "",

@@ -3,7 +3,7 @@
  * Object with SQLite). Woken by events, never by a daily cron:
  *
  *   accept(event)  dedupe by tx, cooldown, then schedule run() right away
- *   run(event)     research (x402) → decide (Mode A) → swap (Uniswap, caps)
+ *   run(event)     research (x402) → decide (Claude) → swap (Uniswap, caps)
  *   review(runId)  1 hour after a swap: mark it to the pool price (P&L)
  *
  * Everything it does is kept in its own SQLite and appended to the Upstash
@@ -11,6 +11,7 @@
  * 06:00 purchase's records.
  */
 import { Agent } from "agents";
+import Anthropic from "@anthropic-ai/sdk";
 import { loadSources } from "../../src/spbuy/select";
 import { buildEvmPayingClient } from "../../src/probe/evm-client";
 import { upstashCommand } from "../../src/store/upstash-rest";
@@ -18,10 +19,11 @@ import type { ProbeClient } from "../../src/probe/types";
 import { jstDay, settings, type Env, type Settings } from "./config";
 import type { SwapEvent } from "./alchemy";
 import { research, researchTargets, type ResearchResult } from "./research";
-import { decide, type TriggerDecision } from "./decide";
+import { decide, type LlmCall, type TriggerDecision } from "./decide";
 import { executeSwap, type SwapRecord } from "./swap";
 import { circleSigner, createSwapWallet, getWallet, type CircleCreds } from "./circle";
-import { poolPriceUsd } from "./chain";
+import { erc20Balance, poolPriceUsd } from "./chain";
+import { USDC, WETH } from "./config";
 
 export interface AgentState {
   lastTriggerAt: string | null;
@@ -57,12 +59,17 @@ export interface EventRun {
       tx: string | null;
       network: string | null;
       checks: Array<{ name: string; result: string; detail: string }> | null;
+      /** Whether Claude's decision rested on it; how many decisions in a row did not. */
+      usedByLlm?: boolean;
+      unusedStreak?: number;
+      unusedWhy?: string | null;
     }>;
     spentUsd: number;
     pendingUsd: number;
     skipped: ResearchResult["skipped"];
   };
-  decision: Omit<TriggerDecision, "market"> & { market: TriggerDecision["market"] };
+  /** The decision; `llm` without its full input (kept in the agent's own SQLite, GET /admin/runs/:id). */
+  decision: Omit<TriggerDecision, "llm"> & { llm: (Omit<LlmCall, "input"> & { inputChars: number; inputSha256: string }) | null };
   /** What was sent to the swap step, after the caps. */
   plan: { side: "buy" | "sell"; usd: number; proposedUsd: number; refused: string | null; forced: boolean } | null;
   swap: SwapRecord | null;
@@ -86,6 +93,11 @@ const RUNS_KEY = "event_runs";
 const REVIEWS_KEY = "event_reviews";
 const PER_CALL_DATA_CAP_USD = 0.01;
 
+async function sha256Hex(s: string): Promise<string> {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 export class SwapAgent extends Agent<Env, AgentState> {
   initialState: AgentState = { lastTriggerAt: null, swapWallet: null };
   private sources: { at: number; value: Awaited<ReturnType<typeof loadSources>> } | null = null;
@@ -95,6 +107,8 @@ export class SwapAgent extends Agent<Env, AgentState> {
     this.sql`CREATE TABLE IF NOT EXISTS reviews (run_id TEXT PRIMARY KEY, at TEXT, json TEXT)`;
     this.sql`CREATE TABLE IF NOT EXISTS seen (tx TEXT PRIMARY KEY, at TEXT)`;
     this.sql`CREATE TABLE IF NOT EXISTS daily (day TEXT PRIMARY KEY, data_usd REAL, swap_usd REAL, triggers INTEGER, swaps INTEGER)`;
+    this.sql`CREATE TABLE IF NOT EXISTS llm_io (run_id TEXT PRIMARY KEY, at TEXT, json TEXT)`;
+    this.sql`CREATE TABLE IF NOT EXISTS data_unused (key TEXT PRIMARY KEY, streak INTEGER, at TEXT)`;
   }
 
   private cfg(): Settings {
@@ -187,7 +201,7 @@ export class SwapAgent extends Agent<Env, AgentState> {
       dryRun,
       trigger: { ...event, manual: !!opts.manual },
       research: { considered: 0, bought: [], spentUsd: 0, pendingUsd: 0, skipped: [] },
-      decision: { action: "hold", reason: "not decided", sizeUsd: 0, score: null, candidate: null, market: { priceUsd: null, priceFrom: null, pool: null, fundingRate: null }, usedData: [] },
+      decision: { action: "hold", reason: "not decided", sizeUsd: 0, usedData: [], unusedData: [], market: { priceUsd: null, priceFrom: null }, llm: null },
       plan: null,
       swap: null,
       notes: [],
@@ -228,9 +242,49 @@ export class SwapAgent extends Agent<Env, AgentState> {
       run.errors.push(`research: ${String(err).slice(0, 300)}`);
     }
 
-    // 2. Decide (Mode A's scoring).
+    // 2. Decide: Claude reads the trigger and the bought data (code-side guards in decide.ts).
     try {
-      run.decision = decide(event, bought, pool, { netflowSaturationUsd: cfg.netflowSaturationUsd });
+      const wallet = this.swapWallet();
+      const balances = wallet
+        ? await Promise.all([erc20Balance(cfg.baseRpc, USDC, wallet.address), erc20Balance(cfg.baseRpc, WETH, wallet.address)])
+            .then(([u, w]) => ({ usdc: Number(u) / 1e6, weth: Number(w) / 1e18 }))
+            .catch(() => null)
+        : null;
+      const leftToday = Math.max(0, cfg.swapDailyMaxUsd - this.today(day).swap_usd);
+      const d = this.env.ANTHROPIC_API_KEY
+        ? await decide(event, bought, pool, {
+            client: new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY }),
+            model: cfg.llmModel,
+            effort: cfg.llmEffort,
+            caps: { swapMaxUsd: cfg.swapMaxUsd, swapLeftTodayUsd: leftToday, slippagePct: cfg.slippagePct },
+            balances,
+          })
+        : null;
+      if (!d) {
+        run.decision = { ...run.decision, reason: "Claude API key not configured: no decision" };
+      } else {
+        const { llm, ...rest } = d;
+        let summary: EventRun["decision"]["llm"] = null;
+        if (llm) {
+          const raw = JSON.stringify(llm.input);
+          const { input: _input, ...kept } = llm;
+          summary = { ...kept, inputChars: raw.length, inputSha256: await sha256Hex(raw) };
+          this.sql`INSERT OR REPLACE INTO llm_io (run_id, at, json) VALUES (${run.id}, ${run.at}, ${JSON.stringify(llm)})`;
+        }
+        run.decision = { ...rest, llm: summary };
+        // Which bought data Claude used; a run of "not used" per key shows in the record.
+        if (llm && llm.output && !llm.error) {
+          for (const b of run.research.bought) {
+            const used = d.usedData.includes(b.key);
+            const prev = this.sql<{ streak: number }>`SELECT streak FROM data_unused WHERE key = ${b.key}`[0]?.streak ?? 0;
+            const streak = used ? 0 : prev + 1;
+            this.sql`INSERT OR REPLACE INTO data_unused (key, streak, at) VALUES (${b.key}, ${streak}, ${run.at})`;
+            b.usedByLlm = used;
+            b.unusedStreak = streak;
+            b.unusedWhy = d.unusedData.find((u) => u.key === b.key)?.why ?? null;
+          }
+        }
+      }
     } catch (err) {
       run.errors.push(`decide: ${String(err).slice(0, 300)}`);
     }
@@ -317,6 +371,12 @@ export class SwapAgent extends Agent<Env, AgentState> {
     return review;
   }
 
+  /** The full Claude input and output of one run. */
+  async llmIo(runId: string) {
+    const row = this.sql<{ json: string }>`SELECT json FROM llm_io WHERE run_id = ${runId}`[0];
+    return row ? JSON.parse(row.json) : null;
+  }
+
   async status() {
     const cfg = this.cfg();
     const day = jstDay();
@@ -329,7 +389,10 @@ export class SwapAgent extends Agent<Env, AgentState> {
       today: { day, ...this.today(day) },
       lastTriggerAt: this.state.lastTriggerAt,
       wallets: { x402: this.env.X402_WALLET_ADDRESS ?? null, swap: this.swapWallet()?.address ?? null },
+      dataUnused: this.sql<{ key: string; streak: number; at: string }>`SELECT key, streak, at FROM data_unused ORDER BY streak DESC`,
+      llm: { model: cfg.llmModel, effort: cfg.llmEffort },
       configured: {
+        claude: !!this.env.ANTHROPIC_API_KEY,
         circle: !!this.creds(),
         uniswap: !!this.env.UNISWAP_API_KEY,
         alchemy: !!this.env.ALCHEMY_SIGNING_KEY,

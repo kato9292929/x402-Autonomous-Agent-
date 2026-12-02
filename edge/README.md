@@ -5,7 +5,7 @@ AA's second way of working, next to the 06:00 run on Railway:
 1. A large swap happens in a watched Uniswap pool on Base.
 2. An Alchemy webhook wakes the agent (a Durable Object on Cloudflare Agents, one instance named `main`).
 3. It buys market data over x402 and judges what came back.
-4. It scores the move and swaps USDC ⇄ WETH on Uniswap, within fixed caps.
+4. Claude reads the trigger and the bought data and decides; the agent swaps USDC ⇄ WETH on Uniswap within caps the code enforces.
 
 There is no daily schedule. The agent's own `schedule()` is used only to look at a swap again an hour later and mark it to the pool price.
 
@@ -17,7 +17,6 @@ There is no daily schedule. The agent's own `schedule()` is used only to look at
 | Buying one endpoint | `spbuy/buy.ts` `buyTarget`: unpaid 402 → pay once → settlement (header or on-chain search) → Seller Probe's five checks |
 | Paying | `probe/evm-client.ts` (ExactEvmScheme, EIP-3009) with `circle/evm-signer.ts`, from AA's existing Base wallet `0xAE7C…feC8` |
 | Entity Secret | `circle/web-ciphertext.ts` (WebCrypto RSA-OAEP/SHA-256, fresh per request) |
-| Deciding | `modes/scoring.ts` `scoreSmartMoney` (Mode A's formula: flow 0.6, market 0.4, act at \|score\| ≥ 0.15, size $10 × \|score\|) |
 | Records | `store/upstash-rest.ts`: appended to the same Upstash that aa.x402jp.com reads (`event_runs`, `event_reviews`) |
 
 ## Flow of one trigger
@@ -28,9 +27,12 @@ There is no daily schedule. The agent's own `schedule()` is used only to look at
 - **Research.** Seller Probe's routes for CoinGecko pool search, CoinGecko token, x402engine price, Agent402 perp funding and Exa/Otto news, as many as are "as described" today.
   - Each request is pointed at WETH on Base. The changed inputs are recorded, so the content check looks for them in the answer.
   - Spending is capped by `DATA_BUDGET_PER_TRIGGER_USD` and `DATA_BUDGET_DAILY_USD`.
-- **Decision.** Mode A's score, with flow = the triggering swap and market = the pool's buy share over the last hour.
-  - The result is "buy", "sell" or "hold", with the reason and the data used.
-  - It holds when any data failed its checks, when nothing was bought, or when no price was found.
+- **Decision.** Claude (`LLM_MODEL`, default `claude-opus-5-5`, effort `LLM_EFFORT`) gets the trigger (pool, size, side), the limits, the wallet balances and every response body bought, unedited.
+  - It returns JSON checked against a schema: `action` (buy / sell / hold), `amount_usd`, `reason`, `used_data`, `unused_data` with a reason for each.
+  - Server-side fallback (`fallbacks: "default"`) answers on another model if Claude declines; the model that served is recorded.
+  - No call is made when nothing was bought, when any data failed its checks, or when no WETH price is in the data: the run holds.
+  - Each run records the call: model requested and served, effort, stop reason, the output, token usage, and the input's size and SHA-256. The full input is kept in the agent's SQLite (`GET /admin/runs/:id/llm`).
+  - For each data key, how many decisions in a row did not use it is kept (`dataUnused` in `/status`, `unusedStreak` per run).
 - **Swap.** Uniswap Trading API, classic routing only (`protocols: V2,V3,V4`).
   - The steps are: `check_approval` → approval via Circle if needed → `/quote` → Permit2 signature (Circle sign typed data) → `/swap` (with simulation) → `swap.data` as `callData` and `swap.value` as `amount` in a Circle contract execution.
   - It is confirmed both by Circle's state and by the Base receipt.
@@ -49,6 +51,7 @@ There is no daily schedule. The agent's own `schedule()` is used only to look at
 | POST | `/trigger` | Manual test, `Authorization: Bearer $TRIGGER_TOKEN`. Body: `{ "usd": 250000, "direction": 1, "dryRun": true, "force": { "side": "buy", "usd": 1 } }`. A request can force a dry run but never a live one. |
 | GET | `/status` | Settings, today's counters, recent runs (no secrets) |
 | GET | `/admin/wallets` | Circle `accountType` of the x402 and swap wallets (Bearer) |
+| GET | `/admin/runs/:id/llm` | Claude's full input and output for one run (Bearer) |
 | POST | `/admin/create-swap-wallet` | Creates the swap wallet once: an EOA on Base in the x402 wallet's set (Bearer) |
 | GET | `/admin/graphql-query` | The Custom Webhook query for the watched pools |
 
@@ -65,6 +68,7 @@ npx wrangler secret put ALCHEMY_SIGNING_KEY
 npx wrangler secret put TRIGGER_TOKEN        # any long random string
 npx wrangler secret put UPSTASH_REDIS_REST_URL
 npx wrangler secret put UPSTASH_REDIS_REST_TOKEN
+npx wrangler secret put ANTHROPIC_API_KEY
 # vars in wrangler.jsonc: X402_WALLET_ID (= Railway's CIRCLE_EVM_WALLET_ID)
 npx wrangler deploy
 curl -X POST -H "Authorization: Bearer $TRIGGER_TOKEN" https://aa-edge.<account>.workers.dev/admin/create-swap-wallet
@@ -75,7 +79,7 @@ The Alchemy webhook is a Custom Webhook on `BASE_MAINNET`. Its URL is `https://a
 ## Tests
 
 ```sh
-cd edge && npm test          # webhook, research requests, decision, swap step against mocks
+cd edge && npm test          # webhook, research requests, decision (fake Claude), swap step against mocks
 npx tsc --noEmit -p .        # Worker typecheck
 npx wrangler dev             # local run; POST /trigger with TRIGGER_TOKEN from .dev.vars
 ```

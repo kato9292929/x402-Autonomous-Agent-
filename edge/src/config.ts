@@ -16,6 +16,8 @@ export interface Env {
   TRIGGER_TOKEN?: string;
   UPSTASH_REDIS_REST_URL?: string;
   UPSTASH_REDIS_REST_TOKEN?: string;
+  /** Claude API key: the decision. */
+  ANTHROPIC_API_KEY?: string;
 
   // ── vars ──
   /** "false" sends swaps; anything else stops after the quote, the Permit2 signature and /swap. */
@@ -31,8 +33,9 @@ export interface Env {
   SLIPPAGE_PCT?: string;
   QUOTE_MAX_AGE_SEC?: string;
   REVIEW_AFTER_SEC?: string;
-  /** Net flow (USD) that saturates Mode A's flow component for one swap event. */
-  NETFLOW_SATURATION_USD?: string;
+  /** Claude model and effort for the decision. */
+  LLM_MODEL?: string;
+  LLM_EFFORT?: string;
   BASE_RPC_URL?: string;
   /** AA's existing Base wallet: pays x402 only. */
   X402_WALLET_ID?: string;
@@ -66,7 +69,8 @@ export interface Settings {
   slippagePct: number;
   quoteMaxAgeMs: number;
   reviewAfterSec: number;
-  netflowSaturationUsd: number;
+  llmModel: string;
+  llmEffort: "low" | "medium" | "high" | "xhigh" | "max";
   baseRpc: string;
 }
 
@@ -92,8 +96,8 @@ export function settings(env: Partial<Env>): Settings {
     slippagePct: Math.min(5, Math.round(num(env.SLIPPAGE_PCT, 0.5) * 100) / 100),
     quoteMaxAgeMs: num(env.QUOTE_MAX_AGE_SEC, 30, 1) * 1000,
     reviewAfterSec: num(env.REVIEW_AFTER_SEC, 3600, 60),
-    // Mode A's own $10M unless the owner sets another (see decide.ts).
-    netflowSaturationUsd: num(env.NETFLOW_SATURATION_USD, 10_000_000, 1),
+    llmModel: env.LLM_MODEL || "claude-opus-5-5",
+    llmEffort: (["low", "medium", "high", "xhigh", "max"] as const).find((e) => e === env.LLM_EFFORT) ?? "high",
     baseRpc: env.BASE_RPC_URL || "https://base-rpc.publicnode.com",
   };
 }

@@ -23,9 +23,6 @@ export interface ScoreBreakdown {
   weights: { flow: number; score: number };
 }
 
-/** The constants of the formula, exported so a record can carry them. */
-export const SCORING = { W_FLOW: 0.6, W_SCORE: 0.4, NETFLOW_SATURATION_USD: 10_000_000, BUY_THRESHOLD: 0.15, BASE_SIZE_USD: 10 } as const;
-
 export interface Decision {
   score: number;
   action: "BUY" | "SKIP";
@@ -60,15 +57,7 @@ function round2(n: number): number {
  * short, and the screener's score only says how strong the row is. A candidate
  * with no score contributes its flow alone rather than a guessed conviction.
  */
-export function scoreSmartMoney(
-  candidate: SmartMoneyCandidate | Pick<SmartMoneyCandidate, "netFlowUsd" | "direction" | "normalizedScore"> | undefined,
-  /**
-   * The net flow that saturates the flow component. Mode A keeps the default
-   * ($10M, a day's screener flow); the event-driven agent (edge/) passes its
-   * own, since one swap is far smaller than a day's net flow. Same formula.
-   */
-  opts: { netflowSaturationUsd?: number } = {}
-): Decision {
+export function scoreSmartMoney(candidate: SmartMoneyCandidate | undefined): Decision {
   if (!candidate) {
     return {
       score: 0,
@@ -84,7 +73,7 @@ export function scoreSmartMoney(
   }
 
   const flowComponent = clamp(
-    Math.abs(candidate.netFlowUsd) / (opts.netflowSaturationUsd ?? NETFLOW_SATURATION_USD),
+    Math.abs(candidate.netFlowUsd) / NETFLOW_SATURATION_USD,
     0,
     1
   );
