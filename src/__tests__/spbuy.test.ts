@@ -44,6 +44,18 @@ const item = (over: Partial<CuratedItem> & { id: string; host: string }, last: P
   },
 });
 
+test("criteria v2 (2026-12-02): the v1 verdict in v1_category decides, not the A1–C4 code", () => {
+  const items = [
+    item({ id: "c3", host: "a.example" }, { category: "C3", category_label: "公開どおりの納品", v1_category: "as_described", criteria_version: "v2" }),
+    item({ id: "c4", host: "b.example" }, { category: "C4", category_label: "形の公開なし", v1_category: "as_described", criteria_version: "v2" }),
+    item({ id: "b1", host: "c.example" }, { category: "B1", category_label: "送金なし・断られた", v1_category: "input_mismatch", criteria_version: "v2" }),
+  ];
+  const { targets, refused } = selectTargets(items, new Map(), { today: NOW });
+  assert.deepEqual(targets.map((t) => t.id).sort(), ["c3", "c4"]);
+  assert.equal(targets.find((t) => t.id === "c3")!.reason.probeVerdict, "C3 公開どおりの納品");
+  assert.deepEqual(refused.map((r) => r.id), ["b1"]);
+});
+
 test("only Seller Probe's 説明どおり, recent, ≤ $0.01, payable, listed, not ours", () => {
   const items = [
     item({ id: "ok", host: "a.example" }),
