@@ -30,11 +30,15 @@ export interface EventRunRecord {
     llm?: { modelRequested: string; modelServed: string | null; fallback: boolean; effort: string; stopReason: string | null; output: string | null; usage: { inputTokens: number; outputTokens: number } | null; error: string | null; inputChars: number; inputSha256: string } | null;
   };
   plan: { side: "buy" | "sell"; usd: number; proposedUsd: number; refused: string | null; forced: boolean } | null;
+  /** The two wallets of this P&L, as the agent knew them at the run. */
+  wallets?: { x402: string | null; swap: string | null };
   swap: {
     side: "buy" | "sell";
     usd: number;
     dryRun: boolean;
-    quote?: { amountOut?: string; route?: string | null } | null;
+    amountIn: string;
+    approval?: { needed: boolean; sent: boolean; gasEth?: number | null } | null;
+    quote?: { amountOut?: string; route?: string | null; gasFeeUsd?: number | null } | null;
     circle?: { txHash?: string | null; state: string } | null;
     receipt?: { ok: boolean; gasEth: number; amountIn: string; amountOut: string } | null;
     fillPriceUsd?: number | null;
@@ -52,6 +56,43 @@ export interface EventReview {
   priceNow: number;
   usdIn: number;
   pnlUsd: number | null;
+}
+
+/** WETH in USD from a v3 USDC/WETH pool's slot0 on Base (token0 WETH, token1 USDC). */
+export async function poolPriceUsd(rpc: string, pool: string): Promise<number | null> {
+  try {
+    const r = await fetch(rpc, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: pool, data: "0x3850c7bd" }, "latest"] }) });
+    const j = (await r.json()) as { result?: string };
+    if (!j.result || j.result.length < 66) return null;
+    const q = Number(BigInt("0x" + j.result.slice(2, 66))) / 2 ** 96;
+    return q * q * 1e12;
+  } catch {
+    return null;
+  }
+}
+
+const BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+const BASE_WETH = "0x4200000000000000000000000000000000000006";
+
+async function rpcCall(rpc: string, method: string, params: unknown[]): Promise<string | null> {
+  try {
+    const r = await fetch(rpc, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+    return ((await r.json()) as { result?: string }).result ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** USDC, WETH and ETH held by a wallet on Base. */
+export async function walletHoldings(rpc: string, addr: string): Promise<{ usdc: number | null; weth: number | null; eth: number | null }> {
+  const data = "0x70a08231" + addr.toLowerCase().replace(/^0x/, "").padStart(64, "0");
+  const [u, w, e] = await Promise.all([
+    rpcCall(rpc, "eth_call", [{ to: BASE_USDC, data }, "latest"]),
+    rpcCall(rpc, "eth_call", [{ to: BASE_WETH, data }, "latest"]),
+    rpcCall(rpc, "eth_getBalance", [addr, "latest"]),
+  ]);
+  const num = (h: string | null, d: number) => (h && h !== "0x" ? Number(BigInt(h)) / 10 ** d : null);
+  return { usdc: num(u, 6), weth: num(w, 18), eth: num(e, 18) };
 }
 
 const parse = <T>(xs: string[] | null | undefined): T[] =>

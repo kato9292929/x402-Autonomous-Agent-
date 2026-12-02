@@ -20,7 +20,8 @@ import { EDINET_SURFACE, osdBase } from "./paycall/surface";
 import { loadSweepItems } from "./store/sweep-items";
 import { loadProbeRuns } from "./store/probe-store";
 import { buildPaidApis } from "./paid-apis";
-import { loadEventReviews, loadEventRuns, summarizeEvents } from "./store/event-store";
+import { loadEventReviews, loadEventRuns, poolPriceUsd, summarizeEvents, walletHoldings } from "./store/event-store";
+import { buildLedger } from "./store/event-ledger";
 import { loadSpBuyRuns, loadReconciliations, VERDICT_LABELS, DAILY_CAP_USD, spBuyEnabled } from "./spbuy/run";
 import { applyReconciled, RECONCILED } from "./spbuy/reconciled";
 import { PROBE_TARGETS } from "./probe/targets";
@@ -143,6 +144,9 @@ function readBody(req: http.IncomingMessage): Promise<string> {
  * its relative "./styles.css" resolves to "/styles.css" — these must be served
  * from site/ rather than falling through to 404.
  */
+/** Pool price and wallet holdings for /api/events, refreshed at most once a minute. */
+let eventsMarket: { at: number; priceNow: number | null; holdings: Record<string, unknown> } | null = null;
+
 const SITE_ASSETS = new Set([
   "/styles.css",
   "/ui.js",
@@ -588,13 +592,30 @@ export function startHttpServer(): void {
 
     // The event-driven agent (edge/, Cloudflare Workers): runs, reviews and totals.
     if (urlPath === "/api/events" && req.method === "GET") {
-      Promise.all([loadEventRuns(200), loadEventReviews(1000)])
-        .then(([runs, reviews]) => {
+      Promise.all([loadEventRuns(1000), loadEventReviews(1000)])
+        .then(async ([runs, reviews]) => {
           const byRun = new Map(reviews.map((v) => [v.runId, v]));
+          // Autonomous Trading: one P&L across the x402 wallet and the swap wallet.
+          const rpc = process.env.BASE_RPC_URL || "https://base-rpc.publicnode.com";
+          const pool = runs[0]?.trigger.pool || "0x6c561b446416e1a00e8e93e221854d6ea4171372";
+          const wallets = runs.find((r) => r.wallets?.swap)?.wallets ?? runs[0]?.wallets ?? null;
+          const now = Date.now();
+          if (!eventsMarket || now - eventsMarket.at > 60_000) {
+            const [priceNow, x402, swap] = await Promise.all([
+              poolPriceUsd(rpc, pool),
+              wallets?.x402 ? walletHoldings(rpc, wallets.x402) : Promise.resolve(null),
+              wallets?.swap ? walletHoldings(rpc, wallets.swap) : Promise.resolve(null),
+            ]);
+            eventsMarket = { at: now, priceNow, holdings: { x402, swap } };
+          }
+          const ledger = buildLedger(runs, eventsMarket.priceNow);
+          const byAcc = new Map(ledger.runs.map((a) => [a.runId, a]));
           res.setHeader("Access-Control-Allow-Origin", "*");
           sendJson(res, 200, {
             summary: summarizeEvents(runs, reviews),
-            runs: runs.slice(0, 50).map((r) => ({ ...r, review: byRun.get(r.id) ?? null })),
+            pnl: { live: ledger.live, paper: ledger.paper, priceNow: eventsMarket.priceNow, priceAt: new Date(eventsMarket.at).toISOString(), pool },
+            wallets: wallets ? { ...wallets, holdings: eventsMarket.holdings } : null,
+            runs: runs.slice(0, 50).map((r) => ({ ...r, review: byRun.get(r.id) ?? null, accounting: byAcc.get(r.id) ?? null })),
             agent: process.env.EDGE_AGENT_URL ?? null,
           });
         })

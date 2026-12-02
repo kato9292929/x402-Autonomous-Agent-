@@ -72,6 +72,8 @@ export interface EventRun {
   decision: Omit<TriggerDecision, "llm"> & { llm: (Omit<LlmCall, "input"> & { inputChars: number; inputSha256: string }) | null };
   /** What was sent to the swap step, after the caps. */
   plan: { side: "buy" | "sell"; usd: number; proposedUsd: number; refused: string | null; forced: boolean } | null;
+  /** The two wallets of the Autonomous Trading P&L. */
+  wallets: { x402: string | null; swap: string | null };
   swap: SwapRecord | null;
   notes: string[];
   errors: string[];
@@ -203,6 +205,7 @@ export class SwapAgent extends Agent<Env, AgentState> {
       research: { considered: 0, bought: [], spentUsd: 0, pendingUsd: 0, skipped: [] },
       decision: { action: "hold", reason: "not decided", sizeUsd: 0, usedData: [], unusedData: [], market: { priceUsd: null, priceFrom: null }, llm: null },
       plan: null,
+      wallets: { x402: this.env.X402_WALLET_ADDRESS ?? null, swap: this.swapWallet()?.address ?? null },
       swap: null,
       notes: [],
       errors: [],

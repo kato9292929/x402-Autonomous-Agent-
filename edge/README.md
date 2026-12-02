@@ -43,6 +43,21 @@ There is no daily schedule. The agent's own `schedule()` is used only to look at
   - Nothing below $0.50.
 - **Dry run** (`DRY_RUN` ≠ `"false"`, the default). Everything above runs except sending: data is bought, the quote fetched, Permit2 signed and `/swap` built. Then it stops.
 
+## Autonomous Trading P&L (aa.x402jp.com)
+
+The two wallets are counted as one P&L: the x402 wallet (`0xAE7C…`) that pays for the data, and the swap wallet that trades. The server computes it in `src/store/event-ledger.ts` from the records, using the live pool price.
+
+```
+net = trade P&L (realized + unrealized) − x402 data − gas − Claude
+```
+
+- **x402 data:** what each trigger paid for its research. The 06:00 purchases from the same wallet are not trading costs and are not counted.
+- **gas:** the approval and swap transactions, in ETH at the price of the run.
+- **Claude:** tokens × the list price of the model that answered.
+- **trade P&L:** average cost. It is realized on sells and unrealized on the WETH held, at the pool price now. WETH sold that this side never bought is valued at the run's market price.
+- **Live and dry run are kept apart.** Each side's net uses its own costs. Dry runs fill on paper from the quote, with paper gas from the quote's estimate, but their data and Claude costs are real.
+- The card shows the live net first. Until a swap has been sent live, it shows the dry-run net, labelled as such, together with both wallets' holdings.
+
 ## Endpoints
 
 | Method | Path | |

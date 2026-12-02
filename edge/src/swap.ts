@@ -27,7 +27,7 @@ export interface SwapRecord {
   amountIn: string;
   usd: number;
   dryRun: boolean;
-  approval: { needed: boolean; sent: boolean; tx?: string | null; circleId?: string | null; state?: string | null };
+  approval: { needed: boolean; sent: boolean; tx?: string | null; circleId?: string | null; state?: string | null; gasEth?: number | null };
   quote?: { requestId?: string; routing: string; amountOut?: string; minOut?: string | null; priceImpact?: number | null; gasFeeUsd?: number | null; route?: string | null; quotedAt: string; requotes: number };
   permitSigned: boolean;
   calldata?: { to: string; bytes: number; valueWei: string };
@@ -89,6 +89,7 @@ export async function executeSwap(plan: SwapPlan, d: SwapDeps): Promise<SwapReco
         rec.approval.tx = done.txHash ?? null;
         if (!done.txHash || !["COMPLETE", "CONFIRMED"].includes(done.state)) throw new Error(`approval not confirmed: ${done.state} ${done.errorReason ?? ""}`);
         const rcpt = await readReceipt(d.rpcUrl, done.txHash, d.wallet, f);
+        if (rcpt) rec.approval.gasEth = Number(rcpt.gasWei) / 1e18;
         if (!rcpt?.ok) throw new Error(`approval reverted on chain (${done.txHash})`);
         rec.approval.sent = true;
       }
