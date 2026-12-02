@@ -165,3 +165,28 @@ export async function guardPayment(
   deps.audit({ kind: "approved", price, network, payTo, spent: deps.session.spent });
   return req;
 }
+
+/**
+ * True when `ExactEvmScheme` can actually produce a valid signature for this leg.
+ *
+ * The scheme builds its EIP-712 domain as `{ name, version }` from `extra` with
+ * `verifyingContract` set to the **asset** address
+ * (@x402/evm chunk-TRL63EE2.mjs:93). A leg that names a different settlement
+ * contract — Circle Gateway's `GatewayWalletBatched` at
+ * 0x77777777dcc4d5a8b6e418fd04d8997ef11000ee, which Exa offers on Base, World
+ * Chain and Arc — would therefore be signed over a domain that matches neither
+ * the token nor the Gateway, and the facilitator rejects it.
+ *
+ * That fails closed, so no money moves. But a leg we cannot sign must not be
+ * selected, and must not be counted as payable: quoting a price the sweep then
+ * cannot pay is exactly the kind of number this probe exists to not produce.
+ */
+export function isSignableLeg(r: PaymentRequirements): boolean {
+  const network = String((r as { network?: unknown }).network ?? "");
+  if (!network.startsWith("eip155:")) return true; // Solana legs carry no EIP-712 domain
+  const extra = (r as { extra?: Record<string, unknown> }).extra;
+  const vc = extra?.verifyingContract;
+  if (typeof vc !== "string") return true;
+  const asset = String((r as { asset?: unknown }).asset ?? "");
+  return vc.toLowerCase() === asset.toLowerCase();
+}

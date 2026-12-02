@@ -16,19 +16,15 @@
  * An endpoint whose bodies keep failing the checks is cooled down with the
  * existing Mode B cooldown (3 days, then a probe every 3 days).
  */
-import { randomUUID, createHash } from "crypto";
 import * as fs from "fs";
 import * as path from "path";
-import { x402Client, decodePaymentResponseHeader } from "@x402/fetch";
-import { x402HTTPClient } from "@x402/core/client";
-import type { PaymentRequirements } from "@x402/core/types";
-import { priceOf } from "../payment-guard";
-import { buildProbeClient, isSignableLeg, type ProbeClient } from "../probe/client";
+import { buildProbeClient, type ProbeClient } from "../probe/client";
 import { readWeekSpend, recordWeekSpend } from "../probe/budget";
 import { upstashCommand, upstashConfigured } from "../store/upstash-rest";
 import { decideCall, loadCooldown, nextState, saveCooldown } from "../modes/fallback-cooldown";
-import { contentChecks, outputFromPaymentRequired, type Check } from "./judge";
-import { findSettlement as findSettlementOnChain, sentPaymentFromHeader } from "./settle-search";
+import type { Check } from "./judge";
+import { buyTarget, rebuildRequest } from "./buy";
+import { findSettlement as findSettlementOnChain } from "./settle-search";
 import {
   loadSources,
   OWN_PAYTO,
@@ -72,7 +68,8 @@ export const VERDICT_LABELS: Record<Verdict, string> = {
 /** One purchase, in the shape of Seller Probe's curated record (plus why it was picked). */
 export interface SpBuyRecord {
   at: string;
-  path: "seller-probe-daily";
+  /** seller-probe-daily = the 06:00 purchase; event-research = the event-driven agent (edge/). */
+  path: "seller-probe-daily" | "event-research";
   curated_id: string;
   operator: string;
   host: string;
@@ -141,110 +138,7 @@ export interface Reconciliation {
   amountUsd: number;
 }
 
-const FRESH = /idempot|request_?key|nonce|request_?id|client_?ref/i;
-
-/** Seller Probe's request, with idempotency keys and nonces made fresh. */
-export function rebuildRequest(t: Target): SpBuyRecord["request"] {
-  const values = (t.request.values ?? []).map((v) => ({ ...v }));
-  const url = new URL(t.request.url);
-  for (const [k] of url.searchParams) {
-    if (FRESH.test(k)) {
-      const v = `aa-${randomUUID()}`;
-      url.searchParams.set(k, v);
-      values.push({ in: "query", name: k, value: v, from: "fresh per request" });
-    }
-  }
-  let body: unknown = t.request.body ?? null;
-  if (body && typeof body === "object" && !Array.isArray(body)) {
-    const b = { ...(body as Record<string, unknown>) };
-    for (const k of Object.keys(b))
-      if (FRESH.test(k)) {
-        b[k] = `aa-${randomUUID()}`;
-        values.push({ in: "body", name: k, value: b[k], from: "fresh per request" });
-      }
-    body = b;
-  }
-  return { method: t.request.method.toUpperCase(), url: url.toString(), body, values };
-}
-
-const init = (req: SpBuyRecord["request"]): RequestInit => ({
-  method: req.method,
-  ...(req.body !== null && req.body !== undefined && req.method !== "GET" && req.method !== "HEAD"
-    ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(req.body) }
-    : {}),
-});
-
-const reader = new x402HTTPClient(new x402Client());
-
-/** The unpaid answer to the request: 402 and what it offers, or why not to pay. */
-async function preflight(
-  req: SpBuyRecord["request"],
-  t: Target,
-  fetchImpl: typeof fetch
-): Promise<
-  | { ok: true; quoted: number; network: string; output: ReturnType<typeof outputFromPaymentRequired> }
-  | { ok: false; status: number | null; verdict: Verdict; reason: string }
-> {
-  let res: Response;
-  try {
-    res = await fetchImpl(req.url, { ...init(req), signal: AbortSignal.timeout(20_000) });
-  } catch (err) {
-    return { ok: false, status: null, verdict: "not_bought", reason: `支払いなしの要求が失敗: ${String(err).slice(0, 120)}` };
-  }
-  const text = await res.text().catch(() => "");
-  if (res.status !== 402) {
-    return { ok: false, status: res.status, verdict: "input_mismatch", reason: `HTTP ${res.status} on ${req.method}, not 402 — 払わない` };
-  }
-  let doc: any;
-  try {
-    doc = reader.getPaymentRequiredResponse((n) => res.headers.get(n), text ? JSON.parse(text) : undefined);
-  } catch {
-    try {
-      doc = JSON.parse(text);
-    } catch {
-      return { ok: false, status: 402, verdict: "not_bought", reason: "402 を読めない" };
-    }
-  }
-  const accepts: PaymentRequirements[] = doc?.accepts ?? [];
-  const own = accepts.find((a) => OWN_PAYTO.has(String((a as any).payTo ?? "").toLowerCase()));
-  if (own) return { ok: false, status: 402, verdict: "not_bought", reason: "受取先が自社(payTo)" };
-  const legs = accepts
-    .filter((a) => PAYABLE_NETWORKS.has(String((a as any).network)) && isSignableLeg(a) && (a as any).scheme === "exact")
-    .map((a) => ({ network: String((a as any).network), price: priceOf(a) }))
-    .filter((l): l is { network: string; price: number } => l.price !== undefined && l.price > 0);
-  if (!legs.length) return { ok: false, status: 402, verdict: "not_bought", reason: "払えるネットワークの提示がない" };
-  // Prefer the network Seller Probe settled on; else the cheapest.
-  const same = legs.filter((l) => l.network === t.network);
-  const leg = (same.length ? same : legs).sort((a, b) => a.price - b.price)[0];
-  if (leg.price > PER_CALL_CAP_USD) {
-    return { ok: false, status: 402, verdict: "not_bought", reason: `提示額 $${leg.price} が上限 $${PER_CALL_CAP_USD} を超える` };
-  }
-  return { ok: true, quoted: leg.price, network: leg.network, output: outputFromPaymentRequired(doc) };
-}
-
-/** Seller Probe's verdict for a paid call, from what came back. */
-export function verdictOf(a: { status: number; tx: string | null; bodyLength: number; checks: Check[] | null; error?: string }): {
-  verdict: Verdict;
-  reason: string;
-} {
-  if (a.tx) {
-    if (a.status === 200 && a.bodyLength > 0) {
-      const failed = (a.checks ?? []).filter((c) => c.result === "fail");
-      return failed.length
-        ? { verdict: "not_as_described", reason: failed.map((c) => `${c.name}: ${c.detail}`).join(" / ") }
-        : { verdict: "as_described", reason: "all checks passed or not applicable" };
-    }
-    return a.status >= 400 && a.status < 500 && a.status !== 402
-      ? { verdict: "paid_then_rejected", reason: `transfer, then HTTP ${a.status}` }
-      : { verdict: "paid_not_delivered", reason: a.status ? `transfer, then HTTP ${a.status}` : `transfer, then ${a.error ?? "no response"}` };
-  }
-  // Delivered, but the transfer was not found yet: some sellers answer before
-  // their settlement lands. A later run looks for it again (reconcilePending).
-  if (a.status === 200 && a.bodyLength > 0) {
-    return { verdict: "delivered_unconfirmed", reason: "200 with a body; transfer not found yet" };
-  }
-  return { verdict: "not_settled", reason: a.status ? `no transfer; HTTP ${a.status}` : `no transfer; ${a.error ?? "no response"}` };
-}
+export { rebuildRequest, verdictOf } from "./buy";
 
 const jstDate = (d = new Date()) => new Date(d.getTime() + 9 * 3_600_000).toISOString().slice(0, 10);
 
@@ -426,130 +320,30 @@ export async function runSpBuy(opts: SpBuyOptions = {}): Promise<SpBuyRun> {
       continue;
     }
     const req = rebuildRequest(t);
-    const started = Date.now();
-    const base: Omit<SpBuyRecord, "verdict" | "verdict_reason" | "disagrees"> = {
-      at: new Date().toISOString(),
+    const r = await buyTarget(t, req, {
+      client,
+      fetchImpl,
+      dryRun: opts.dryRun,
       path: "seller-probe-daily",
-      curated_id: t.id,
-      operator: t.operator,
-      host: t.host,
-      url: t.url,
-      category: t.category,
-      description: t.description,
-      price_usd: t.priceUsd,
-      selection: t.reason,
-      request: req,
-      http_status: null,
-      quoted_usd: null,
-      tx: null,
-      tx_source: null,
-      network: null,
-      amount_usd: null,
-      response_sha256: null,
-      response_bytes: null,
-      summary: null,
-      body_head: null,
-      checks: null,
-      error_body: null,
-      latency_ms: 0,
-    };
-    const pf = await preflight(req, t, fetchImpl);
-    if (!pf.ok) {
-      run.records.push({ ...base, http_status: pf.status, verdict: pf.verdict, verdict_reason: pf.reason, disagrees: pf.verdict === "input_mismatch", latency_ms: Date.now() - started });
-      continue;
-    }
-    base.quoted_usd = pf.quoted;
-    if (opts.dryRun || !client) {
-      if (opts.dryRun) spent += pf.quoted; // so the budget cut shows in a dry run too
-      run.records.push({ ...base, http_status: 402, network: pf.network, verdict: "not_bought", verdict_reason: opts.dryRun ? "dry run: 402 を確認、払っていない" : "支払いクライアントなし", disagrees: false, latency_ms: Date.now() - started });
-      continue;
-    }
-
-    // Pay once, on the network Seller Probe settled on when offered.
-    preferNet = pf.network;
-    let status = 0;
-    let body = Buffer.alloc(0);
-    let ct: string | null = null;
-    let error: string | undefined;
-    try {
-      const res = await client.fetch(req.url, init(req));
-      status = res.status;
-      ct = res.headers.get("content-type");
-      body = Buffer.from(await res.arrayBuffer());
-      if (status !== 200) {
-        let x402Error = "";
-        const pr = res.headers.get("PAYMENT-REQUIRED");
-        if (pr) {
-          try {
-            x402Error = String(JSON.parse(Buffer.from(pr, "base64").toString("utf8")).error ?? "");
-          } catch {
-            /* unreadable */
-          }
-        }
-        const text = body.toString("utf8").replace(/\s+/g, " ").trim().slice(0, 300);
-        base.error_body = [x402Error && `402 error: ${x402Error}`, text].filter(Boolean).join(" | ") || null;
-      }
-      const h = res.headers.get("PAYMENT-RESPONSE") ?? res.headers.get("X-PAYMENT-RESPONSE");
-      if (h) {
-        try {
-          const s = decodePaymentResponseHeader(h);
-          base.tx = s.transaction ?? null;
-          base.tx_source = base.tx ? "header" : null;
-          base.network = s.network ? String(s.network) : pf.network;
-          const amt = (s as { amount?: string }).amount;
-          base.amount_usd = amt !== undefined ? Number(BigInt(amt)) / 1e6 : pf.quoted;
-        } catch {
-          base.network = pf.network;
-          base.amount_usd = pf.quoted;
-        }
-      }
-    } catch (err) {
-      error = String(err instanceof Error ? err.message : err).slice(0, 200);
-    }
-    // No settlement header: look for what we signed on chain, as Seller Probe does.
-    if (!base.tx) {
-      const sent = sentPaymentFromHeader(client.lastPaymentHeader?.() ?? null, client.solanaAddress);
-      const found = sent ? await (opts.findSettlement ?? findSettlementOnChain)(sent, { fetchImpl, since: new Date(started) }) : null;
-      if (found) {
-        base.tx = found.tx;
-        base.tx_source = found.source;
-        base.network = pf.network;
-        base.amount_usd = pf.quoted;
-      } else if (sent) {
-        base.payment_ref = sent;
-        base.network = pf.network;
-      }
-    }
-    base.http_status = status || null;
-    base.latency_ms = Date.now() - started;
-    if (base.tx) {
-      spent += base.amount_usd ?? pf.quoted;
-      run.spentUsd += base.amount_usd ?? pf.quoted;
-      if (write) await recordWeekSpend("spbuy", base.amount_usd ?? pf.quoted, { target: t.host, path: new URL(t.url).pathname }, date);
-    } else if (status === 200 && body.length && base.payment_ref) {
+      prefer: (net) => { preferNet = net; },
+      findSettlement: opts.findSettlement ?? findSettlementOnChain,
+    });
+    const rec = r.record;
+    if (opts.dryRun && r.quotedUsd !== null) spent += r.quotedUsd; // so the budget cut shows in a dry run too
+    if (r.paidUsd) {
+      spent += r.paidUsd;
+      run.spentUsd += r.paidUsd;
+      if (write) await recordWeekSpend("spbuy", r.paidUsd, { target: t.host, path: new URL(t.url).pathname }, date);
+    } else if (r.pendingUsd) {
       // Delivered and signed for: counted against the day's budget as pending.
-      spent += pf.quoted;
-      run.pendingUsd = (run.pendingUsd ?? 0) + pf.quoted;
+      spent += r.pendingUsd;
+      run.pendingUsd = (run.pendingUsd ?? 0) + r.pendingUsd;
     }
-    if (status === 200 && body.length) {
-      base.checks = contentChecks({
-        body,
-        contentType: ct,
-        description: t.description,
-        output: pf.output,
-        values: req.values.map((v) => ({ name: v.name, value: v.value })),
-        now: new Date(),
-      });
-      base.response_sha256 = createHash("sha256").update(body).digest("hex");
-      base.response_bytes = body.length;
-      base.summary = body.toString("utf8").slice(0, 300);
-      if (base.checks.some((c) => c.result === "fail")) base.body_head = body.toString("utf8").slice(0, 500);
-    }
-    const v = verdictOf({ status, tx: base.tx, bodyLength: body.length, checks: base.checks, error });
-    if (base.error_body) v.reason += ` — ${base.error_body.slice(0, 160)}`;
-    if (base.tx_source === "onchain_search") v.reason += " (settlement header missing; transfer found on chain)";
-    const rec: SpBuyRecord = { ...base, verdict: v.verdict, verdict_reason: v.reason, disagrees: v.verdict !== "as_described" };
     run.records.push(rec);
+    // Refused before payment, or not paid (dry run / no client): no cooldown change.
+    if (r.quotedUsd === null || opts.dryRun || !client) continue;
+    const v = { verdict: rec.verdict, reason: rec.verdict_reason };
+    const base = rec;
     console.log(`[SP-BUY] ${t.host} ${new URL(t.url).pathname} → ${v.verdict}${rec.tx ? ` tx ${rec.tx}` : ""} ${rec.amount_usd ?? ""}`);
 
     // Fold into the cooldown: content counts as live; a paid body without it as a fallback day.

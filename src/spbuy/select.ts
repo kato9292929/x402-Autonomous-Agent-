@@ -10,7 +10,10 @@
  * skipped on routes they serve fine (11/13).
  *
  * An endpoint is bought when all of these hold (each refusal is recorded):
- *   - Seller Probe's latest verdict on it is 説明どおり (as_described),
+ *   - Seller Probe's latest verdict on it is 説明どおり (as_described). Since
+ *     2026-12-02 Seller Probe publishes criteria v2 (A1–C4) in `last.category`
+ *     and keeps the v1 verdict in `last.v1_category`; the v1 verdict is what
+ *     this path has always bought on, so it is read first (verdictOf below),
  *   - that verdict is at most SP_BUY_MAX_AGE_DAYS (14) days old,
  *   - it costs at most $0.01 a call (Seller Probe ⑥'s own ceiling),
  *   - it settled on Base mainnet or Solana mainnet,
@@ -69,6 +72,9 @@ export interface CuratedItem {
     date: string;
     category: string;
     category_label?: string;
+    /** Criteria v2 (2026-12-02): the v1 verdict, kept alongside the v2 code in `category`. */
+    v1_category?: string;
+    criteria_version?: string;
     request?: CuratedRequest | null;
     network?: string;
     amount?: string;
@@ -108,6 +114,11 @@ export interface Refusal {
 
 const dayMs = 86_400_000;
 
+/** The v1 verdict of an item: `v1_category` under criteria v2, else `category`. */
+export function v1Verdict(last: { category: string; v1_category?: string }): string {
+  return last.v1_category ?? last.category;
+}
+
 /** Pure: the day's targets from curated.json items and x402 Endpoint lookups. */
 export function selectTargets(
   items: CuratedItem[],
@@ -120,7 +131,7 @@ export function selectTargets(
   for (const i of items) {
     const last = i.last;
     if (!last) { refuse(i, "Seller Probe の判定なし"); continue; }
-    if (last.category !== "as_described") { refuse(i, `判定が説明どおりでない: ${last.category_label ?? last.category}`); continue; }
+    if (v1Verdict(last) !== "as_described") { refuse(i, `判定が説明どおりでない: ${last.category_label ?? last.category}`); continue; }
     const age = (opts.today.getTime() - Date.parse(last.ts)) / dayMs;
     if (!(age <= MAX_AGE_DAYS())) { refuse(i, `判定が古い(${last.date}、${MAX_AGE_DAYS()}日超)`); continue; }
     const price = last.amount ? Number(last.amount) / 1e6 : Number(i.price_usd);
@@ -146,7 +157,7 @@ export function selectTargets(
       priceUsd: price,
       network: last.network,
       request: req,
-      reason: { probeDate: last.date, probeVerdict: last.category_label ?? last.category, probeTx: last.tx ?? null, listed },
+      reason: { probeDate: last.date, probeVerdict: last.v1_category ? `${last.category} ${last.category_label ?? ""}`.trim() : last.category_label ?? last.category, probeTx: last.tx ?? null, listed },
     });
   }
 
@@ -191,7 +202,7 @@ export async function loadSources(fetchImpl: typeof fetch = fetch): Promise<{
   const doc = (await r.json()) as { generated_at?: string; items?: CuratedItem[] };
   const items = doc.items ?? [];
   const catalog = new Map<string, CatalogEntry | null>();
-  for (const i of items.filter((x) => x.last?.category === "as_described")) {
+  for (const i of items.filter((x) => x.last && v1Verdict(x.last) === "as_described")) {
     try {
       const e = await fetchImpl(`${ENDPOINT_API()}/api/endpoints/${encodeURIComponent(i.id)}`, { signal: AbortSignal.timeout(10_000) });
       catalog.set(i.id, e.ok ? ((await e.json()) as CatalogEntry) : null);
