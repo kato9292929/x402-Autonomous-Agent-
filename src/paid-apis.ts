@@ -10,16 +10,18 @@
  * read as external demand where it is not.
  *
  * Sources: the daily runs (Mode B/D), the daily Seller Probe–driven purchase,
- * the weekly external probe, and the weekly catalyst / EDINET sweeps.
+ * the weekly external probe, the weekly catalyst / EDINET sweeps, and the
+ * event-driven agent's research purchases (edge/, from the same x402 wallet).
  */
 import type { RunLog } from "./types";
 import type { SpBuyRun } from "./spbuy/run";
 import type { ProbeRunSummary } from "./store/probe-store";
 import type { SweepSummary } from "./store/sweep-summary";
 import type { EndpointConfig } from "./config";
+import type { EventRunRecord } from "./store/event-store";
 import { OWN_HOST } from "./spbuy/select";
 
-export type PaidPath = "daily-own" | "daily-external" | "weekly-probe" | "weekly-sweep";
+export type PaidPath = "daily-own" | "daily-external" | "weekly-probe" | "weekly-sweep" | "event-research";
 
 export interface PaidApi {
   /** Who runs it (short name). */
@@ -93,6 +95,7 @@ export function buildPaidApis(input: {
   osdBase: string;
   now?: Date;
   days?: number;
+  eventRuns?: EventRunRecord[];
 }): { since: string; apis: PaidApi[] } {
   const now = input.now ?? new Date();
   const days = input.days ?? 7;
@@ -189,6 +192,29 @@ export function buildPaidApis(input: {
         lastTx: r.txHash,
         contentOk: null,
         at: r.at,
+      });
+    }
+  }
+
+  // Event-driven research (edge/): what each trigger bought, from the same x402 wallet.
+  for (const run of input.eventRuns ?? []) {
+    for (const b of run.research?.bought ?? []) {
+      if (!b.tx) continue;
+      add({
+        operator: shortName(b.host.replace(/^(api|pro-api|www)\./, "")),
+        host: b.host,
+        method: b.method,
+        path: b.path,
+        category: b.key,
+        label: null,
+        chain: chainOf(b.network, b.tx),
+        priceUsd: b.amountUsd ?? b.quotedUsd ?? 0,
+        via: "event-research",
+        ours: isOurs(b.host),
+        lastPaidAt: run.at,
+        lastTx: b.tx,
+        contentOk: b.verdict === "as_described" ? true : b.verdict === "not_as_described" ? false : null,
+        at: run.at,
       });
     }
   }

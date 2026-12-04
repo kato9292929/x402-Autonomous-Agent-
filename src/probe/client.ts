@@ -14,14 +14,16 @@
  * budget refuses leaves no requirement to select, so the library aborts instead
  * of paying.
  */
-import { wrapFetchWithPayment, x402Client } from "@x402/fetch";
-import { x402HTTPClient } from "@x402/core/client";
+import { buildEvmPayingClient } from "./evm-client";
+import type { ObservedChallenge, ProbeClient } from "./types";
+export type { ObservedChallenge, ProbeClient } from "./types";
 import { ExactEvmScheme } from "@x402/evm";
 import { registerExactSvmScheme, ExactSvmScheme } from "@x402/svm/exact/client";
 import type { PaymentRequired, PaymentRequirements } from "@x402/core/types";
 import { createCircleEvmSigner } from "../circle/evm-signer";
 import { getCircleSolanaSignerFromEnv } from "../circle/solana-signer";
-import { ARC_NETWORK, priceOf } from "../payment-guard";
+import { ARC_NETWORK, priceOf, isSignableLeg } from "../payment-guard";
+export { isSignableLeg };
 import { allowsCall, PER_CALL_CAP_USD, PER_RUN_CAP_USD, WEEKLY_CAP_USD } from "./budget";
 
 /** Solana mainnet, CAIP-2. */
@@ -131,31 +133,6 @@ function acceptIdOf(r: PaymentRequirements): string | undefined {
   return typeof id === "string" ? id : undefined;
 }
 
-/**
- * True when `ExactEvmScheme` can actually produce a valid signature for this leg.
- *
- * The scheme builds its EIP-712 domain as `{ name, version }` from `extra` with
- * `verifyingContract` set to the **asset** address
- * (@x402/evm chunk-TRL63EE2.mjs:93). A leg that names a different settlement
- * contract — Circle Gateway's `GatewayWalletBatched` at
- * 0x77777777dcc4d5a8b6e418fd04d8997ef11000ee, which Exa offers on Base, World
- * Chain and Arc — would therefore be signed over a domain that matches neither
- * the token nor the Gateway, and the facilitator rejects it.
- *
- * That fails closed, so no money moves. But a leg we cannot sign must not be
- * selected, and must not be counted as payable: quoting a price the sweep then
- * cannot pay is exactly the kind of number this probe exists to not produce.
- */
-export function isSignableLeg(r: PaymentRequirements): boolean {
-  const network = networkOf(r);
-  if (!network.startsWith("eip155:")) return true; // Solana legs carry no EIP-712 domain
-  const extra = (r as { extra?: Record<string, unknown> }).extra;
-  const vc = extra?.verifyingContract;
-  if (typeof vc !== "string") return true;
-  const asset = String((r as { asset?: unknown }).asset ?? "");
-  return vc.toLowerCase() === asset.toLowerCase();
-}
-
 export interface ProbeSpend {
   /** USDC spent so far in this sweep. */
   run: number;
@@ -163,31 +140,7 @@ export interface ProbeSpend {
   week: number;
 }
 
-export interface ObservedChallenge {
-  x402Version: number;
-  /** Every network the seller offered. */
-  offeredNetworks: string[];
-  /** Cheapest price on a network this wallet can pay, in USDC. */
-  quotedUsdc?: number;
-  accepts: PaymentRequirements[];
-}
 
-export interface ProbeClient {
-  fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
-  /** The 402 seen for the most recent request, cleared before each call. */
-  takeChallenge: () => ObservedChallenge | undefined;
-  walletAddress: string;
-  /** Solana payer, when the Circle Solana wallet is configured. */
-  solanaAddress?: string;
-  /** Networks this client can actually settle on. */
-  networks?: string[];
-  /**
-   * The payment header (PAYMENT-SIGNATURE / X-PAYMENT) sent with the most
-   * recent paid request, so a payment can be found on chain when the seller
-   * answers without a settlement header.
-   */
-  lastPaymentHeader?: () => string | null;
-}
 
 function networkOf(r: PaymentRequirements): string {
   return String((r as { network?: unknown }).network ?? "");
@@ -256,7 +209,6 @@ export function buildProbeClient(
 
   // Circle DCW holds the key; the agent holds a wallet id. No raw key in env.
   const signer = createCircleEvmSigner(walletId, walletAddress as `0x${string}`, "live");
-  const scheme = new ExactEvmScheme(signer);
 
   // The preference runs after the budget policy (@x402/core applies policies,
   // then the selector), so it reorders what is already allowed and cannot
@@ -265,90 +217,68 @@ export function buildProbeClient(
     ? (v: number, reqs: PaymentRequirements[]) => selectPreferred(opts.prefer!(), undefined)(v, reqs)
     : selectPreferred(preferredNetwork(), preferredAcceptId());
   const allow = opts.allow ?? ((price: number) => allowsCall(price, spend.run, spend.week).allowed);
-  const base = new x402Client(selector)
-    .register("eip155:8453", scheme)
-    .registerV1("base", scheme)
-    .registerPolicy((_version: number, reqs: PaymentRequirements[]) =>
-      reqs.filter((r) => {
-        // A leg this scheme cannot sign is dropped before the budget is even
-        // consulted, so it can never be selected — including at accepts[0],
-        // where the default selector would otherwise take it.
-        if (!isSignableLeg(r)) return false;
-        const price = priceOf(r);
-        if (price === undefined) return false; // 読めない金額は払わない
-        return allow(price);
-      })
-    );
-
-  // Solana leg, from the agent's existing Circle Solana wallet. Registered only
-  // when that wallet is configured: an unsigned network left registered would
-  // make `observe` quote a price the sweep cannot actually pay.
-  const circleSolana = getCircleSolanaSignerFromEnv();
-  let solanaAddress: string | undefined;
-  if (circleSolana) {
-    solanaAddress = circleSolana.address;
-    // registerExactSvmScheme builds its v2 instance with no config, so it signs
-    // against the default public RPC, which rate-limits server traffic. Register
-    // the v2 scheme again with SOLANA_RPC_URL when one is set, exactly as the
-    // daily client does (src/x402.ts).
-    registerExactSvmScheme(base, { signer: circleSolana.signer });
-    const rpcUrl = process.env.SOLANA_RPC_URL;
-    if (rpcUrl) {
-      base.register("solana:*", new ExactSvmScheme(circleSolana.signer, { rpcUrl }));
-    } else {
-      console.warn(
-        "[PROBE] SOLANA_RPC_URL not set — Solana legs would sign against the " +
-          "public api.mainnet-beta.solana.com endpoint, which rate-limits server traffic"
-      );
-    }
-  }
-
-  // Arc mainnet leg, gated on the same X402_ARC_ENABLED as the daily client so
-  // neither a deploy nor a sweep adds a chain on its own. Arc is EVM, so the
-  // same ExactEvmScheme serves it: chain id 5042 is parsed out of the CAIP-2
-  // string and the asset and EIP-712 domain come from the seller's 402.
-  //
-  // Needs a Circle wallet created ON ARC — see `arcWallet()`. Without one the
-  // leg is simply not registered, and Arc stays out of `probeNetworks()`, so a
-  // misconfiguration costs no probe calls.
-  //
-  // The payer must also hold USDC ON ARC. That is a separate balance from Base
-  // even when the address string is identical, and an unfunded payer signs fine
-  // and fails at settlement — which on this path costs a probe call, not money.
-  const arc = arcWallet();
-  if (arc) {
-    base.register(
-      ARC_NETWORK,
-      new ExactEvmScheme(createCircleEvmSigner(arc.walletId, arc.address, "live"))
-    );
-    console.log(
-      `[PROBE] Arc leg registered (${ARC_NETWORK}, Circle wallet: ${arc.address}` +
-        ` — Arc 上に作成した Circle ウォレットで、Arc 上の USDC 残高が必要)`
-    );
-  }
-
   const networks = probeNetworks();
   let last: ObservedChallenge | undefined;
-  const http = new x402HTTPClient(base).onPaymentRequired(async (ctx) => {
-    last = observe(ctx.paymentRequired, networks);
-    // No headers returned → proceed to the normal payment path.
-  });
+  let solanaAddress: string | undefined;
 
-  // Keep the payment header we send: the paid retry carries it.
-  let sentHeader: string | null = null;
-  const capturing: typeof fetch = async (input, init) => {
-    const h = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
-    const ph = h.get("PAYMENT-SIGNATURE") ?? h.get("X-PAYMENT");
-    if (ph) sentHeader = ph;
-    return fetch(input, init);
-  };
-  const paying = wrapFetchWithPayment(capturing, http);
-  return {
-    fetch: async (input, init) => {
-      sentHeader = null;
-      return paying(input, init);
+  const paying = buildEvmPayingClient({
+    signer,
+    allow,
+    selector,
+    onPaymentRequired: (pr) => {
+      last = observe(pr, networks);
     },
-    lastPaymentHeader: () => sentHeader,
+    extend: (base) => {
+      // Solana leg, from the agent's existing Circle Solana wallet. Registered only
+      // when that wallet is configured: an unsigned network left registered would
+      // make `observe` quote a price the sweep cannot actually pay.
+      const circleSolana = getCircleSolanaSignerFromEnv();
+      if (circleSolana) {
+        solanaAddress = circleSolana.address;
+        // registerExactSvmScheme builds its v2 instance with no config, so it signs
+        // against the default public RPC, which rate-limits server traffic. Register
+        // the v2 scheme again with SOLANA_RPC_URL when one is set, exactly as the
+        // daily client does (src/x402.ts).
+        registerExactSvmScheme(base, { signer: circleSolana.signer });
+        const rpcUrl = process.env.SOLANA_RPC_URL;
+        if (rpcUrl) {
+          base.register("solana:*", new ExactSvmScheme(circleSolana.signer, { rpcUrl }));
+        } else {
+          console.warn(
+            "[PROBE] SOLANA_RPC_URL not set — Solana legs would sign against the " +
+              "public api.mainnet-beta.solana.com endpoint, which rate-limits server traffic"
+          );
+        }
+      }
+
+      // Arc mainnet leg, gated on the same X402_ARC_ENABLED as the daily client so
+      // neither a deploy nor a sweep adds a chain on its own. Arc is EVM, so the
+      // same ExactEvmScheme serves it: chain id 5042 is parsed out of the CAIP-2
+      // string and the asset and EIP-712 domain come from the seller's 402.
+      //
+      // Needs a Circle wallet created ON ARC — see `arcWallet()`. Without one the
+      // leg is simply not registered, and Arc stays out of `probeNetworks()`, so a
+      // misconfiguration costs no probe calls.
+      //
+      // The payer must also hold USDC ON ARC. That is a separate balance from Base
+      // even when the address string is identical, and an unfunded payer signs fine
+      // and fails at settlement — which on this path costs a probe call, not money.
+      const arc = arcWallet();
+      if (arc) {
+        base.register(
+          ARC_NETWORK,
+          new ExactEvmScheme(createCircleEvmSigner(arc.walletId, arc.address, "live"))
+        );
+        console.log(
+          `[PROBE] Arc leg registered (${ARC_NETWORK}, Circle wallet: ${arc.address}` +
+            ` — Arc 上に作成した Circle ウォレットで、Arc 上の USDC 残高が必要)`
+        );
+      }
+    },
+  });
+  return {
+    fetch: paying.fetch,
+    lastPaymentHeader: paying.lastPaymentHeader,
     takeChallenge: () => {
       const c = last;
       last = undefined;

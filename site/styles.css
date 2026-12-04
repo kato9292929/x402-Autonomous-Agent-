@@ -295,6 +295,23 @@ html[lang="ja"] .h2 { letter-spacing: -0.01em; max-width: 24em; }
 }
 .paidchip:hover { box-shadow: 0 0 12px rgba(94, 230, 168, 0.4); }
 
+/* ── Autonomous Trading P&L ─────────────────────────────────────────────── */
+.pnl { padding: 1.5rem 1.25rem 1.25rem; border-bottom: 1px solid var(--line); display: grid; gap: 1.25rem; }
+@media (min-width: 768px) { .pnl { padding: 1.9rem 1.75rem 1.5rem; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: end; } }
+.pnl__side { min-width: 0; }
+.pnl__side--main { }
+.pnl__label { font-family: var(--mono); font-size: 0.72rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim); }
+.pnl__net {
+  margin-top: 0.35rem; font-family: var(--mono); font-weight: 500; letter-spacing: -0.02em; font-variant-numeric: tabular-nums;
+  font-size: clamp(26px, 3vw, 34px); color: var(--text);
+}
+.pnl__side--main .pnl__net { font-size: clamp(40px, 6vw, 68px); line-height: 1.05; }
+.pnl__net--up { color: var(--ok); text-shadow: 0 0 18px rgba(94, 230, 168, 0.45); }
+.pnl__net--down { color: var(--bad); text-shadow: 0 0 18px rgba(255, 138, 160, 0.4); }
+.pnl__eq { margin-top: 0.5rem; display: flex; flex-wrap: wrap; gap: 0.15rem 0.8rem; font-size: 0.78rem; color: var(--muted); }
+.pnl__sub { margin-top: 0.35rem; font-size: 0.75rem; color: var(--dim); }
+.pnl__wallets { grid-column: 1 / -1; font-size: 0.72rem; color: var(--dim); overflow-wrap: anywhere; }
+
 /* ── Panels (live records) ───────────────────────────────────────────────── */
 .panel {
   margin-top: 2.25rem; border: 1px solid var(--line); border-radius: var(--r);

@@ -1,0 +1,137 @@
+/**
+ * The event-driven agent's records (edge/, Cloudflare Workers), read for
+ * aa.x402jp.com. The agent appends each run to the Upstash list `event_runs`
+ * and each review (P&L an hour after a swap) to `event_reviews`; this server
+ * only reads them. Kept apart from the 06:00 purchase's records.
+ */
+import { upstashCommand, upstashConfigured } from "./upstash-rest";
+
+/** As written by edge/src/agent.ts (EventRun); only the fields read here are typed. */
+export interface EventRunRecord {
+  id: string;
+  at: string;
+  day: string;
+  dryRun: boolean;
+  trigger: { source: string; manual: boolean; pool: string; tx: string; usd: number; direction: 1 | -1 };
+  research: {
+    considered: number;
+    bought: Array<{ key: string; host: string; path: string; method: string; verdict: string; reason: string; quotedUsd: number | null; amountUsd: number | null; tx: string | null; network: string | null; usedByLlm?: boolean; unusedStreak?: number; unusedWhy?: string | null }>;
+    spentUsd: number;
+    pendingUsd: number;
+  };
+  decision: {
+    action: "buy" | "sell" | "hold";
+    reason: string;
+    sizeUsd: number;
+    usedData?: string[];
+    unusedData?: Array<{ key: string; why: string }>;
+    market: { priceUsd: number | null };
+    /** Claude's call (full input kept by the agent, GET /admin/runs/:id/llm). */
+    llm?: { modelRequested: string; modelServed: string | null; fallback: boolean; effort: string; stopReason: string | null; output: string | null; usage: { inputTokens: number; outputTokens: number } | null; error: string | null; inputChars: number; inputSha256: string } | null;
+  };
+  plan: { side: "buy" | "sell"; usd: number; proposedUsd: number; refused: string | null; forced: boolean } | null;
+  /** The two wallets of this P&L, as the agent knew them at the run. */
+  wallets?: { x402: string | null; swap: string | null };
+  swap: {
+    side: "buy" | "sell";
+    usd: number;
+    dryRun: boolean;
+    amountIn: string;
+    approval?: { needed: boolean; sent: boolean; gasEth?: number | null } | null;
+    quote?: { amountOut?: string; route?: string | null; gasFeeUsd?: number | null } | null;
+    circle?: { txHash?: string | null; state: string } | null;
+    receipt?: { ok: boolean; gasEth: number; amountIn: string; amountOut: string } | null;
+    fillPriceUsd?: number | null;
+    error?: string;
+  } | null;
+  notes: string[];
+  errors: string[];
+}
+
+export interface EventReview {
+  runId: string;
+  at: string;
+  dryRun: boolean;
+  side: "buy" | "sell";
+  priceNow: number;
+  usdIn: number;
+  pnlUsd: number | null;
+}
+
+/** WETH in USD from a v3 USDC/WETH pool's slot0 on Base (token0 WETH, token1 USDC). */
+export async function poolPriceUsd(rpc: string, pool: string): Promise<number | null> {
+  try {
+    const r = await fetch(rpc, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: pool, data: "0x3850c7bd" }, "latest"] }) });
+    const j = (await r.json()) as { result?: string };
+    if (!j.result || j.result.length < 66) return null;
+    const q = Number(BigInt("0x" + j.result.slice(2, 66))) / 2 ** 96;
+    return q * q * 1e12;
+  } catch {
+    return null;
+  }
+}
+
+const BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+const BASE_WETH = "0x4200000000000000000000000000000000000006";
+
+async function rpcCall(rpc: string, method: string, params: unknown[]): Promise<string | null> {
+  try {
+    const r = await fetch(rpc, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+    return ((await r.json()) as { result?: string }).result ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** USDC, WETH and ETH held by a wallet on Base. */
+export async function walletHoldings(rpc: string, addr: string): Promise<{ usdc: number | null; weth: number | null; eth: number | null }> {
+  const data = "0x70a08231" + addr.toLowerCase().replace(/^0x/, "").padStart(64, "0");
+  const [u, w, e] = await Promise.all([
+    rpcCall(rpc, "eth_call", [{ to: BASE_USDC, data }, "latest"]),
+    rpcCall(rpc, "eth_call", [{ to: BASE_WETH, data }, "latest"]),
+    rpcCall(rpc, "eth_getBalance", [addr, "latest"]),
+  ]);
+  const num = (h: string | null, d: number) => (h && h !== "0x" ? Number(BigInt(h)) / 10 ** d : null);
+  return { usdc: num(u, 6), weth: num(w, 18), eth: num(e, 18) };
+}
+
+const parse = <T>(xs: string[] | null | undefined): T[] =>
+  (xs ?? []).flatMap((s) => {
+    try {
+      return [JSON.parse(s) as T];
+    } catch {
+      return [];
+    }
+  });
+
+export async function loadEventRuns(limit = 200): Promise<EventRunRecord[]> {
+  if (!upstashConfigured()) return [];
+  return parse<EventRunRecord>(await upstashCommand<string[]>(["LRANGE", "event_runs", 0, limit - 1]));
+}
+
+export async function loadEventReviews(limit = 1000): Promise<EventReview[]> {
+  if (!upstashConfigured()) return [];
+  return parse<EventReview>(await upstashCommand<string[]>(["LRANGE", "event_reviews", 0, limit - 1]));
+}
+
+/** Totals for the card: triggers, swaps sent and confirmed, data spend, P&L (live and paper apart). */
+export function summarizeEvents(runs: EventRunRecord[], reviews: EventReview[]) {
+  const live = (r: EventRunRecord) => !r.dryRun && !!r.swap?.receipt?.ok;
+  const sum = (xs: number[]) => Math.round(xs.reduce((a, b) => a + b, 0) * 1e6) / 1e6;
+  const liveReviews = reviews.filter((v) => !v.dryRun && v.pnlUsd !== null);
+  const paperReviews = reviews.filter((v) => v.dryRun && v.pnlUsd !== null);
+  return {
+    triggers: runs.length,
+    fromWebhook: runs.filter((r) => !r.trigger.manual).length,
+    decisions: { buy: runs.filter((r) => r.decision.action === "buy").length, sell: runs.filter((r) => r.decision.action === "sell").length, hold: runs.filter((r) => r.decision.action === "hold").length },
+    swaps: runs.filter(live).length,
+    dryRunSwaps: runs.filter((r) => r.dryRun && r.swap && !r.swap.error).length,
+    swappedUsd: sum(runs.filter(live).map((r) => r.swap!.usd)),
+    dataUsd: sum(runs.map((r) => (r.research.spentUsd ?? 0) + (r.research.pendingUsd ?? 0))),
+    gasEth: sum(runs.filter(live).map((r) => r.swap!.receipt!.gasEth)),
+    pnlUsd: liveReviews.length ? sum(liveReviews.map((v) => v.pnlUsd!)) : null,
+    paperPnlUsd: paperReviews.length ? sum(paperReviews.map((v) => v.pnlUsd!)) : null,
+    reviewed: { live: liveReviews.length, paper: paperReviews.length },
+    lastAt: runs[0]?.at ?? null,
+  };
+}
