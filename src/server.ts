@@ -22,6 +22,9 @@ import { loadProbeRuns } from "./store/probe-store";
 import { buildPaidApis } from "./paid-apis";
 import { loadEventReviews, loadEventRuns, poolPriceUsd, summarizeEvents, walletHoldings } from "./store/event-store";
 import { buildLedger } from "./store/event-ledger";
+import * as trading from "./trading/agent";
+import { graphqlQuery, parseAlchemy, verifyAlchemySignature, type SwapEvent } from "./trading/alchemy";
+import { settings as tradingSettings } from "./trading/config";
 import { loadSpBuyRuns, loadReconciliations, VERDICT_LABELS, DAILY_CAP_USD, spBuyEnabled } from "./spbuy/run";
 import { applyReconciled, RECONCILED } from "./spbuy/reconciled";
 import { PROBE_TARGETS } from "./probe/targets";
@@ -128,6 +131,35 @@ function getRequiredEnv(key: string): string {
   const val = process.env[key];
   if (!val) throw new Error(`Missing required env: ${key}`);
   return val;
+}
+
+/** The raw request body as bytes, decoded once (the webhook signature is over these bytes). */
+function readRawBody(req: http.IncomingMessage, limit = 2_000_000): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on("data", (c: Buffer) => {
+      size += c.length;
+      if (size > limit) {
+        reject(new Error("body too large"));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
+
+/** Constant-time Bearer check against TRADING_TRIGGER_TOKEN. */
+function tradingAuthorized(req: http.IncomingMessage): boolean {
+  const want = process.env.TRADING_TRIGGER_TOKEN;
+  const got = String(req.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
+  if (!want || got.length !== want.length) return false;
+  let d = 0;
+  for (let i = 0; i < want.length; i++) d |= want.charCodeAt(i) ^ got.charCodeAt(i);
+  return d === 0;
 }
 
 function readBody(req: http.IncomingMessage): Promise<string> {
@@ -590,12 +622,100 @@ export function startHttpServer(): void {
       return;
     }
 
-    // The event-driven agent (edge/, Cloudflare Workers): runs, reviews and totals.
+    // ── Autonomous Trading (src/trading): woken by Alchemy webhooks ──────────
+    if (urlPath === "/api/webhooks/alchemy" && req.method === "POST") {
+      readRawBody(req)
+        .then(async (raw) => {
+          if (!(await verifyAlchemySignature(raw, String(req.headers["x-alchemy-signature"] ?? "") || null, process.env.ALCHEMY_SIGNING_KEY))) {
+            sendJson(res, 401, { ok: false, error: "bad signature" });
+            return;
+          }
+          let payload: unknown;
+          try {
+            payload = JSON.parse(raw);
+          } catch {
+            sendJson(res, 400, { ok: false, error: "not JSON" });
+            return;
+          }
+          const cfg = tradingSettings();
+          const events = parseAlchemy(payload, cfg.pools);
+          // One wake per delivery: the largest swap at or above the threshold.
+          const pick = events.find((e) => e.usd >= cfg.minEventUsd);
+          if (!pick) {
+            sendJson(res, 200, { ok: true, events: events.length, accepted: false, reason: `no swap ≥ $${cfg.minEventUsd}` });
+            return;
+          }
+          const r = await trading.accept(pick, {});
+          sendJson(res, 200, { ok: true, events: events.length, ...r, event: pick });
+        })
+        .catch((err: unknown) => {
+          if (!res.headersSent) sendJson(res, 500, { ok: false, error: String(err) });
+        });
+      return;
+    }
+
+    if (urlPath === "/api/trading/trigger" && req.method === "POST") {
+      if (!tradingAuthorized(req)) {
+        sendJson(res, 401, { ok: false, error: "unauthorized" });
+        return;
+      }
+      readRawBody(req)
+        .then(async (raw) => {
+          const b = (raw ? JSON.parse(raw) : {}) as Record<string, any>;
+          const cfg = tradingSettings();
+          const event: SwapEvent = {
+            source: "manual",
+            pool: String(b.pool ?? cfg.pools[0]).toLowerCase(),
+            tx: String(b.tx ?? `manual-${Date.now()}`),
+            usd: Number(b.usd ?? cfg.minEventUsd),
+            direction: Number(b.direction) < 0 ? -1 : 1,
+            block: null,
+          };
+          const force =
+            b.force && (b.force.side === "buy" || b.force.side === "sell") && Number(b.force.usd) > 0
+              ? { side: b.force.side as "buy" | "sell", usd: Number(b.force.usd) }
+              : null;
+          const r = await trading.accept(event, { manual: true, dryRun: b.dryRun !== false, force, wait: b.wait !== false });
+          sendJson(res, 200, { ok: true, ...r });
+        })
+        .catch((err: unknown) => {
+          if (!res.headersSent) sendJson(res, 500, { ok: false, error: String(err) });
+        });
+      return;
+    }
+
+    if (urlPath === "/api/trading/status" && req.method === "GET") {
+      trading
+        .status()
+        .then((s) => {
+          res.setHeader("Access-Control-Allow-Origin", "*");
+          sendJson(res, 200, { ...s, graphqlQuery: graphqlQuery(s.pools) });
+        })
+        .catch((err: unknown) => sendJson(res, 500, { error: String(err) }));
+      return;
+    }
+
+    {
+      const m = urlPath.match(/^\/api\/trading\/runs\/(.+)\/llm$/);
+      if (m && req.method === "GET") {
+        if (!tradingAuthorized(req)) {
+          sendJson(res, 401, { ok: false, error: "unauthorized" });
+          return;
+        }
+        trading
+          .llmIo(decodeURIComponent(m[1]))
+          .then((v) => sendJson(res, v ? 200 : 404, v ?? { error: "not found" }))
+          .catch((err: unknown) => sendJson(res, 500, { error: String(err) }));
+        return;
+      }
+    }
+
+    // Autonomous Trading's runs, reviews and P&L (written by src/trading/agent.ts).
     if (urlPath === "/api/events" && req.method === "GET") {
       Promise.all([loadEventRuns(1000), loadEventReviews(1000)])
         .then(async ([runs, reviews]) => {
           const byRun = new Map(reviews.map((v) => [v.runId, v]));
-          // Autonomous Trading: one P&L across the x402 wallet and the swap wallet.
+          // Autonomous Trading: one P&L for the wallet that pays for the data and trades.
           const rpc = process.env.BASE_RPC_URL || "https://base-rpc.publicnode.com";
           const pool = runs[0]?.trigger.pool || "0x6c561b446416e1a00e8e93e221854d6ea4171372";
           const wallets = runs.find((r) => r.wallets?.swap)?.wallets ?? runs[0]?.wallets ?? null;
@@ -604,7 +724,7 @@ export function startHttpServer(): void {
             const [priceNow, x402, swap] = await Promise.all([
               poolPriceUsd(rpc, pool),
               wallets?.x402 ? walletHoldings(rpc, wallets.x402) : Promise.resolve(null),
-              wallets?.swap ? walletHoldings(rpc, wallets.swap) : Promise.resolve(null),
+              wallets?.swap && wallets.swap !== wallets.x402 ? walletHoldings(rpc, wallets.swap) : Promise.resolve(null),
             ]);
             eventsMarket = { at: now, priceNow, holdings: { x402, swap } };
           }

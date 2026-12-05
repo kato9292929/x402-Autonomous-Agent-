@@ -160,12 +160,12 @@
       </div>
     </section>
 
-    <!-- ── Autonomous Trading (edge/, Cloudflare Agents) ─────────────────── -->
+    <!-- ── Autonomous Trading (src/trading) ───────────────────────────────── -->
     <section class="sec reveal" id="trading" aria-labelledby="trading-title">
       <div class="wrap">
         <p class="eyebrow">AUTONOMOUS TRADING · ON EVENTS</p>
         <h2 class="h2 holo" id="trading-title">Can its trades pay for its data?</h2>
-        <p class="sec__lead">A large swap in the watched Uniswap pool wakes the agent. It buys market data over x402, Claude reads it and decides, and it trades USDC ⇄ WETH on Uniswap within caps the code enforces. Everything is counted as one P&amp;L across its two wallets: what the trades made, less the data, the gas and Claude.</p>
+        <p class="sec__lead">A large swap in the watched Uniswap pool wakes the agent. It buys market data over x402, Claude reads it and decides, and it trades USDC ⇄ WETH on Uniswap within caps the code enforces. One wallet pays for the data and trades, and keeps $10 for the daily purchases. Everything is counted as one P&amp;L: what the trades made, less the data, the gas and Claude.</p>
         <article class="panel" id="panel-trading">
           <div class="pnl" id="trading-pnl"><p class="empty">Loading…</p></div>
           <div class="panel__head">

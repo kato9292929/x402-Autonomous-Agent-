@@ -731,8 +731,8 @@ document.querySelectorAll('#paid-tabs .tab').forEach((t) => t.addEventListener('
 }));
 loadPaid();
 
-/* ── Autonomous Trading: the event-driven agent (edge/, Cloudflare Agents) ─
-   One P&L across its two wallets: trade P&L (realized + unrealized) − x402
+/* ── Autonomous Trading: the event-driven part of AA (src/trading) ─────────
+   One P&L for the wallet that pays for the data and trades: trade P&L (realized + unrealized) − x402
    data − gas − Claude. Live trades and dry runs (paper fills from the quote)
    are kept apart, each with its own costs. */
 const usdSigned = (v, d = 2) => (v == null ? '—' : (v >= 0 ? '+' : '−') + '$' + Math.abs(v).toFixed(d));
@@ -774,9 +774,10 @@ async function loadTrading() {
     const value = (w) => (w && px ? (w.usdc || 0) + (w.weth || 0) * px + (w.eth || 0) * px : null);
     const walletLine = p.wallets
       ? `<div class="pnl__wallets mono">${[
-          p.wallets.x402 && `x402 ${txLink(p.wallets.x402, shortTx(p.wallets.x402)).replace('/tx/', '/address/')} ${h.x402 ? `${(h.x402.usdc ?? 0).toFixed(2)} USDC` : ''}`,
-          p.wallets.swap && `swap ${txLink(p.wallets.swap, shortTx(p.wallets.swap)).replace('/tx/', '/address/')} ${h.swap ? `${(h.swap.usdc ?? 0).toFixed(2)} USDC · ${(h.swap.weth ?? 0).toFixed(6)} WETH · ${(h.swap.eth ?? 0).toFixed(5)} ETH` : ''}`,
-          value(h.x402) != null || value(h.swap) != null ? `together ${usdPlain((value(h.x402) || 0) + (value(h.swap) || 0), 2)}` : null,
+          p.wallets.x402 && `wallet ${txLink(p.wallets.x402, shortTx(p.wallets.x402)).replace('/tx/', '/address/')} ${h.x402 ? `${(h.x402.usdc ?? 0).toFixed(2)} USDC` : ''}`,
+          p.wallets.swap && p.wallets.swap !== p.wallets.x402 && `swap ${txLink(p.wallets.swap, shortTx(p.wallets.swap)).replace('/tx/', '/address/')} ${h.swap ? `${(h.swap.usdc ?? 0).toFixed(2)} USDC · ${(h.swap.weth ?? 0).toFixed(6)} WETH · ${(h.swap.eth ?? 0).toFixed(5)} ETH` : ''}`,
+          p.wallets.swap === p.wallets.x402 && h.x402 ? `${(h.x402.weth ?? 0).toFixed(6)} WETH · ${(h.x402.eth ?? 0).toFixed(5)} ETH` : null,
+          value(h.x402) != null ? `value ${usdPlain((value(h.x402) || 0) + (p.wallets.swap !== p.wallets.x402 ? value(h.swap) || 0 : 0), 2)}` : null,
           px ? `WETH ${usdPlain(px, 2)} (pool, ${new Date(pnl.priceAt).toLocaleTimeString(LOCALE)})` : null,
         ].filter(Boolean).join(' · ')}</div>`
       : '';
@@ -789,7 +790,7 @@ async function loadTrading() {
     ]);
     document.getElementById('trading-when').textContent = s.lastAt ? new Date(s.lastAt).toLocaleString(LOCALE) : 'not started';
     if (!runs.length) {
-      list.innerHTML = empty('No runs yet. The agent runs on Cloudflare once deployed, starting in dry-run mode (quotes and signs, sends nothing).');
+      list.innerHTML = empty('No runs yet. It starts in dry-run mode (quotes and signs, sends nothing) once its keys are set.');
       return;
     }
     list.innerHTML = runs.map((r) => {
@@ -818,7 +819,7 @@ async function loadTrading() {
           `<div class="settle__note">${esc(String(d.reason || '').slice(0, 240))}</div>` + swapLine,
         bad: !!(sw && sw.error),
       });
-    }).join('') + note("Net = trade P&L (realized on sells at average cost, unrealized on WETH held at the pool price now) − x402 data bought for these decisions (from the x402 wallet; the 06:00 purchases are not counted) − gas (approval and swap) − Claude (tokens at list price of the model that answered). Dry runs: paper fills from the quote, paper gas from its estimate; their data and Claude costs are real. Data Claude left unused is marked (×N = N runs in a row).");
+    }).join('') + note("Net = trade P&L (realized on sells at average cost, unrealized on WETH held at the pool price now) − x402 data bought for these decisions (the 06:00 purchases from the same wallet are not counted) − gas (approval and swap) − Claude (tokens at list price of the model that answered). Dry runs: paper fills from the quote, paper gas from its estimate; their data and Claude costs are real. Data Claude left unused is marked (×N = N runs in a row).");
   } catch (e) { list.innerHTML = empty(`Could not load (${e})`); }
 }
 loadTrading();

@@ -15,6 +15,7 @@ import { runCatalystAutopilot, runEdinetAutopilot } from "./jobs/catalyst-autopi
 import { runMxeJob } from "./jobs/mxe-trades";
 import { mxeJobEnabled } from "./mxe/flags";
 import { startHttpServer } from "./server";
+import { reviewDue as reviewDueTrades } from "./trading/agent";
 
 async function dailyRun(): Promise<void> {
   console.log(`\n${"=".repeat(60)}`);
@@ -142,6 +143,12 @@ async function main(): Promise<void> {
   // The HTTP server (dashboard + API) is read-only and does not need the
   // payment layer. Bring it up first and keep it up.
   startHttpServer();
+
+  // Autonomous Trading: swaps are reviewed an hour later (Upstash holds what is
+  // due, so a restart loses nothing). Runs themselves are woken by webhooks.
+  setInterval(() => {
+    reviewDueTrades().catch((err) => console.warn(`[TRADING] review loop: ${String(err)}`));
+  }, 60_000).unref();
 
   // Initialising the payment layer touches the Circle API (fetches the entity
   // public key, prepares the signers). A blip there must NOT take down the

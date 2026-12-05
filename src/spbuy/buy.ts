@@ -3,7 +3,7 @@
  * payment, the settlement, and Seller Probe's five content checks.
  *
  * Shared by the daily 06:00 purchase (run.ts) and the event-driven agent on
- * Cloudflare Workers (edge/). Nothing here touches the filesystem or a store,
+ * Autonomous Trading (src/trading). Nothing here touches the filesystem or a store,
  * so it runs in both: the caller owns the budget, the cooldown and where the
  * record is kept. (Moved out of run.ts on 2026-12-02 without changing what it
  * does.)

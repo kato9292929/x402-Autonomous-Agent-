@@ -1,4 +1,4 @@
-/** Types of the paying clients, apart from probe/client.ts so the Worker (edge/) can use them without the Solana client. */
+/** Types of the paying clients, apart from probe/client.ts so code that pays on Base only (src/trading, src/spbuy/buy.ts) does not load the Solana client. */
 
 import type { PaymentRequirements } from "@x402/core/types";
 export interface ObservedChallenge {

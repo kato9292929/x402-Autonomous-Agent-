@@ -17,7 +17,7 @@ export function upstashConfigured(): boolean {
 /** Run one Redis command via the Upstash REST API and return its `result`. */
 export async function upstashCommand<T = unknown>(
   command: (string | number)[],
-  /** Explicit credentials (Cloudflare Workers, edge/); otherwise process.env. */
+  /** Explicit credentials; otherwise process.env. */
   cfg?: { url?: string; token?: string }
 ): Promise<T> {
   const url = cfg?.url ?? process.env.UPSTASH_REDIS_REST_URL;

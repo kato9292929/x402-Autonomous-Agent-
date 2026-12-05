@@ -33,7 +33,7 @@ const EIP712_DOMAIN_FIELD_TYPES: Record<string, string> = {
  *   Base Sepolia live under the TEST credentials; a LIVE key is rejected there
  *   with 156006, so the caller states this rather than it being guessed.
  * @param auth The API key and a ciphertext builder, for runtimes where the
- *   credentials do not come from process.env (Cloudflare Workers: edge/ builds
+ *   credentials do not come from process.env (src/trading/circle.ts builds
  *   the ciphertext with WebCrypto, circle/web-ciphertext.ts). Omitted, the
  *   signer reads the env as before.
  */

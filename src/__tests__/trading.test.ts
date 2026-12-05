@@ -5,15 +5,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as nodeCrypto from "node:crypto";
-import { decodeV3Swap, hmacHex, parseAlchemy, verifyAlchemySignature } from "../src/alchemy";
-import { decide } from "../src/decide";
-import { pointAtWeth, RESEARCH } from "../src/research";
-import { executeSwap } from "../src/swap";
-import { permitTypedData } from "../src/uniswap";
-import { weiToEth } from "../src/circle";
-import { settings, USDC, WETH, V3_SWAP_TOPIC } from "../src/config";
-import type { Bought } from "../src/research";
-import type { Target } from "../../src/spbuy/select";
+import { decodeV3Swap, hmacHex, parseAlchemy, verifyAlchemySignature } from "../trading/alchemy";
+import { decide } from "../trading/decide";
+import { pointAtWeth, RESEARCH } from "../trading/research";
+import { executeSwap } from "../trading/swap";
+import { permitTypedData } from "../trading/uniswap";
+import { weiToEth } from "../trading/circle";
+import { settings, USDC, WETH, V3_SWAP_TOPIC } from "../trading/config";
+import type { Bought } from "../trading/research";
+import type { Target } from "../spbuy/select";
 
 const POOL = "0x6c561b446416e1a00e8e93e221854d6ea4171372";
 const word = (v: bigint) => (v < 0n ? (1n << 256n) + v : v).toString(16).padStart(64, "0");
@@ -72,9 +72,10 @@ test("settings: defaults from the instructions; slippage never above 5%", () => 
   assert.equal(s.dryRun, true);
   assert.deepEqual([s.minEventUsd, s.cooldownMs, s.dataPerTriggerUsd, s.dataDailyUsd, s.swapMaxUsd, s.swapDailyMaxUsd, s.slippagePct, s.quoteMaxAgeMs, s.reviewAfterSec], [50000, 1_800_000, 0.05, 0.5, 5, 20, 0.5, 30_000, 3600]);
   assert.deepEqual(s.pools, [POOL]);
-  assert.equal(settings({ DRY_RUN: "false" }).dryRun, false);
-  assert.equal(settings({ DRY_RUN: "False" }).dryRun, true);
-  assert.equal(settings({ SLIPPAGE_PCT: "30" }).slippagePct, 5);
+  assert.equal(s.reserveUsdc, 10);
+  assert.equal(settings({ TRADING_DRY_RUN: "false" }).dryRun, false);
+  assert.equal(settings({ TRADING_DRY_RUN: "False" }).dryRun, true);
+  assert.equal(settings({ TRADING_SLIPPAGE_PCT: "30" }).slippagePct, 5);
 });
 
 const target = (over: Partial<Target>): Target => ({
