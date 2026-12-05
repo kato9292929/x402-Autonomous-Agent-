@@ -123,6 +123,44 @@ export async function takeDueReviews(nowMs: number): Promise<string[]> {
   return ids;
 }
 
+export interface WebhookSeen {
+  at: string;
+  status: number;
+  type: string | null;
+  events: number;
+  /** Largest swap in the delivery, USD. */
+  maxUsd: number | null;
+  result: string;
+}
+
+/** Every webhook delivery: a count per HTTP status we answered, and the last one (kept 7 days). */
+export async function recordWebhook(w: WebhookSeen): Promise<void> {
+  try {
+    if (up()) {
+      await upstashCommand(["HINCRBY", "trading:webhook:counts", String(w.status), 1]);
+      await upstashCommand(["EXPIRE", "trading:webhook:counts", 7 * DAY_S]);
+      await upstashCommand(["SET", "trading:webhook:last", JSON.stringify(w), "EX", 7 * DAY_S]);
+      return;
+    }
+    const h = mem.hash.get("trading:webhook:counts") ?? new Map<string, number>();
+    h.set(String(w.status), (h.get(String(w.status)) ?? 0) + 1);
+    mem.hash.set("trading:webhook:counts", h);
+    mem.kv.set("trading:webhook:last", JSON.stringify(w));
+  } catch (err) {
+    console.warn(`[TRADING] webhook log: ${String(err)}`);
+  }
+}
+
+export async function webhookSeen(): Promise<{ counts: Record<string, number>; last: WebhookSeen | null }> {
+  let counts: Record<string, number> = {};
+  if (up()) {
+    const r = (await upstashCommand<string[] | null>(["HGETALL", "trading:webhook:counts"])) ?? [];
+    for (let i = 0; i + 1 < r.length; i += 2) counts[r[i]] = Number(r[i + 1]) || 0;
+  } else counts = Object.fromEntries(mem.hash.get("trading:webhook:counts") ?? []);
+  const last = await getString("trading:webhook:last");
+  return { counts, last: last ? (JSON.parse(last) as WebhookSeen) : null };
+}
+
 /** Test helper: forget the in-memory state. */
 export function resetMemoryState(): void {
   mem.kv.clear();
