@@ -394,6 +394,7 @@ export async function status() {
     },
     today: { day, ...(await state.getDay(day)) },
     lastTriggerAt: await state.getString("trading:last_trigger"),
+    webhook: await state.webhookSeen(),
     wallet: w?.address ?? null,
     usdc: w ? await usdcBalance(cfg, w.address) : null,
     dataUnused: await state.getUnusedStreaks(),

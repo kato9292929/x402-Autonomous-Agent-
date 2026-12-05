@@ -25,6 +25,7 @@ import { buildLedger } from "./store/event-ledger";
 import * as trading from "./trading/agent";
 import { graphqlQuery, parseAlchemy, verifyAlchemySignature, type SwapEvent } from "./trading/alchemy";
 import { settings as tradingSettings } from "./trading/config";
+import { recordWebhook } from "./trading/state";
 import { loadSpBuyRuns, loadReconciliations, VERDICT_LABELS, DAILY_CAP_USD, spBuyEnabled } from "./spbuy/run";
 import { applyReconciled, RECONCILED } from "./spbuy/reconciled";
 import { PROBE_TARGETS } from "./probe/targets";
@@ -626,7 +627,15 @@ export function startHttpServer(): void {
     if (urlPath === "/api/webhooks/alchemy" && req.method === "POST") {
       readRawBody(req)
         .then(async (raw) => {
+          const at = new Date().toISOString();
+          let type: string | null = null;
+          try {
+            type = String((JSON.parse(raw) as { type?: unknown }).type ?? "") || null;
+          } catch {
+            /* not JSON: answered below */
+          }
           if (!(await verifyAlchemySignature(raw, String(req.headers["x-alchemy-signature"] ?? "") || null, process.env.ALCHEMY_SIGNING_KEY))) {
+            await recordWebhook({ at, status: 401, type, events: 0, maxUsd: null, result: req.headers["x-alchemy-signature"] ? "bad signature" : "no signature header" });
             sendJson(res, 401, { ok: false, error: "bad signature" });
             return;
           }
@@ -634,18 +643,22 @@ export function startHttpServer(): void {
           try {
             payload = JSON.parse(raw);
           } catch {
+            await recordWebhook({ at, status: 400, type, events: 0, maxUsd: null, result: "not JSON" });
             sendJson(res, 400, { ok: false, error: "not JSON" });
             return;
           }
           const cfg = tradingSettings();
           const events = parseAlchemy(payload, cfg.pools);
+          const maxUsd = events.length ? events[0].usd : null;
           // One wake per delivery: the largest swap at or above the threshold.
           const pick = events.find((e) => e.usd >= cfg.minEventUsd);
           if (!pick) {
+            await recordWebhook({ at, status: 200, type, events: events.length, maxUsd, result: events.length ? `no swap ≥ $${cfg.minEventUsd}` : "no swap of a watched pool in the delivery" });
             sendJson(res, 200, { ok: true, events: events.length, accepted: false, reason: `no swap ≥ $${cfg.minEventUsd}` });
             return;
           }
           const r = await trading.accept(pick, {});
+          await recordWebhook({ at, status: 200, type, events: events.length, maxUsd, result: r.accepted ? "run started" : r.reason });
           sendJson(res, 200, { ok: true, events: events.length, ...r, event: pick });
         })
         .catch((err: unknown) => {
