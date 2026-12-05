@@ -5,7 +5,7 @@
  * found on chain when a seller answers without a settlement header).
  *
  * Shared by buildProbeClient (Railway: it adds the Solana and Arc legs through
- * `extend`) and the event-driven agent on Cloudflare Workers (edge/), which
+ * `extend`) and Autonomous Trading (src/trading), which
  * pays on Base only. No process.env, no node-only modules.
  */
 import { wrapFetchWithPayment, x402Client } from "@x402/fetch";

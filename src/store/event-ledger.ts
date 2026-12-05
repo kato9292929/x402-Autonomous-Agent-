@@ -1,14 +1,15 @@
 /**
- * Autonomous Trading — one P&L across AA's two wallets.
+ * Autonomous Trading — one P&L for AA's Base wallet (0xAE7C…), which both pays
+ * for the data over x402 and trades.
  *
  *   net = trade P&L (realized + unrealized) − x402 data − gas − Claude
  *
  * - x402 data: what each trigger paid for its research, from the x402 wallet
  *   (0xAE7C…). The 06:00 purchases paid from the same wallet are not trading
  *   costs and are not counted here.
- * - gas: the swap wallet's approval and swap transactions, in ETH at the price of the run.
+ * - gas: the wallet's approval and swap transactions, in ETH at the price of the run.
  * - Claude: tokens × list price of the model that answered (CLAUDE_USD_PER_MTOK).
- * - trade P&L: WETH bought and sold by the swap wallet, average-cost basis;
+ * - trade P&L: WETH bought and sold by the wallet, average-cost basis;
  *   realized on sells, unrealized on what is held, at the current pool price.
  *   WETH sold that this side did not buy is valued at the run's market price.
  *

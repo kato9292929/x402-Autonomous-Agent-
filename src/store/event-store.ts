@@ -1,12 +1,12 @@
 /**
- * The event-driven agent's records (edge/, Cloudflare Workers), read for
+ * Autonomous Trading's records (src/trading/agent.ts), read for
  * aa.x402jp.com. The agent appends each run to the Upstash list `event_runs`
  * and each review (P&L an hour after a swap) to `event_reviews`; this server
  * only reads them. Kept apart from the 06:00 purchase's records.
  */
 import { upstashCommand, upstashConfigured } from "./upstash-rest";
 
-/** As written by edge/src/agent.ts (EventRun); only the fields read here are typed. */
+/** As written by src/trading/agent.ts (EventRun); only the fields read here are typed. */
 export interface EventRunRecord {
   id: string;
   at: string;
@@ -30,7 +30,7 @@ export interface EventRunRecord {
     llm?: { modelRequested: string; modelServed: string | null; fallback: boolean; effort: string; stopReason: string | null; output: string | null; usage: { inputTokens: number; outputTokens: number } | null; error: string | null; inputChars: number; inputSha256: string } | null;
   };
   plan: { side: "buy" | "sell"; usd: number; proposedUsd: number; refused: string | null; forced: boolean } | null;
-  /** The two wallets of this P&L, as the agent knew them at the run. */
+  /** The wallet of this P&L (x402 and swaps are the same address since 2026-12-05). */
   wallets?: { x402: string | null; swap: string | null };
   swap: {
     side: "buy" | "sell";

@@ -12,11 +12,11 @@
  *     client (src/probe/evm-client.ts) from AA's existing x402 wallet; judged
  *     with Seller Probe's five checks.
  */
-import { selectTargets, type CatalogEntry, type CuratedItem, type Target } from "../../src/spbuy/select";
-import { buyTarget, rebuildRequest } from "../../src/spbuy/buy";
-import type { SpBuyRecord } from "../../src/spbuy/run";
-import { findSettlement } from "../../src/spbuy/settle-search";
-import type { ProbeClient } from "../../src/probe/types";
+import { selectTargets, type CatalogEntry, type CuratedItem, type Target } from "../spbuy/select";
+import { buyTarget, rebuildRequest } from "../spbuy/buy";
+import type { SpBuyRecord } from "../spbuy/run";
+import { findSettlement } from "../spbuy/settle-search";
+import type { ProbeClient } from "../probe/types";
 import { WETH } from "./config";
 
 export type ResearchKey = "pools" | "token" | "price" | "funding" | "news";

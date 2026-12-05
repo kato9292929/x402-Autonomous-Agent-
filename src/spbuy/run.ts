@@ -68,7 +68,7 @@ export const VERDICT_LABELS: Record<Verdict, string> = {
 /** One purchase, in the shape of Seller Probe's curated record (plus why it was picked). */
 export interface SpBuyRecord {
   at: string;
-  /** seller-probe-daily = the 06:00 purchase; event-research = the event-driven agent (edge/). */
+  /** seller-probe-daily = the 06:00 purchase; event-research = Autonomous Trading (src/trading). */
   path: "seller-probe-daily" | "event-research";
   curated_id: string;
   operator: string;

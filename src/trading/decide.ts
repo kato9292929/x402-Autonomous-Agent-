@@ -93,7 +93,7 @@ export interface LlmOptions {
   model: string;
   effort: "low" | "medium" | "high" | "xhigh" | "max";
   caps: { swapMaxUsd: number; swapLeftTodayUsd: number; slippagePct: number };
-  /** The swap wallet's balances, so a sell is not proposed with no WETH. */
+  /** What the wallet can use (USDC above the reserve, WETH), so a trade is not proposed without the funds. */
   balances?: { usdc: number; weth: number } | null;
 }
 

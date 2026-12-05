@@ -11,7 +11,7 @@
  *
  * Sources: the daily runs (Mode B/D), the daily Seller Probe–driven purchase,
  * the weekly external probe, the weekly catalyst / EDINET sweeps, and the
- * event-driven agent's research purchases (edge/, from the same x402 wallet).
+ * Autonomous Trading's research purchases (src/trading, from the same wallet).
  */
 import type { RunLog } from "./types";
 import type { SpBuyRun } from "./spbuy/run";
@@ -196,7 +196,7 @@ export function buildPaidApis(input: {
     }
   }
 
-  // Event-driven research (edge/): what each trigger bought, from the same x402 wallet.
+  // Autonomous Trading's research (src/trading): what each trigger bought, from the same wallet.
   for (const run of input.eventRuns ?? []) {
     for (const b of run.research?.bought ?? []) {
       if (!b.tx) continue;

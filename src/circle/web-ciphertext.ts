@@ -1,7 +1,7 @@
 /**
  * Entity Secret ciphertext with WebCrypto (RSA-OAEP, SHA-256) — the same
  * encryption as client.ts encryptEntitySecret (node:crypto), for runtimes
- * without node:crypto's publicEncrypt (Cloudflare Workers). A fresh ciphertext
+ * without node:crypto's publicEncrypt. A fresh ciphertext
  * comes out of every call (OAEP padding is random), as Circle requires.
  */
 

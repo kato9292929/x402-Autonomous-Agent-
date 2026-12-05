@@ -6,9 +6,9 @@
  * WebCrypto ciphertext builder instead of process.env. A fresh Entity Secret
  * ciphertext is made for every request, as Circle requires.
  */
-import { CIRCLE_API } from "../../src/circle/client";
-import { createCircleEvmSigner, type CircleSignerAuth } from "../../src/circle/evm-signer";
-import { encryptEntitySecretWeb } from "../../src/circle/web-ciphertext";
+import { CIRCLE_API } from "../circle/client";
+import { createCircleEvmSigner, type CircleSignerAuth } from "../circle/evm-signer";
+import { encryptEntitySecretWeb } from "../circle/web-ciphertext";
 
 export interface CircleCreds {
   apiKey: string;
