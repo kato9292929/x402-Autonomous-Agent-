@@ -88,6 +88,34 @@ export async function quote(
   );
 }
 
+/**
+ * Transfer fees the quote reports for a token (fee-on-transfer tokens), in bps:
+ * the largest buyFeeBps / sellFeeBps on any hop of the route that carries it.
+ * null when the route says nothing about fees.
+ */
+export function transferFeeBps(q: Record<string, any> | null | undefined, token: string): { buy: number; sell: number } | null {
+  const t = token.toLowerCase();
+  let found = false;
+  let buy = 0;
+  let sell = 0;
+  for (const leg of Array.isArray(q?.route) ? q!.route : []) {
+    for (const hop of Array.isArray(leg) ? leg : []) {
+      for (const side of [hop?.tokenIn, hop?.tokenOut]) {
+        if (!side || String(side.address ?? "").toLowerCase() !== t) continue;
+        for (const [k, set] of [["buyFeeBps", (v: number) => (buy = Math.max(buy, v))], ["sellFeeBps", (v: number) => (sell = Math.max(sell, v))]] as const) {
+          if (side[k] === undefined || side[k] === null) continue;
+          const v = Number(side[k]);
+          if (Number.isFinite(v)) {
+            found = true;
+            set(v);
+          }
+        }
+      }
+    }
+  }
+  return found ? { buy, sell } : null;
+}
+
 /** The EIP-712 message for Circle's sign API: Permit2's PermitSingle (or PermitBatch), from /quote's permitData. */
 export function permitTypedData(p: PermitData): { domain: Record<string, unknown>; types: Record<string, unknown>; primaryType: string; message: Record<string, unknown> } {
   const names = Object.keys(p.types).filter((k) => k !== "EIP712Domain");

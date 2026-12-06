@@ -738,20 +738,102 @@ loadPaid();
 const usdSigned = (v, d = 2) => (v == null ? '—' : (v >= 0 ? '+' : '−') + '$' + Math.abs(v).toFixed(d));
 const usdPlain = (v, d = 3) => (v == null ? '—' : '$' + Number(v).toFixed(d));
 
-function pnlBlock(side, label, headline) {
-  const tone = side.netUsd == null ? '' : side.netUsd >= 0 ? ' pnl__net--up' : ' pnl__net--down';
+const EXIT_LABEL = { take_profit: 'take profit', stop_loss: 'stop loss', expiry: 'expiry', manual: 'manual', transfer_fee: 'transfer fee' };
+
+/** One side's net: V1 (USDC ⇄ WETH on a large swap) + V2 (trending tokens), the same formula. */
+function pnlBlock(total, v1, v2, label, headline) {
+  const tone = total.netUsd == null ? '' : total.netUsd >= 0 ? ' pnl__net--up' : ' pnl__net--down';
+  const runs = (v1.runs || 0) + (v2.cycles || 0);
+  const exits = Object.entries(v2.exits || {}).map(([k, n]) => `${n} ${EXIT_LABEL[k] || k}`).join(', ');
+  const realized = (v1.realizedUsd || 0) + (v2.realizedUsd || 0);
+  const unrealized = v1.unrealizedUsd == null || v2.unrealizedUsd == null ? null : v1.unrealizedUsd + v2.unrealizedUsd;
   return `
     <div class="pnl__side${headline ? ' pnl__side--main' : ''}">
       <div class="pnl__label">${esc(label)}</div>
-      <div class="pnl__net${tone}">${usdSigned(side.netUsd, headline ? 2 : 3)}</div>
+      <div class="pnl__net${tone}">${usdSigned(total.netUsd, headline ? 2 : 3)}</div>
       <div class="pnl__eq mono">
-        <span title="realized ${usdSigned(side.realizedUsd, 4)} · unrealized ${usdSigned(side.unrealizedUsd, 4)}">trades ${usdSigned(side.tradeUsd, 3)}</span>
-        <span>− data ${usdPlain(side.dataUsd)}</span>
-        <span>− gas ${usdPlain(side.gasUsd, 4)}</span>
-        <span>− Claude ${usdPlain(side.claudeUsd)}</span>
+        <span title="realized ${usdSigned(realized, 4)} · unrealized ${usdSigned(unrealized, 4)}">trades ${usdSigned(total.tradeUsd, 3)}</span>
+        <span>− data ${usdPlain(total.dataUsd)}</span>
+        <span>− gas ${usdPlain(total.gasUsd, 4)}</span>
+        <span>− Claude ${usdPlain(total.claudeUsd)}</span>
       </div>
-      <div class="pnl__sub">${side.runs} run${side.runs === 1 ? '' : 's'} · ${side.swaps} ${headline ? 'swap' : 'paper swap'}${side.swaps === 1 ? '' : 's'} · realized ${usdSigned(side.realizedUsd, 3)} · unrealized ${usdSigned(side.unrealizedUsd, 3)}${side.wethHeld ? ` (${side.wethHeld.toFixed(6)} WETH held)` : ''}</div>
+      <div class="pnl__sub">${runs} cycle${runs === 1 ? '' : 's'} · ${(v2.buys || 0) + (v1.swaps || 0)} ${headline ? '' : 'paper '}buy${(v2.buys || 0) + (v1.swaps || 0) === 1 ? '' : 's'} · ${v2.sells || 0} sold${exits ? ` (${exits})` : ''} · realized ${usdSigned(realized, 3)} · unrealized ${usdSigned(unrealized, 3)}${v1.wethHeld ? ` · ${v1.wethHeld.toFixed(6)} WETH held` : ''}</div>
     </div>`;
+}
+
+const FILTER_LABEL = { network: 'not Base', quote_token: 'quote not USDC/WETH', token_is_usdc_or_weth: 'USDC/WETH itself', liquidity: 'liquidity', volume_24h: '24h volume', pool_age: 'pool age', suspicious_reports: 'suspicious reports', duplicate_token: 'duplicate', already_held: 'held', blocked: 'blocked' };
+
+function positionRow(x) {
+  const last = x.last || {};
+  const ageH = (Date.now() - Date.parse(x.openedAt)) / 3_600_000;
+  return row({
+    name: `<b>${esc(x.symbol || shortTx(x.token))}</b> held`,
+    badge: x.dryRun ? 'paper' : 'live', badgeOk: !x.dryRun,
+    cost: last.pnlPct == null ? '—' : `${last.pnlPct >= 0 ? '+' : '−'}${Math.abs(last.pnlPct).toFixed(1)}%`,
+    tx: `<a class="settle__tx" href="https://basescan.org/token/${x.token}" target="_blank" rel="noopener">token</a>`,
+    line: facts([`cost ${usdPlain(x.costUsd, 2)}`, `value ${usdPlain(last.valueUsd, 2)} (Uniswap quote${last.at ? `, ${new Date(last.at).toLocaleTimeString(LOCALE)}` : ''})`, `held ${ageH.toFixed(1)}h`, last.error ? `quote: ${last.error}` : null]),
+    bad: !!last.error,
+  });
+}
+
+function selectRow(r) {
+  const d = r.decision || {};
+  const f = r.filters;
+  const drops = f ? Object.entries(f.counts || {}).filter(([, n]) => n).map(([k, n]) => `${FILTER_LABEL[k] || k} ${n}`).join(', ') : '';
+  const sellOk = (r.sellability || []).filter((x) => x.ok).length;
+  const data = (r.research?.spentUsd || 0) + (r.research?.pendingUsd || 0);
+  const llm = d.llm;
+  const funnel = r.trending ? [`${r.trending.length} trending`, `${f ? f.passed : '—'} passed filters`, `${sellOk}/${(r.sellability || []).length} sellable`, `${r.candidates?.length ?? 0} to Claude`] : [];
+  const sw = r.swap;
+  const swapTx = sw && sw.circle && sw.circle.txHash;
+  const what = d.action === 'buy' ? `buy <b>${esc(d.symbol || '')}</b> $${d.sizeUsd}` : 'no buy';
+  return row({
+    name: `${r.manual ? 'manual' : 'hourly'} select → ${what}${r.plan && r.plan.refused ? ` (not sent: ${esc(r.plan.refused)})` : ''}`,
+    badge: r.dryRun ? 'dry run' : '', badgeOk: !r.dryRun,
+    cost: usdPlain(data, 3),
+    tx: swapTx ? txLink(swapTx, 'swap') : '',
+    line: facts([new Date(r.at).toLocaleString(LOCALE), ...funnel, ...(drops ? drops.split(', ').map((x) => `− ${x}`) : []),
+        llm ? `Claude · ${llm.modelServed || llm.modelRequested}${llm.fallback ? ' (fallback)' : ''}` : null,
+        sw && !sw.error && !swapTx ? `quoted ${(sw.quote && sw.quote.route) || ''}, not sent` : null]) +
+      `<div class="settle__note">${esc(String(d.action === 'buy' || d.llm ? d.reason || '' : (r.notes || []).slice(-1)[0] || d.reason || '').slice(0, 260))}</div>` +
+      (sw && sw.error ? reason(`buy: ${sw.error}`) : ''),
+    bad: !!(sw && sw.error) || !!(r.errors && r.errors.length),
+  });
+}
+
+function exitRow(x) {
+  const tx = x.swap && x.swap.circle && x.swap.circle.txHash;
+  return row({
+    name: `sold <b>${esc(x.symbol || shortTx(x.token))}</b> · ${esc(EXIT_LABEL[x.reason] || x.reason)}`,
+    badge: x.dryRun ? 'paper' : '', badgeOk: !x.dryRun,
+    cost: x.realizedUsd == null ? 'failed' : usdSigned(x.realizedUsd, 3),
+    tx: tx ? txLink(tx, 'swap') : '',
+    line: facts([new Date(x.at).toLocaleString(LOCALE), `cost ${usdPlain(x.position?.costUsd, 2)}`, x.proceedsUsd != null ? `got ${usdPlain(x.proceedsUsd, 2)}` : null, x.pnlPct != null ? `${x.pnlPct >= 0 ? '+' : ''}${x.pnlPct}% at the quote` : null, x.gasUsd ? `gas ${usdPlain(x.gasUsd, 4)}` : null]) +
+      ((x.errors || []).length ? reason(x.errors.join('; ')) : ''),
+    bad: x.realizedUsd == null,
+  });
+}
+
+function v1Row(r) {
+  const t = r.trigger || {};
+  const side = t.direction > 0 ? 'USDC→WETH' : 'WETH→USDC';
+  const d = r.decision || {};
+  const sw = r.swap;
+  const a = r.accounting || {};
+  const bought = (r.research && r.research.bought) || [];
+  let swapLine = '';
+  if (sw && sw.error) swapLine = reason(`swap ${sw.side} $${sw.usd}: ${sw.error}`);
+  else if (sw && sw.circle && sw.circle.txHash) swapLine = facts([`${sw.side} $${sw.usd}`, sw.fillPriceUsd ? `fill $${sw.fillPriceUsd.toFixed(2)}` : null]);
+  else if (sw) swapLine = facts([`dry run · ${sw.side} $${sw.usd}`, (sw.quote && sw.quote.route) || null]);
+  return row({
+    name: `V1 ${t.manual ? 'manual' : 'swap'} ${side} $${Math.round(t.usd || 0).toLocaleString('en-US')} → <b>${esc(d.action || '—')}</b>${d.sizeUsd ? ` $${d.sizeUsd}` : ''}`,
+    badge: r.dryRun ? 'dry run' : '', badgeOk: !r.dryRun,
+    cost: usdSigned(a.costsUsd, 4),
+    tx: sw && sw.circle && sw.circle.txHash ? txLink(sw.circle.txHash, 'swap') : '',
+    line: facts([new Date(r.at).toLocaleString(LOCALE), `data ${usdPlain(a.dataUsd, 3)}`, ...bought.map((b) => `${b.key}: ${b.verdict !== 'as_described' ? b.verdict : b.usedByLlm === false ? 'not used' : 'used'}`)]) +
+      `<div class="settle__note">${esc(String(d.reason || '').slice(0, 200))}</div>` + swapLine,
+    bad: !!(sw && sw.error),
+  });
 }
 
 async function loadTrading() {
@@ -762,64 +844,48 @@ async function loadTrading() {
     const res = await fetch('/api/events');
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const p = await res.json();
-    const s = p.summary || {};
     const runs = p.runs || [];
-    const pnl = p.pnl || { live: null, paper: null };
-    const live = pnl.live || {};
-    const paper = pnl.paper || {};
+    const pnl = p.pnl || {};
+    const tk = p.tokens || { pnl: { live: {}, paper: {} }, total: { live: {}, paper: {} }, positions: [], selects: [], exits: [] };
+    const v1 = { live: pnl.live || {}, paper: pnl.paper || {} };
+    const v2 = tk.pnl;
+    const tot = tk.total;
+    const ran = (k) => (v1[k].runs || 0) + (v2[k].cycles || 0);
     // The headline is the live net once anything ran live; until then the dry runs', marked as such.
-    const liveFirst = (live.runs || 0) > 0 || !(paper.runs || 0);
+    const liveFirst = ran('live') > 0 || !ran('paper');
     const h = p.wallets && p.wallets.holdings ? p.wallets.holdings : {};
     const px = pnl.priceNow;
-    const value = (w) => (w && px ? (w.usdc || 0) + (w.weth || 0) * px + (w.eth || 0) * px : null);
-    const walletLine = p.wallets
+    const walletLine = p.wallets && p.wallets.x402
       ? `<div class="pnl__wallets mono">${[
-          p.wallets.x402 && `wallet ${txLink(p.wallets.x402, shortTx(p.wallets.x402)).replace('/tx/', '/address/')} ${h.x402 ? `${(h.x402.usdc ?? 0).toFixed(2)} USDC` : ''}`,
-          p.wallets.swap && p.wallets.swap !== p.wallets.x402 && `swap ${txLink(p.wallets.swap, shortTx(p.wallets.swap)).replace('/tx/', '/address/')} ${h.swap ? `${(h.swap.usdc ?? 0).toFixed(2)} USDC · ${(h.swap.weth ?? 0).toFixed(6)} WETH · ${(h.swap.eth ?? 0).toFixed(5)} ETH` : ''}`,
-          p.wallets.swap === p.wallets.x402 && h.x402 ? `${(h.x402.weth ?? 0).toFixed(6)} WETH · ${(h.x402.eth ?? 0).toFixed(5)} ETH` : null,
-          value(h.x402) != null ? `value ${usdPlain((value(h.x402) || 0) + (p.wallets.swap !== p.wallets.x402 ? value(h.swap) || 0 : 0), 2)}` : null,
-          px ? `WETH ${usdPlain(px, 2)} (pool, ${new Date(pnl.priceAt).toLocaleTimeString(LOCALE)})` : null,
+          `wallet ${txLink(p.wallets.x402, shortTx(p.wallets.x402)).replace('/tx/', '/address/')}`,
+          h.x402 ? `${(h.x402.usdc ?? 0).toFixed(2)} USDC · ${(h.x402.eth ?? 0).toFixed(5)} ETH` : null,
+          'keeps $10 USDC for the daily purchases',
+          px ? `ETH ${usdPlain(px, 2)}` : null,
         ].filter(Boolean).join(' · ')}</div>`
       : '';
-    box.innerHTML = (liveFirst ? pnlBlock(live, 'Net, live trading', true) + ((paper.runs || 0) ? pnlBlock(paper, 'Dry run (paper trades, real data and Claude costs)', false) : '')
-                               : pnlBlock(paper, 'Net, dry run (paper trades — no swap sent yet)', true)) + walletLine;
+    box.innerHTML = (liveFirst
+      ? pnlBlock(tot.live, v1.live, v2.live, 'Net, live trading', true) + (ran('paper') ? pnlBlock(tot.paper, v1.paper, v2.paper, 'Dry run (paper trades, real data and Claude costs)', false) : '')
+      : pnlBlock(tot.paper, v1.paper, v2.paper, 'Net, dry run (paper trades — nothing sent yet)', true)) + walletLine;
+    const live = (tk.positions || []).filter((x) => !x.dryRun);
+    const paperPos = (tk.positions || []).filter((x) => x.dryRun);
+    const allExits = tk.exits || [];
     setStats('trading-stats', [
-      [String(s.triggers ?? 0), 'Triggers', `${s.fromWebhook ?? 0} from on-chain swaps, the rest manual tests`],
-      [String(s.swaps ?? 0), 'Swaps', `Sent and confirmed on Base. Dry runs (quoted and signed, not sent): ${s.dryRunSwaps ?? 0}`],
-      [`${s.decisions?.buy ?? 0}/${s.decisions?.sell ?? 0}/${s.decisions?.hold ?? 0}`, 'Buy/Sell/Hold', "Claude's decisions"],
+      [String(live.length), 'Held', `Tokens held now (live). Paper: ${paperPos.length}`],
+      [String(((v2.live.buys || 0) + (v2.paper.buys || 0))), 'Bought', `Live ${v2.live.buys || 0} · paper ${v2.paper.buys || 0}`],
+      [String(allExits.filter((x) => x.realizedUsd != null).length), 'Sold', 'By take profit, stop loss, expiry or a manual request'],
     ]);
-    document.getElementById('trading-when').textContent = s.lastAt ? new Date(s.lastAt).toLocaleString(LOCALE) : 'not started';
-    if (!runs.length) {
-      list.innerHTML = empty('No runs yet. It starts in dry-run mode (quotes and signs, sends nothing) once its keys are set.');
+    const last = tk.selects && tk.selects[0];
+    document.getElementById('trading-when').textContent = last ? new Date(last.at).toLocaleString(LOCALE) : runs[0] ? new Date(runs[0].at).toLocaleString(LOCALE) : 'not started';
+    const parts = [];
+    if (live.length || paperPos.length) parts.push(group('Held'), ...live.map(positionRow), ...paperPos.map(positionRow));
+    if (allExits.length) parts.push(group('Sold'), ...allExits.slice(0, 15).map(exitRow));
+    if ((tk.selects || []).length) parts.push(group('Hourly selection'), ...tk.selects.slice(0, 24).map(selectRow));
+    if (runs.length) parts.push(group('V1: large swaps in the WETH pool'), ...runs.slice(0, 10).map(v1Row));
+    if (!parts.length) {
+      list.innerHTML = empty('No runs yet. It starts in dry-run mode (buys the data, asks Claude, quotes and signs, sends nothing).');
       return;
     }
-    list.innerHTML = runs.map((r) => {
-      const t = r.trigger || {};
-      const side = t.direction > 0 ? 'USDC→WETH' : 'WETH→USDC';
-      const d = r.decision || {};
-      const sw = r.swap;
-      const a = r.accounting || {};
-      const bought = (r.research && r.research.bought) || [];
-      const paidData = bought.filter((b) => b.tx);
-      let swapLine = '';
-      if (sw && sw.error) swapLine = reason(`swap ${sw.side} $${sw.usd}: ${sw.error}`);
-      else if (sw && sw.circle && sw.circle.txHash)
-        swapLine = facts([`${sw.side} $${sw.usd}`, sw.fillPriceUsd ? `fill $${sw.fillPriceUsd.toFixed(2)}` : null, a.realizedUsd ? `realized ${usdSigned(a.realizedUsd, 4)}` : null]);
-      else if (sw) swapLine = facts([`dry run · ${sw.side} $${sw.usd}`, (sw.quote && sw.quote.route) || null]);
-      const swapTx = sw && sw.circle && sw.circle.txHash;
-      return row({
-        name: `${t.manual ? 'manual' : 'swap'} ${side} $${Math.round(t.usd || 0).toLocaleString('en-US')} → <b>${esc(d.action || '—')}</b>${d.sizeUsd ? ` $${d.sizeUsd}` : ''}`,
-        badge: r.dryRun ? 'dry run' : '', badgeOk: !r.dryRun,
-        cost: usdSigned(a.costsUsd, 4),
-        tx: swapTx ? txLink(swapTx, 'swap') : (t.tx && /^0x[0-9a-f]{64}$/i.test(t.tx) ? txLink(t.tx, 'trigger') : ''),
-        line: facts([new Date(r.at).toLocaleString(LOCALE), `data ${usdPlain(a.dataUsd, 3)} (${paidData.length}/${bought.length} paid)`,
-            a.claudeUsd != null && d.llm ? `Claude ${usdPlain(a.claudeUsd, 3)} · ${d.llm.modelServed || d.llm.modelRequested}${d.llm.fallback ? ' (fallback)' : ''}` : null,
-            a.gasUsd ? `gas ${usdPlain(a.gasUsd, 4)}` : null,
-            ...bought.map((b) => `${b.key}: ${b.verdict !== 'as_described' ? b.verdict : b.usedByLlm === false ? `not used${b.unusedStreak > 1 ? ` ×${b.unusedStreak}` : ''}` : 'used'}`)]) +
-          `<div class="settle__note">${esc(String(d.reason || '').slice(0, 240))}</div>` + swapLine,
-        bad: !!(sw && sw.error),
-      });
-    }).join('') + note("Net = trade P&L (realized on sells at average cost, unrealized on WETH held at the pool price now) − x402 data bought for these decisions (the 06:00 purchases from the same wallet are not counted) − gas (approval and swap) − Claude (tokens at list price of the model that answered). Dry runs: paper fills from the quote, paper gas from its estimate; their data and Claude costs are real. Data Claude left unused is marked (×N = N runs in a row).");
+    list.innerHTML = parts.join('') + note('Net = trade P&amp;L (realized on sells; unrealized = each held token quoted back to USDC on Uniswap, refreshed every 5 minutes) − x402 data bought for these decisions (the 06:00 purchases from the same wallet are not counted) − gas (approvals, buys and sells) − Claude (tokens at the list price of the model that answered). Sells are made by code, not Claude: +20% take profit, −10% stop loss, or after 48 hours. Dry runs: paper fills from the quote, paper gas from its estimate; their data and Claude costs are real.');
   } catch (e) { list.innerHTML = empty(`Could not load (${e})`); }
 }
 loadTrading();

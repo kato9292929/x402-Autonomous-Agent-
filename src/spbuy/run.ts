@@ -69,7 +69,7 @@ export const VERDICT_LABELS: Record<Verdict, string> = {
 export interface SpBuyRecord {
   at: string;
   /** seller-probe-daily = the 06:00 purchase; event-research = Autonomous Trading (src/trading). */
-  path: "seller-probe-daily" | "event-research";
+  path: "seller-probe-daily" | "event-research" | "trending-select";
   curated_id: string;
   operator: string;
   host: string;

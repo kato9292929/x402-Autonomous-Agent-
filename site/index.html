@@ -163,9 +163,9 @@
     <!-- ── Autonomous Trading (src/trading) ───────────────────────────────── -->
     <section class="sec reveal" id="trading" aria-labelledby="trading-title">
       <div class="wrap">
-        <p class="eyebrow">AUTONOMOUS TRADING · ON EVENTS</p>
+        <p class="eyebrow">AUTONOMOUS TRADING · TRENDING ON BASE</p>
         <h2 class="h2 holo" id="trading-title">Can its trades pay for its data?</h2>
-        <p class="sec__lead">A large swap in the watched Uniswap pool on Base wakes the agent within a minute. It buys market data over x402, Claude reads it and decides, and it trades USDC ⇄ WETH on Uniswap within caps the code enforces. One wallet pays for the data and trades, and keeps $10 for the daily purchases. Everything is counted as one P&amp;L: what the trades made, less the data, the gas and Claude.</p>
+        <p class="sec__lead">Every hour the agent buys CoinGecko's Base trending pools over x402, drops the ones that fail its filters or cannot be sold back, buys token info for the top three, and Claude picks one to buy, or none. It buys with USDC on Uniswap within caps the code enforces, and sells back to USDC by fixed rules: +20%, −10% or 48 hours. One wallet pays for the data and trades, and keeps $10 for the daily purchases. Everything is counted as one P&amp;L: what the trades made, less the data, the gas and Claude.</p>
         <article class="panel" id="panel-trading">
           <div class="pnl" id="trading-pnl"><p class="empty">Loading…</p></div>
           <div class="panel__head">

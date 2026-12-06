@@ -1,5 +1,6 @@
 /**
- * One swap on Base, USDC ⇄ WETH only, within the caps:
+ * One swap on Base, within the caps: USDC ⇄ WETH (V1, executeSwap) or USDC ⇄ any
+ * token (V2 trending, executeTokenSwap):
  *   1. check_approval   2. approval tx via Circle (if needed; not in a dry run)
  *   3. /quote           4. Permit2 signature (Circle sign typed data)
  *   5. /swap            6. send /swap's data as callData, value as amount
@@ -20,6 +21,18 @@ export interface SwapPlan {
   priceUsd: number;
 }
 
+export interface TokenSwapPlan {
+  side: "buy" | "sell";
+  tokenIn: string;
+  tokenOut: string;
+  /** Raw units of tokenIn. */
+  amountIn: bigint;
+  /** USD notional, for the record. */
+  usd: number;
+  /** Overrides the deps' slippage (the trending path uses its own). */
+  slippagePct?: number;
+}
+
 export interface SwapRecord {
   side: "buy" | "sell";
   tokenIn: string;
@@ -28,7 +41,7 @@ export interface SwapRecord {
   usd: number;
   dryRun: boolean;
   approval: { needed: boolean; sent: boolean; tx?: string | null; circleId?: string | null; state?: string | null; gasEth?: number | null };
-  quote?: { requestId?: string; routing: string; amountOut?: string; minOut?: string | null; priceImpact?: number | null; gasFeeUsd?: number | null; route?: string | null; quotedAt: string; requotes: number };
+  quote?: { requestId?: string; routing: string; amountOut?: string; minOut?: string | null; priceImpact?: number | null; gasFeeUsd?: number | null; route?: string | null; quotedAt: string; requotes: number; transferFeeBps?: { buy: number; sell: number } | null };
   permitSigned: boolean;
   calldata?: { to: string; bytes: number; valueWei: string };
   circle?: { id: string; state: string; txHash?: string | null; error?: string | null };
@@ -57,13 +70,35 @@ export interface SwapDeps {
 
 const toUnits = (x: number, decimals: number) => BigInt(Math.floor(x * 10 ** Math.min(decimals, 12))) * 10n ** BigInt(Math.max(0, decimals - 12));
 
+export { toUnits };
+
+/** V1: USDC ⇄ WETH, sized in USD; the fill is priced in USD per WETH. */
 export async function executeSwap(plan: SwapPlan, d: SwapDeps): Promise<SwapRecord> {
+  const buy = plan.side === "buy";
+  const rec = await executeTokenSwap(
+    {
+      side: plan.side,
+      tokenIn: buy ? USDC : WETH,
+      tokenOut: buy ? WETH : USDC,
+      amountIn: buy ? toUnits(plan.usd, 6) : toUnits(plan.usd / plan.priceUsd, 18),
+      usd: plan.usd,
+    },
+    d
+  );
+  if (rec.receipt?.ok) {
+    const weth = Number(BigInt(buy ? rec.receipt.amountOut : rec.receipt.amountIn)) / 1e18;
+    const usdc = Number(BigInt(buy ? rec.receipt.amountIn : rec.receipt.amountOut)) / 1e6;
+    rec.fillPriceUsd = weth > 0 ? usdc / weth : null;
+  }
+  return rec;
+}
+
+/** Any ERC-20 pair: tokenIn → tokenOut for a raw amount of tokenIn. */
+export async function executeTokenSwap(plan: TokenSwapPlan, d: SwapDeps): Promise<SwapRecord> {
   const f = d.fetchImpl ?? fetch;
   const now = d.now ?? Date.now;
-  const buy = plan.side === "buy";
-  const tokenIn = buy ? USDC : WETH;
-  const tokenOut = buy ? WETH : USDC;
-  let amountIn = buy ? toUnits(plan.usd, 6) : toUnits(plan.usd / plan.priceUsd, 18);
+  const { tokenIn, tokenOut, amountIn } = plan;
+  const slippagePct = plan.slippagePct ?? d.slippagePct;
   const rec: SwapRecord = {
     side: plan.side, tokenIn, tokenOut, amountIn: amountIn.toString(), usd: plan.usd, dryRun: d.dryRun,
     approval: { needed: false, sent: false }, permitSigned: false, notes: [],
@@ -74,7 +109,7 @@ export async function executeSwap(plan: SwapPlan, d: SwapDeps): Promise<SwapReco
     const bal = await erc20Balance(d.rpcUrl, tokenIn, d.wallet, f);
     if (bal < amountIn) {
       if (d.dryRun) rec.notes.push(`balance ${bal} < ${amountIn}: a live run would stop here`);
-      else throw new Error(`balance ${bal} of ${buy ? "USDC" : "WETH"} is below ${amountIn}`);
+      else throw new Error(`balance ${bal} of ${tokenIn === USDC ? "USDC" : tokenIn === WETH ? "WETH" : tokenIn} is below ${amountIn}`);
     }
 
     // 1–2. Permit2 allowance for the input token.
@@ -101,11 +136,11 @@ export async function executeSwap(plan: SwapPlan, d: SwapDeps): Promise<SwapReco
     let built: uni.TxRequest | null = null;
     let signature: string | undefined;
     for (let attempt = 0; attempt < 3 && !built; attempt++) {
-      q = await uni.quote({ wallet: d.wallet, tokenIn, tokenOut, amount: amountIn.toString(), slippagePct: d.slippagePct }, d.uniswapKey, f);
+      q = await uni.quote({ wallet: d.wallet, tokenIn, tokenOut, amount: amountIn.toString(), slippagePct }, d.uniswapKey, f);
       quotedAt = now();
       if (q.routing !== "CLASSIC") throw new Error(`routing ${q.routing}: only CLASSIC is sent`);
       const impact = Number(q.quote?.priceImpact);
-      if (Number.isFinite(impact) && impact > d.slippagePct) throw new Error(`price impact ${impact}% above the ${d.slippagePct}% slippage limit`);
+      if (Number.isFinite(impact) && impact > slippagePct) throw new Error(`price impact ${impact}% above the ${slippagePct}% slippage limit`);
       signature = undefined;
       if (q.permitData) {
         signature = await d.signer.signTypedData(uni.permitTypedData(q.permitData) as never);
@@ -124,6 +159,7 @@ export async function executeSwap(plan: SwapPlan, d: SwapDeps): Promise<SwapReco
         route: q.quote?.routeString ?? null,
         quotedAt: new Date(quotedAt).toISOString(),
         requotes: attempt,
+        transferFeeBps: uni.transferFeeBps(q.quote, tokenIn === USDC ? tokenOut : tokenIn),
       };
     }
     if (!built || !q) throw new Error(`quote older than ${d.quoteMaxAgeMs / 1000}s three times`);
@@ -143,9 +179,6 @@ export async function executeSwap(plan: SwapPlan, d: SwapDeps): Promise<SwapReco
     const inn = rcpt.sent[tokenIn.toLowerCase()] ?? 0n;
     rec.receipt = { ok: rcpt.ok, block: rcpt.block, gasEth: Number(rcpt.gasWei) / 1e18, amountIn: inn.toString(), amountOut: out.toString() };
     if (!rcpt.ok) throw new Error(`swap reverted on chain (${done.txHash})`);
-    const weth = Number(buy ? out : inn) / 1e18;
-    const usdc = Number(buy ? inn : out) / 1e6;
-    rec.fillPriceUsd = weth > 0 ? usdc / weth : null;
     return rec;
   } catch (err) {
     rec.error = String(err instanceof Error ? err.message : err).slice(0, 400);
