@@ -15,7 +15,8 @@ import { runCatalystAutopilot, runEdinetAutopilot } from "./jobs/catalyst-autopi
 import { runMxeJob } from "./jobs/mxe-trades";
 import { mxeJobEnabled } from "./mxe/flags";
 import { startHttpServer } from "./server";
-import { reviewDue as reviewDueTrades } from "./trading/agent";
+import { accept as acceptTrade, reviewDue as reviewDueTrades } from "./trading/agent";
+import { watchOnce } from "./trading/watch";
 
 async function dailyRun(): Promise<void> {
   console.log(`\n${"=".repeat(60)}`);
@@ -144,9 +145,11 @@ async function main(): Promise<void> {
   // payment layer. Bring it up first and keep it up.
   startHttpServer();
 
-  // Autonomous Trading: swaps are reviewed an hour later (Upstash holds what is
-  // due, so a restart loses nothing). Runs themselves are woken by webhooks.
+  // Autonomous Trading: once a minute, read the watched pools' Swap logs and
+  // wake on a large swap (TRADING_WATCH=false stops it); swaps are reviewed an
+  // hour later (Upstash holds what is due, so a restart loses nothing).
   setInterval(() => {
+    if (process.env.TRADING_WATCH !== "false") void watchOnce((e) => acceptTrade(e, {}));
     reviewDueTrades().catch((err) => console.warn(`[TRADING] review loop: ${String(err)}`));
   }, 60_000).unref();
 

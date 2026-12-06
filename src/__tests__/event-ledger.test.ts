@@ -13,7 +13,7 @@ const run = (o: { id: string; at: string; dryRun?: boolean; data?: number; llmUs
     at: o.at,
     day: o.at.slice(0, 10),
     dryRun: o.dryRun ?? false,
-    trigger: { source: "alchemy", manual: false, pool: "0xpool", tx: "0x" + o.id, usd: 100000, direction: 1 },
+    trigger: { source: "chain", manual: false, pool: "0xpool", tx: "0x" + o.id, usd: 100000, direction: 1 },
     research: { considered: 4, bought: [], spentUsd: o.data ?? 0.019, pendingUsd: 0 },
     decision: { action: "buy", reason: "", sizeUsd: 1, market: { priceUsd: o.price ?? 3000 }, llm: o.llmUsage ? llm("claude-opus-5-5", ...o.llmUsage) : null },
     plan: null,

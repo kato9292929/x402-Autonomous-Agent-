@@ -16,7 +16,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import * as z from "zod/v4";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
-import type { SwapEvent } from "./alchemy";
+import type { SwapEvent } from "./swaps";
 import type { Bought } from "./research";
 import { WETH } from "./config";
 

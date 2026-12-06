@@ -1,9 +1,10 @@
 /**
  * Autonomous Trading — AA's event-driven trading, inside the Railway server.
- * Woken by Alchemy webhooks (and manual test triggers), never by a schedule:
+ * Woken by on-chain swaps (watch.ts reads the pools' Swap logs every minute)
+ * and by manual test triggers:
  *
  *   accept(event)   dedupe by tx, cooldown; the run starts right away in the
- *                   background (the webhook is answered at once)
+ *                   background
  *   run(event)      research (x402) → decide (Claude) → swap (Uniswap, caps)
  *   reviewDue()     every minute: mark swaps made an hour ago to the pool price
  *
@@ -22,12 +23,13 @@ import { buildEvmPayingClient } from "../probe/evm-client";
 import { createCircleEvmSigner } from "../circle/evm-signer";
 import type { ProbeClient } from "../probe/types";
 import { jstDay, settings, USDC, WETH, type Settings } from "./config";
-import type { SwapEvent } from "./alchemy";
+import type { SwapEvent } from "./swaps";
 import { research, researchTargets, type ResearchResult } from "./research";
 import { decide, type LlmCall, type TriggerDecision } from "./decide";
 import { executeSwap, type SwapRecord } from "./swap";
 import { erc20Balance, poolPriceUsd } from "./chain";
 import * as state from "./state";
+import { watchStatus } from "./watch";
 
 export interface RunOptions {
   manual?: boolean;
@@ -155,7 +157,7 @@ export async function accept(
     if (last && now - Date.parse(last) < cfg.cooldownMs) return { accepted: false, reason: `cooldown: last trigger ${last}, ${cfg.cooldownMs / 60_000} min` };
   }
   if (event.tx && !(await state.firstSeen(event.tx))) return { accepted: false, reason: `already seen ${event.tx}` };
-  // A manual test run neither waits for nor starts the webhook cooldown.
+  // A manual test run neither waits for nor starts the cooldown.
   if (!opts.manual) await state.setString("trading:last_trigger", new Date(now).toISOString(), 86_400);
   if (opts.wait) return { accepted: true, reason: "ran", run: await run(event, opts) };
   run(event, opts).catch((err) => console.error(`[TRADING] run failed: ${String(err)}`));
@@ -394,7 +396,7 @@ export async function status() {
     },
     today: { day, ...(await state.getDay(day)) },
     lastTriggerAt: await state.getString("trading:last_trigger"),
-    webhook: await state.webhookSeen(),
+    watch: await watchStatus(),
     wallet: w?.address ?? null,
     usdc: w ? await usdcBalance(cfg, w.address) : null,
     dataUnused: await state.getUnusedStreaks(),
@@ -403,7 +405,7 @@ export async function status() {
       claude: !!env().ANTHROPIC_API_KEY,
       circle: !!creds() && !!w,
       uniswap: !!env().UNISWAP_API_KEY,
-      alchemy: !!env().ALCHEMY_SIGNING_KEY,
+      watch: env().TRADING_WATCH !== "false",
       trigger: !!env().TRADING_TRIGGER_TOKEN,
     },
   };

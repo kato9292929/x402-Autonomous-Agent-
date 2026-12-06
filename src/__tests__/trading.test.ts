@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as nodeCrypto from "node:crypto";
-import { decodeV3Swap, hmacHex, parseAlchemy, verifyAlchemySignature } from "../trading/alchemy";
+import { decodeV3Swap, swapEventsFromLogs } from "../trading/swaps";
 import { decide } from "../trading/decide";
 import { pointAtWeth, RESEARCH } from "../trading/research";
 import { executeSwap } from "../trading/swap";
@@ -18,53 +18,16 @@ import type { Target } from "../spbuy/select";
 const POOL = "0x6c561b446416e1a00e8e93e221854d6ea4171372";
 const word = (v: bigint) => (v < 0n ? (1n << 256n) + v : v).toString(16).padStart(64, "0");
 
-test("Alchemy signature: HMAC-SHA256 hex of the raw body", async () => {
-  const body = JSON.stringify({ a: 1 });
-  const sig = nodeCrypto.createHmac("sha256", "k").update(body).digest("hex");
-  assert.equal(await hmacHex("k", body), sig);
-  assert.equal(await verifyAlchemySignature(body, sig, "k"), true);
-  assert.equal(await verifyAlchemySignature(body, sig.toUpperCase(), "k"), true);
-  assert.equal(await verifyAlchemySignature(body + " ", sig, "k"), false);
-  assert.equal(await verifyAlchemySignature(body, sig, undefined), false);
-  assert.equal(await verifyAlchemySignature(body, null, "k"), false);
-});
-
-test("v3 Swap log: USDC into the pool is a WETH buy (+1), out of it a sell (-1)", () => {
+test("v3 Swap log: USDC into the pool is a WETH buy (+1), out of it a sell (-1); one per tx, largest first", () => {
   const data = "0x" + word(-40n * 10n ** 18n) + word(120_000n * 10n ** 6n) + "0".repeat(64 * 5);
   assert.deepEqual(decodeV3Swap(data), { amount0: -40n * 10n ** 18n, amount1: 120_000n * 10n ** 6n });
-  const payload = {
-    type: "GRAPHQL",
-    event: {
-      data: {
-        block: {
-          number: 7,
-          logs: [
-            { data, topics: [V3_SWAP_TOPIC], account: { address: POOL }, transaction: { hash: "0xb1" } },
-            { data: "0x" + word(10n ** 18n) + word(-3_000n * 10n ** 6n) + "0".repeat(320), topics: [V3_SWAP_TOPIC], account: { address: POOL }, transaction: { hash: "0xs1" } },
-            { data, topics: [V3_SWAP_TOPIC], account: { address: "0x" + "1".repeat(40) }, transaction: { hash: "0xother" } },
-            { data, topics: ["0xdead"], account: { address: POOL }, transaction: { hash: "0xnotswap" } },
-          ],
-        },
-      },
-    },
-  };
-  const ev = parseAlchemy(payload, [POOL]);
-  assert.deepEqual(ev.map((e) => [e.tx, e.usd, e.direction]), [["0xb1", 120000, 1], ["0xs1", 3000, -1]]);
-});
-
-test("Address Activity: the USDC leg of a transaction gives size and side", () => {
-  const payload = {
-    type: "ADDRESS_ACTIVITY",
-    event: {
-      network: "BASE_MAINNET",
-      activity: [
-        { hash: "0xt1", fromAddress: "0xuser", toAddress: POOL, value: 75000, asset: "USDC", category: "token", rawContract: { address: USDC.toLowerCase(), rawValue: "0x" + (75_000n * 10n ** 6n).toString(16), decimals: 6 } },
-        { hash: "0xt1", fromAddress: POOL, toAddress: "0xuser", value: 25, asset: "WETH", category: "token", rawContract: { address: WETH.toLowerCase(), rawValue: "0x1", decimals: 18 } },
-        { hash: "0xt2", fromAddress: POOL, toAddress: "0xuser", value: 60000, asset: "USDC", category: "token", rawContract: { address: USDC.toLowerCase(), decimals: 6 } },
-      ],
-    },
-  };
-  assert.deepEqual(parseAlchemy(payload, [POOL]).map((e) => [e.tx, e.usd, e.direction]), [["0xt1", 75000, 1], ["0xt2", 60000, -1]]);
+  const log = (d: string, tx: string, address = POOL, topic = V3_SWAP_TOPIC) => ({ address, topics: [topic], data: d, transactionHash: tx, blockNumber: "0x7" });
+  const sell = "0x" + word(10n ** 18n) + word(-3_000n * 10n ** 6n) + "0".repeat(320);
+  const ev = swapEventsFromLogs(
+    [log(sell, "0xs1"), log(data, "0xb1"), log(data, "0xother", "0x" + "1".repeat(40)), log(data, "0xnotswap", POOL, "0xdead"), log(sell, "0xb1")],
+    [POOL]
+  );
+  assert.deepEqual(ev.map((e) => [e.tx, e.usd, e.direction, e.source]), [["0xb1", 120000, 1, "chain"], ["0xs1", 3000, -1, "chain"]]);
 });
 
 test("settings: defaults from the instructions; slippage never above 5%", () => {
@@ -112,7 +75,7 @@ const poolsJson = {
   data: [{ attributes: { address: POOL, name: "WETH / USDC 0.3%", base_token_price_usd: "3000.5", transactions: { h1: { buys: 80, sells: 20 } } }, relationships: { base_token: { data: { id: "base_" + WETH.toLowerCase() } } } }],
 };
 const tokenJson = { data: { attributes: { price_usd: "3001.2" } } };
-const ev = (usd: number, direction: 1 | -1) => ({ source: "alchemy" as const, pool: POOL, tx: "0x1", usd, direction });
+const ev = (usd: number, direction: 1 | -1) => ({ source: "chain" as const, pool: POOL, tx: "0x1", usd, direction });
 const boughtOk = (): Bought[] => [
   { key: "pools", record: rec("as_described"), json: poolsJson, body: JSON.stringify(poolsJson) },
   { key: "token", record: rec("as_described"), json: tokenJson, body: JSON.stringify(tokenJson) },

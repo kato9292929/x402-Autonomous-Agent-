@@ -784,7 +784,7 @@ async function loadTrading() {
     box.innerHTML = (liveFirst ? pnlBlock(live, 'Net, live trading', true) + ((paper.runs || 0) ? pnlBlock(paper, 'Dry run (paper trades, real data and Claude costs)', false) : '')
                                : pnlBlock(paper, 'Net, dry run (paper trades — no swap sent yet)', true)) + walletLine;
     setStats('trading-stats', [
-      [String(s.triggers ?? 0), 'Triggers', `${s.fromWebhook ?? 0} from the webhook, the rest manual tests`],
+      [String(s.triggers ?? 0), 'Triggers', `${s.fromWebhook ?? 0} from on-chain swaps, the rest manual tests`],
       [String(s.swaps ?? 0), 'Swaps', `Sent and confirmed on Base. Dry runs (quoted and signed, not sent): ${s.dryRunSwaps ?? 0}`],
       [`${s.decisions?.buy ?? 0}/${s.decisions?.sell ?? 0}/${s.decisions?.hold ?? 0}`, 'Buy/Sell/Hold', "Claude's decisions"],
     ]);

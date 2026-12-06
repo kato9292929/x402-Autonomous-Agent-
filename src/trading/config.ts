@@ -1,7 +1,7 @@
 /**
  * Settings of Autonomous Trading (the event-driven part of AA, on Railway).
- * All from the environment; secrets (Circle, Upstash, Uniswap, Alchemy,
- * Anthropic) are Railway variables and never in the repository.
+ * All from the environment; secrets (Circle, Upstash, Uniswap, Anthropic) are
+ * Railway variables and never in the repository.
  *
  *   TRADING_DRY_RUN            "false" sends swaps; anything else stops after the
  *                              quote, the Permit2 signature and /swap (default)
@@ -14,8 +14,9 @@
  *   TRADING_RESERVE_USDC       10   USDC kept in the wallet for the 06:00 purchases:
  *                                   no data purchase or buy swap may take it below this
  *   TRADING_LLM_MODEL          claude-opus-5-5   TRADING_LLM_EFFORT  high
+ *   TRADING_WATCH              "false" stops the minute watch of the pools' Swap logs
  *   TRADING_TRIGGER_TOKEN      Bearer token of POST /api/trading/trigger
- *   ALCHEMY_SIGNING_KEY, UNISWAP_API_KEY, ANTHROPIC_API_KEY
+ *   UNISWAP_API_KEY, ANTHROPIC_API_KEY
  *   CIRCLE_EVM_WALLET_ID / CIRCLE_EVM_WALLET_ADDRESS   the one wallet (x402 and swaps)
  */
 
