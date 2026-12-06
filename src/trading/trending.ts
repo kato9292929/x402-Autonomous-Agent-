@@ -183,7 +183,12 @@ export interface FilterResult {
 
 const QUOTES = new Set([USDC.toLowerCase(), WETH.toLowerCase()]);
 
-/** Pure: apply the code filters. Every condition is evaluated, so the counts are complete. */
+/**
+ * Pure: apply the code filters. Every condition is evaluated, so the counts are complete.
+ * Suspicious reports count per token: a report on any of its pools drops all of them.
+ * A duplicate is a token already passed in a higher-ranked pool (a pool dropped for a
+ * pool-level reason, such as its quote token, does not hide the token's other pools).
+ */
 export function filterPools(
   pools: TrendingPool[],
   f: Settings["filters"],
@@ -191,7 +196,8 @@ export function filterPools(
 ): FilterResult {
   const counts = Object.fromEntries(FILTERS.map((k) => [k, 0])) as Record<FilterName, number>;
   const res: FilterResult = { passed: [], dropped: [], counts };
-  const seen = new Set<string>();
+  const passedTokens = new Set<string>();
+  const reported = new Set(pools.filter((p) => p.susReports !== null && p.susReports > f.maxSusReports).map((p) => p.base.address));
   for (const p of pools) {
     const why: FilterName[] = [];
     const detail: string[] = [];
@@ -210,10 +216,11 @@ export function filterPools(
     // No community data is not "no reports": it fails.
     if (p.susReports === null) fail("suspicious_reports", "community data missing");
     else if (p.susReports > f.maxSusReports) fail("suspicious_reports", `${p.susReports} suspicious report(s)`);
-    if (seen.has(t)) fail("duplicate_token", "token already listed in a higher-ranked pool");
+    else if (reported.has(t)) fail("suspicious_reports", "suspicious report(s) on another pool of this token");
+    if (passedTokens.has(t)) fail("duplicate_token", "token already passed in a higher-ranked pool");
     if (o.held?.has(t)) fail("already_held", "already held");
     if (o.blocked?.has(t)) fail("blocked", "blocked after a failed check");
-    seen.add(t);
+    if (!why.length) passedTokens.add(t);
     if (why.length) res.dropped.push({ rank: p.rank, pool: p.address, token: t, symbol: p.base.symbol, reasons: why, detail });
     else res.passed.push(p);
   }

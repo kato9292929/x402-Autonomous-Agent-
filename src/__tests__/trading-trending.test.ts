@@ -69,14 +69,18 @@ test("parseTrending reads CoinGecko's JSON:API body in rank order", () => {
 test("filterPools: every condition evaluated and counted; no community data fails", () => {
   const f = filterPools(parseTrending(trendingJson, NOW), settings({}).filters);
   assert.deepEqual(f.passed.map((p) => p.base.symbol), ["AAA"]);
-  assert.equal(f.counts.duplicate_token, 3); // A, B and C each appear twice
+  // 0x02 repeats A, which passed in 0x01; 0x05 repeats B, whose 0x03 failed on its quote token: not a duplicate.
+  assert.equal(f.counts.duplicate_token, 1);
   assert.equal(f.counts.quote_token, 1);
-  assert.equal(f.counts.suspicious_reports, 2);
+  assert.equal(f.counts.suspicious_reports, 2); // 0x04 reported, 0x06 no community data
   assert.equal(f.counts.liquidity, 1);
   assert.equal(f.counts.pool_age, 1);
   assert.equal(f.counts.volume_24h, 1);
-  assert.deepEqual(f.dropped.find((d) => d.pool === "0x05")!.reasons, ["volume_24h", "pool_age", "duplicate_token"]);
+  assert.deepEqual(f.dropped.find((d) => d.pool === "0x05")!.reasons, ["volume_24h", "pool_age"]);
   assert.match(f.dropped.find((d) => d.pool === "0x06")!.detail.join(), /community data missing/);
+  const twin = filterPools(parseTrending({ data: [pool("0x10", C, USDC.toLowerCase(), { sus: 1 }), pool("0x11", C, WETH, { sus: 0 })], included: trendingJson.included }, NOW), settings({}).filters);
+  assert.equal(twin.passed.length, 0, "a report on one pool of a token drops its other pools");
+  assert.match(twin.dropped[1].detail.join(), /another pool/);
   const held = filterPools(parseTrending(trendingJson, NOW), settings({}).filters, { held: new Set([A]) });
   assert.equal(held.passed.length, 0);
   assert.equal(held.counts.already_held, 2);

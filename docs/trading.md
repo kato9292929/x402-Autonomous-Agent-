@@ -25,8 +25,8 @@ The code is in `src/trading/` (`select.ts`, `trending.ts`, `pick.ts`); state is 
 - liquidity `reserve_in_usd` ≥ $100k;
 - 24h volume ≥ $50k;
 - pool age ≥ 24h;
-- community suspicious reports = 0 (missing community data counts as a fail);
-- not the same token as a higher-ranked pool, not already held, not blocked.
+- community suspicious reports = 0, counted per token: a report on any pool of the token drops all its pools (missing community data counts as a fail);
+- not a token that already passed in a higher-ranked pool, not already held, not blocked.
 
 **Can it be sold back.** For each survivor in trending order, until three pass:
 - a Uniswap `/quote` buys it for $5 (`TRADING_SELL_TEST_USD`), then another sells what that buys back to USDC;
