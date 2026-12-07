@@ -288,4 +288,8 @@ test("chains: base and solana run by default; TRADING_CHAINS picks", () => {
   assert.equal(settings({}).solana.reserveSol, 0.05);
   assert.equal(settings({}).solana.maxRoundTripLossPct, 1.5);
   assert.equal(settings({}).solana.stocks, false);
+  assert.equal(settings({}).solana.dryRun, true);
+  assert.equal(settings({ TRADING_SOL_DRY_RUN: "false" }).solana.dryRun, false, "Solana can go live alone");
+  assert.equal(settings({ TRADING_SOL_DRY_RUN: "false" }).dryRun, true, "Base stays dry");
+  assert.equal(settings({ TRADING_DRY_RUN: "false" }).solana.dryRun, false, "unset follows TRADING_DRY_RUN");
 });

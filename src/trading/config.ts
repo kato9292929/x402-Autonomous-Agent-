@@ -47,6 +47,7 @@
  * Chains (2026-12-07): TRADING_CHAINS "base,solana" (default) runs the same
  * select cycle on each. Solana: data paid from the Circle Solana wallet (7PVT…),
  * swaps on Jupiter, its own reserve:
+ *   TRADING_SOL_DRY_RUN      "false" sends Solana swaps; unset follows TRADING_DRY_RUN
  *   TRADING_SOL_RESERVE_USDC 10   TRADING_SOL_RESERVE_SOL 0.05
  *   TRADING_SOL_MAX_ROUND_TRIP_LOSS_PCT 1.5   TRADING_SOL_SLIPPAGE_PCT 1
  *   TRADING_SOL_STOCKS "true" adds Backed's xStocks (off until eligibility is confirmed)
@@ -130,6 +131,8 @@ export interface Settings {
   /** Chains that run the select cycle. */
   chains: Array<"base" | "solana">;
   solana: {
+    /** Solana's own dry-run switch (unset: TRADING_DRY_RUN). */
+    dryRun: boolean;
     reserveUsdc: number;
     reserveSol: number;
     maxRoundTripLossPct: number;
@@ -205,6 +208,7 @@ export function settings(env: Env = process.env): Settings {
       return out.length ? [...out] : ["base"];
     })(),
     solana: {
+      dryRun: env.TRADING_SOL_DRY_RUN === undefined ? env.TRADING_DRY_RUN !== "false" : env.TRADING_SOL_DRY_RUN !== "false",
       reserveUsdc: num(env.TRADING_SOL_RESERVE_USDC, 10),
       reserveSol: num(env.TRADING_SOL_RESERVE_SOL, 0.05),
       maxRoundTripLossPct: num(env.TRADING_SOL_MAX_ROUND_TRIP_LOSS_PCT, 1.5),

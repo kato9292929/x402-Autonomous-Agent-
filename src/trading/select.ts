@@ -196,7 +196,8 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
   const cfg = settings();
   const at = new Date();
   const day = jstDay(at);
-  const dryRun = cfg.dryRun || opts.dryRun === true;
+  // Each chain's own switch (Solana: TRADING_SOL_DRY_RUN, else TRADING_DRY_RUN); a request can only force a dry run.
+  const dryRun = (chain.id === "solana" ? cfg.solana.dryRun : cfg.dryRun) || opts.dryRun === true;
   const buyMax = opts.maxBuyUsd && opts.maxBuyUsd > 0 ? Math.min(cfg.buyMaxUsd, opts.maxBuyUsd) : cfg.buyMaxUsd;
   const w = chain.wallet();
   const isBase = chain.id === "base";
@@ -677,7 +678,7 @@ export async function selectStatus() {
     tokenInfoTop: cfg.tokenInfoTop,
     stocks: cfg.stockTokens,
     venues: ["uniswap", "kyber"],
-    solana: { maxRoundTripLossPct: cfg.solana.maxRoundTripLossPct, slippagePct: cfg.solana.slippagePct, xstocks: cfg.solana.stocks, xstocksTop: cfg.solana.stockTop, jupiterKey: !!env().JUPITER_API_KEY },
+    solana: { dryRun: cfg.solana.dryRun, maxRoundTripLossPct: cfg.solana.maxRoundTripLossPct, slippagePct: cfg.solana.slippagePct, xstocks: cfg.solana.stocks, xstocksTop: cfg.solana.stockTop, jupiterKey: !!env().JUPITER_API_KEY },
     caps: { buyMaxUsd: cfg.buyMaxUsd, heldMaxUsd: cfg.heldMaxUsd, maxTokens: cfg.maxTokens, dataPerSelectUsd: cfg.dataPerSelectUsd, dataDailyUsd: cfg.dataDailyUsd, reserveUsdc: cfg.reserveUsdc, slippagePct: cfg.tokenSlippagePct },
     exits: { takeProfitPct: cfg.takeProfitPct, stopLossPct: cfg.stopLossPct, maxHoldH: cfg.maxHoldMs / 3_600_000 },
     stockExits: { takeProfitPct: cfg.stockTakeProfitPct, stopLossPct: cfg.stockStopLossPct, maxHoldTradingDays: cfg.stockMaxHoldDays, onlyStopLossWhileClosed: true },
