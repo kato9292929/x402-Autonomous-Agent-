@@ -1,9 +1,10 @@
 /**
  * Autonomous Trading — AA's event-driven trading, inside the Railway server.
- * Woken by Alchemy webhooks (and manual test triggers), never by a schedule:
+ * Woken by on-chain swaps (watch.ts reads the pools' Swap logs every minute)
+ * and by manual test triggers:
  *
  *   accept(event)   dedupe by tx, cooldown; the run starts right away in the
- *                   background (the webhook is answered at once)
+ *                   background
  *   run(event)      research (x402) → decide (Claude) → swap (Uniswap, caps)
  *   reviewDue()     every minute: mark swaps made an hour ago to the pool price
  *
@@ -22,12 +23,13 @@ import { buildEvmPayingClient } from "../probe/evm-client";
 import { createCircleEvmSigner } from "../circle/evm-signer";
 import type { ProbeClient } from "../probe/types";
 import { jstDay, settings, USDC, WETH, type Settings } from "./config";
-import type { SwapEvent } from "./alchemy";
+import type { SwapEvent } from "./swaps";
 import { research, researchTargets, type ResearchResult } from "./research";
 import { decide, type LlmCall, type TriggerDecision } from "./decide";
 import { executeSwap, type SwapRecord } from "./swap";
 import { erc20Balance, poolPriceUsd } from "./chain";
 import * as state from "./state";
+import { watchStatus } from "./watch";
 
 export interface RunOptions {
   manual?: boolean;
@@ -94,15 +96,15 @@ export interface Review {
 export const RUNS_KEY = "event_runs";
 export const REVIEWS_KEY = "event_reviews";
 const PER_CALL_DATA_CAP_USD = 0.01;
-const KEEP_S = 30 * 86_400;
+export const KEEP_S = 30 * 86_400;
 
 const env = () => process.env;
-const wallet = () => {
+export const wallet = () => {
   const id = env().CIRCLE_EVM_WALLET_ID;
   const address = env().CIRCLE_EVM_WALLET_ADDRESS;
   return id && address ? { id, address } : null;
 };
-const creds = () => {
+export const creds = () => {
   const apiKey = env().CIRCLE_API_KEY;
   const entitySecret = env().CIRCLE_ENTITY_SECRET;
   return apiKey && entitySecret ? { apiKey, entitySecret } : null;
@@ -126,12 +128,12 @@ export function setTradingDepsForTest(d: Partial<typeof deps>): void {
 
 let sources: { at: number; value: Awaited<ReturnType<typeof loadSources>> } | null = null;
 /** Seller Probe's curated.json and x402 Endpoint lookups, cached 3 hours. */
-async function curated() {
+export async function curated() {
   if (!sources || Date.now() - sources.at > 3 * 3_600_000) sources = { at: Date.now(), value: await deps.loadSources() };
   return sources.value;
 }
 
-function x402Client(capUsd: number): ProbeClient | null {
+export function x402Client(capUsd: number): ProbeClient | null {
   const w = wallet();
   if (!w || !creds()) return null;
   const paying = buildEvmPayingClient({
@@ -141,7 +143,16 @@ function x402Client(capUsd: number): ProbeClient | null {
   return { fetch: paying.fetch, lastPaymentHeader: paying.lastPaymentHeader, takeChallenge: () => undefined, walletAddress: w.address, networks: ["eip155:8453"] };
 }
 
-const usdcBalance = (cfg: Settings, address: string) => deps.usdcBalance(cfg, address);
+export const usdcBalance = (cfg: Settings, address: string) => deps.usdcBalance(cfg, address);
+
+/** Claude's call without its full input (that is kept apart for 30 days). */
+export async function keepLlm(runId: string, llm: LlmCall | null): Promise<(Omit<LlmCall, "input"> & { inputChars: number; inputSha256: string }) | null> {
+  if (!llm) return null;
+  const raw = JSON.stringify(llm.input);
+  const { input: _input, ...kept } = llm;
+  await state.setString(`trading:llm:${runId}`, JSON.stringify(llm), KEEP_S);
+  return { ...kept, inputChars: raw.length, inputSha256: createHash("sha256").update(raw).digest("hex") };
+}
 
 /** Dedupe and cooldown; the run then starts in the background (or inline when `wait`). */
 export async function accept(
@@ -155,7 +166,7 @@ export async function accept(
     if (last && now - Date.parse(last) < cfg.cooldownMs) return { accepted: false, reason: `cooldown: last trigger ${last}, ${cfg.cooldownMs / 60_000} min` };
   }
   if (event.tx && !(await state.firstSeen(event.tx))) return { accepted: false, reason: `already seen ${event.tx}` };
-  // A manual test run neither waits for nor starts the webhook cooldown.
+  // A manual test run neither waits for nor starts the cooldown.
   if (!opts.manual) await state.setString("trading:last_trigger", new Date(now).toISOString(), 86_400);
   if (opts.wait) return { accepted: true, reason: "ran", run: await run(event, opts) };
   run(event, opts).catch((err) => console.error(`[TRADING] run failed: ${String(err)}`));
@@ -248,14 +259,7 @@ export async function run(event: SwapEvent, opts: RunOptions = {}): Promise<Even
     if (!d) r.decision = { ...r.decision, reason: "ANTHROPIC_API_KEY not configured: no decision" };
     else {
       const { llm, ...rest } = d;
-      let summary: EventRun["decision"]["llm"] = null;
-      if (llm) {
-        const raw = JSON.stringify(llm.input);
-        const { input: _input, ...kept } = llm;
-        summary = { ...kept, inputChars: raw.length, inputSha256: createHash("sha256").update(raw).digest("hex") };
-        await state.setString(`trading:llm:${r.id}`, JSON.stringify(llm), KEEP_S);
-      }
-      r.decision = { ...rest, llm: summary };
+      r.decision = { ...rest, llm: await keepLlm(r.id, llm) };
       // Which bought data Claude used; a run of "not used" per key shows in the record.
       if (llm && llm.output && !llm.error) {
         const streaks = await state.getUnusedStreaks();
@@ -394,6 +398,7 @@ export async function status() {
     },
     today: { day, ...(await state.getDay(day)) },
     lastTriggerAt: await state.getString("trading:last_trigger"),
+    watch: await watchStatus(),
     wallet: w?.address ?? null,
     usdc: w ? await usdcBalance(cfg, w.address) : null,
     dataUnused: await state.getUnusedStreaks(),
@@ -402,7 +407,7 @@ export async function status() {
       claude: !!env().ANTHROPIC_API_KEY,
       circle: !!creds() && !!w,
       uniswap: !!env().UNISWAP_API_KEY,
-      alchemy: !!env().ALCHEMY_SIGNING_KEY,
+      watch: cfg.watch,
       trigger: !!env().TRADING_TRIGGER_TOKEN,
     },
   };

@@ -113,7 +113,7 @@ export function researchTargets(
 }
 
 export interface Bought {
-  key: ResearchKey;
+  key: string;
   record: SpBuyRecord;
   /** Parsed JSON of a delivered body, when it is JSON. */
   json: unknown;
@@ -126,7 +126,7 @@ export interface ResearchResult {
   spentUsd: number;
   pendingUsd: number;
   /** Candidates not bought, and why (budget). */
-  skipped: Array<{ key: ResearchKey; host: string; reason: string }>;
+  skipped: Array<{ key: string; host: string; reason: string }>;
 }
 
 /**
@@ -134,7 +134,7 @@ export interface ResearchResult {
  * The client's own policy enforces the same caps on the price it signs.
  */
 export async function research(
-  list: Array<{ key: ResearchKey; target: Target }>,
+  list: Array<{ key: string; target: Target }>,
   o: {
     client: ProbeClient | null;
     fetchImpl?: typeof fetch;
@@ -143,6 +143,8 @@ export async function research(
     /** Stop after the 402 (no payment): dry run of the data purchase itself. */
     dryRun?: boolean;
     find?: typeof findSettlement;
+    /** Record path (which job bought it). */
+    path?: SpBuyRecord["path"];
   }
 ): Promise<ResearchResult> {
   const fetchImpl = o.fetchImpl ?? fetch;
@@ -161,7 +163,7 @@ export async function research(
       client: o.client,
       fetchImpl,
       dryRun: o.dryRun,
-      path: "event-research",
+      path: o.path ?? "event-research",
       findSettlement: o.find ?? findSettlement,
     });
     res.spentUsd += r.paidUsd;

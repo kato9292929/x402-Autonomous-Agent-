@@ -1,13 +1,79 @@
 # Autonomous Trading
 
-AA's event-driven part runs inside the Railway server, next to the 06:00 run. It is woken by on-chain events, never by a schedule.
+AA's trading part runs inside the Railway server, next to the 06:00 run. Since 2026-12-06 (V2) it chooses what to trade from CoinGecko's Base trending pools:
 
-1. A swap of at least `TRADING_MIN_EVENT_USD` happens in a watched Uniswap v3 USDC/WETH pool on Base.
-2. Alchemy delivers it to `POST /api/webhooks/alchemy` on aa.x402jp.com. The server checks `X-Alchemy-Signature` (HMAC-SHA256 hex of the raw body), answers at once and starts the run in the background.
-3. The run buys market data over x402, judges what came back, and Claude reads it and decides.
-4. It swaps USDC ⇄ WETH on Uniswap, within caps the code enforces.
+1. **Every hour** (`TRADING_SELECT_EVERY_MIN`) it buys the trending list over x402, filters it in code, checks each token can be sold back, and buys token info for the top three.
+2. **Claude** reads that data and picks one token to buy, or none.
+3. It **buys** with USDC on Uniswap, within caps the code enforces.
+4. **Every 5 minutes** (`TRADING_EXIT_EVERY_MIN`) each position is quoted back to USDC on Uniswap. The code, not Claude, sells it at +20% (take profit), −10% (stop loss) or after 48 hours (expiry).
 
-The code is in `src/trading/`; state is kept in Upstash (`src/trading/state.ts`).
+The code is in `src/trading/` (`select.ts`, `trending.ts`, `pick.ts`); state is kept in Upstash (`src/trading/state.ts`).
+
+**V1 is kept but off.** V1 (2026-12-05) woke on a large swap in the USDC/WETH pool and traded USDC ⇄ WETH (`agent.ts`, `watch.ts`). It runs only with `TRADING_WATCH=true`. Its records stay in `event_runs`, and its P&L is still added to the same total.
+
+## V2: one select cycle
+
+**Data (CoinGecko over x402, $0.005 a call on Base).**
+- `GET /api/v3/x402/onchain/networks/base/trending_pools?duration=1h&include=base_token,quote_token,dex&include_gt_community_data=true` (20 pools).
+- `GET /api/v3/x402/onchain/networks/base/tokens/{address}?include=top_pools`, for the top three candidates.
+- **Chosen through Seller Probe.** Both are built from Seller Probe's CoinGecko onchain token request, which must be judged "as described" by the same `selectTargets` as the 06:00 purchase. Only the path and query are changed, and the changed inputs are recorded. Without that verdict nothing is bought that hour.
+- Paid with the shared `buyTarget` and judged by Seller Probe's checks. A trending list or token info that fails a check is not used.
+
+**Filters (code, all settable).** Each condition is checked for every pool, so the record counts the drops per condition:
+- Base;
+- quote token USDC or WETH (and the token is not USDC or WETH itself);
+- liquidity `reserve_in_usd` ≥ $100k;
+- 24h volume ≥ $50k;
+- pool age ≥ 24h;
+- community suspicious reports = 0, counted per token: a report on any pool of the token drops all its pools (missing community data counts as a fail);
+- not a token that already passed in a higher-ranked pool, not already held, not blocked.
+
+**Can it be sold back.** For each survivor in trending order, until three pass:
+- a Uniswap `/quote` buys it for $5 (`TRADING_SELL_TEST_USD`), then another sells what that buys back to USDC;
+- the round trip may lose at most 3%;
+- both quotes must be CLASSIC routing;
+- the route may report no transfer fee (`buyFeeBps` / `sellFeeBps`).
+
+Nothing is signed or sent for this check.
+
+**Decision (Claude).**
+- Claude gets, unedited: each candidate's trending entry, its round-trip quote and its token info.
+- It also gets the limits, the USDC above the reserve, the open positions and the exit rules.
+- It returns schema-checked JSON: `action` (buy / none), `token`, `amount_usd`, `reason`, `used_data`, `unused_data`.
+- A token that is not a candidate is not bought.
+- The full input and output are kept for 30 days (`GET /api/trading/runs/:id/llm`).
+- No call is made when no candidate is left.
+
+**Buy.**
+- USDC → token, through the same Uniswap flow as V1: `check_approval` → `/quote` → Permit2 signature → `/swap` → Circle contract execution.
+- Slippage is `TRADING_TOKEN_SLIPPAGE_PCT` (1%).
+- **Transfer-fee check after the buy.** The quotes do not always show a transfer fee. When the wallet receives clearly less than quoted (below the quote less slippage and 0.5%), the token is blocked and sold at once (reason `transfer_fee`).
+
+**Caps (code).** A proposal over any cap is recorded with the reason and not sent; it is never cut down.
+- $5 a buy (`TRADING_BUY_MAX_USD`).
+- $20 of open positions at cost (`TRADING_HELD_MAX_USD`).
+- 3 tokens (`TRADING_MAX_TOKENS`).
+- $0.50 of data a day (`TRADING_DATA_DAILY_USD`; $0.05 a cycle).
+- The $10 USDC reserve.
+
+When there is no room (3 tokens held, or $20 at cost), the cycle buys no data at all.
+
+**Exit (code, every 5 minutes).**
+- Each position is quoted back to USDC.
+- It is sold at ≥ +20% (`TRADING_TAKE_PROFIT_PCT`), ≤ −10% (`TRADING_STOP_LOSS_PCT`) or after 48h (`TRADING_MAX_HOLD_H`).
+- A failed sell is tried again after 30 minutes.
+- A manual sell is `POST /api/trading/sell`.
+
+**Records.**
+- `select_runs` (one per cycle):
+  - the trending list as seen;
+  - the filter drops per condition, and every dropped pool with its reasons;
+  - each sellability result and the candidates;
+  - the data bought and Seller Probe's verdicts;
+  - Claude's answer (input kept apart);
+  - the plan and any refusal, the swap, the gas and the position opened.
+- `exit_runs` (one per sell): the reason (`take_profit` / `stop_loss` / `expiry` / `manual` / `transfer_fee`), the quote, the swap, the proceeds and realized P&L.
+- Open positions are in `trading:positions:live|paper`: amount, cost, gas, last quote. Blocked tokens are in `trading:blocked`.
 
 ## One wallet, $10 kept for the 06:00 purchases
 
@@ -19,11 +85,13 @@ AA's Base wallet `0xAE7C…feC8` (Circle Developer-Controlled Wallet, EOA) does 
 
 Gas is paid in ETH from the same wallet. Circle's Gas Station covers SCA wallets only, and this is an EOA.
 
-## Flow of one trigger
+## V1 (off by default): flow of one trigger
 
 **Event.**
-- A v3 `Swap` log in a watched pool (Custom Webhook, GraphQL; the query is in `GET /api/trading/status`), or the USDC leg of an Address Activity webhook.
-- It is dropped when it is below the threshold, inside `TRADING_COOLDOWN_MIN` of the last webhook wake, or already seen.
+- A v3 `Swap` log in a watched pool. Its USDC side (`amount1`) gives the size and the side.
+- It is dropped when it is below the threshold, inside `TRADING_COOLDOWN_MIN` of the last wake, or already seen.
+- Inside the cooldown, the watcher does not even read the logs.
+- After a gap longer than 9,000 blocks (a restart, an RPC outage) it starts again from the last minute instead of waking on stale swaps.
 - Manual test triggers neither wait for nor start the cooldown.
 
 **Research.**
@@ -50,8 +118,9 @@ Gas is paid in ETH from the same wallet. Circle's Gas Station covers SCA wallets
 - `TRADING_QUOTE_MAX_AGE_SEC` (quotes older than this are fetched again).
 - Nothing below $0.50.
 
-**Dry run** (`TRADING_DRY_RUN` ≠ `"false"`, the default).
+**Dry run** (`TRADING_DRY_RUN` ≠ `"false"`, the default; V1 and V2).
 - Data is bought, Claude decides, the quote and the Permit2 signature are made and `/swap` is built. Nothing is sent.
+- V2's dry-run buys become paper positions (from the quote), exited by the same rules from quotes, and kept apart from live ones.
 - A request can force a dry run but never a live one.
 
 **Review.** An hour later (`TRADING_REVIEW_AFTER_SEC`), the swap is marked to the pool price. The due reviews are in Upstash and a one-minute loop takes them, so a restart loses none.
@@ -64,6 +133,9 @@ Gas is paid in ETH from the same wallet. Circle's Gas Station covers SCA wallets
 net = trade P&L (realized + unrealized) − x402 data − gas − Claude
 ```
 
+- V2: realized = each sell's USDC − the position's cost; unrealized = each open position's last Uniswap quote back to USDC − its cost; gas of the buys and sells in USD at the time.
+- The total is V1 + V2, each side (live, dry run) apart. `GET /api/events` returns V1 under `pnl` and V2 under `tokens` (`pnl`, `total`, `positions`, `selects`, `exits`).
+
 - The 06:00 purchases from the same wallet are not trading costs and are not counted.
 - Live runs and dry runs are shown apart. Dry runs use paper fills from the quote; their data and Claude costs are real.
 
@@ -71,9 +143,10 @@ net = trade P&L (realized + unrealized) − x402 data − gas − Claude
 
 | Method | Path | |
 |---|---|---|
-| POST | `/api/webhooks/alchemy` | Alchemy webhook |
-| POST | `/api/trading/trigger` | Manual test, `Authorization: Bearer $TRADING_TRIGGER_TOKEN`. Body: `{ "usd": 250000, "direction": 1, "dryRun": true, "force": { "side": "buy", "usd": 1 }, "wait": true }` |
-| GET | `/api/trading/status` | Settings, today's counters, wallet USDC, unused-data streaks, what is configured, the GraphQL query |
+| POST | `/api/trading/select` | Run one V2 select cycle now (Bearer). Body: `{ "dryRun": true, "maxBuyUsd": 1, "force": { "token": "0x…", "usd": 1 } }`. `maxBuyUsd` only lowers the cap; `force` skips Claude but the token must be a candidate. |
+| POST | `/api/trading/sell` | Sell one position back to USDC now (Bearer). Body: `{ "token": "0x…" }` (`"dryRun": true` for a paper one) |
+| POST | `/api/trading/trigger` | V1 manual test, `Authorization: Bearer $TRADING_TRIGGER_TOKEN`. Body: `{ "usd": 250000, "direction": 1, "dryRun": true, "force": { "side": "buy", "usd": 1 }, "wait": true }` |
+| GET | `/api/trading/status` | Settings, today's counters, wallet USDC, what is configured; V2 under `select` (filters, caps, exit rules, positions, blocked tokens, last cycle); V1's watcher under `watch` |
 | GET | `/api/trading/runs/:id/llm` | Claude's full input and output (Bearer) |
 | GET | `/api/events` | Runs, reviews, P&L |
 
@@ -84,11 +157,14 @@ net = trade P&L (realized + unrealized) − x402 data − gas − Claude
 **To add:**
 - `ANTHROPIC_API_KEY`
 - `UNISWAP_API_KEY`
-- `ALCHEMY_SIGNING_KEY`: the Custom Webhook's signing key, shown when it is created.
-- `TRADING_TRIGGER_TOKEN`: any long random string.
+- `TRADING_TRIGGER_TOKEN`: any long random string (manual tests only).
 
 **Optional, with defaults:**
 - `TRADING_DRY_RUN=true`
+- V2: `TRADING_SELECT=true`, `TRADING_SELECT_EVERY_MIN=60`, `TRADING_EXIT_EVERY_MIN=5`
+- V2 filters: `TRADING_MIN_RESERVE_USD=100000`, `TRADING_MIN_VOLUME_24H_USD=50000`, `TRADING_MIN_POOL_AGE_H=24`, `TRADING_MAX_SUS_REPORTS=0`, `TRADING_SELL_TEST_USD=5`, `TRADING_MAX_ROUND_TRIP_LOSS_PCT=3`, `TRADING_TOKEN_INFO_TOP=3`
+- V2 caps and exits: `TRADING_BUY_MAX_USD=5`, `TRADING_HELD_MAX_USD=20`, `TRADING_MAX_TOKENS=3`, `TRADING_DATA_PER_SELECT_USD=0.05`, `TRADING_TOKEN_SLIPPAGE_PCT=1`, `TRADING_TAKE_PROFIT_PCT=20`, `TRADING_STOP_LOSS_PCT=10`, `TRADING_MAX_HOLD_H=48`
+- V1: `TRADING_WATCH=false` (`true` turns the minute watch back on)
 - `TRADING_WATCH_POOLS=0x6c561b446416e1a00e8e93e221854d6ea4171372` (v3 USDC/WETH 0.3%)
 - `TRADING_MIN_EVENT_USD=50000`, `TRADING_COOLDOWN_MIN=30`
 - `TRADING_DATA_PER_TRIGGER_USD=0.05`, `TRADING_DATA_DAILY_USD=0.5`
@@ -96,5 +172,3 @@ net = trade P&L (realized + unrealized) − x402 data − gas − Claude
 - `TRADING_QUOTE_MAX_AGE_SEC=30`, `TRADING_REVIEW_AFTER_SEC=3600`
 - `TRADING_RESERVE_USDC=10`
 - `TRADING_LLM_MODEL=claude-opus-5-5`, `TRADING_LLM_EFFORT=high`
-
-**The Alchemy webhook:** a Custom Webhook on `BASE_MAINNET`, URL `https://aa.x402jp.com/api/webhooks/alchemy`, with the query from `GET /api/trading/status`. It can be created with the Auth Token (`POST https://dashboard.alchemy.com/api/create-webhook`).

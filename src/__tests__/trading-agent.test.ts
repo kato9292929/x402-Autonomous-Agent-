@@ -20,7 +20,7 @@ import { resetMemoryState, getDay } from "../trading/state";
 import { jstDay } from "../trading/config";
 
 const POOL = "0x6c561b446416e1a00e8e93e221854d6ea4171372";
-const ev = (tx: string, usd = 120_000) => ({ source: "alchemy" as const, pool: POOL, tx, usd, direction: 1 as const });
+const ev = (tx: string, usd = 120_000) => ({ source: "chain" as const, pool: POOL, tx, usd, direction: 1 as const });
 let loads = 0;
 
 beforeEach(() => {
@@ -35,7 +35,7 @@ beforeEach(() => {
   });
 });
 
-test("webhook wakes: first one runs, the same tx and anything inside the cooldown do not", async () => {
+test("a swap wakes it: the first runs, the same tx and anything inside the cooldown do not", async () => {
   const a = await accept(ev("0xa"), { wait: true });
   assert.equal(a.accepted, true);
   assert.equal((await accept(ev("0xa"), { wait: true })).accepted, false);
@@ -73,4 +73,61 @@ test("caps: over the per-swap cap is refused, not cut down; with keys missing no
   assert.equal(ok.swap, null);
   assert.match(ok.notes.join(" "), /not configured: swap not attempted/);
   assert.equal(ok.dryRun, true, "dry run by default");
+});
+
+import { watchTick, MAX_RANGE, START_BACK } from "../trading/watch";
+import { getString, setString } from "../trading/state";
+
+const T = "0xc42079f94a6350d7e6235f29174924f928cc2ac818eb64fed8004e115fbcca67";
+const w = (v: bigint) => (v < 0n ? (1n << 256n) + v : v).toString(16).padStart(64, "0");
+const swapLog = (usdc: number, tx: string, block: number) => ({
+  address: POOL, topics: [T], transactionHash: tx, blockNumber: "0x" + block.toString(16),
+  data: "0x" + w(-1n) + w(BigInt(Math.round(usdc * 1e6))) + "0".repeat(320),
+});
+
+function fakeRpc(head: number, logs: unknown[]) {
+  const calls: Array<{ method: string; params: any[] }> = [];
+  const rpc = async <T>(method: string, params: unknown[]): Promise<T> => {
+    calls.push({ method, params: params as any[] });
+    if (method === "eth_blockNumber") return ("0x" + head.toString(16)) as T;
+    if (method === "eth_getLogs") return logs as T;
+    throw new Error("unexpected " + method);
+  };
+  return { rpc, calls };
+}
+
+test("watch: reads the pool's Swap logs since its last look and wakes on the largest ≥ $50,000", async () => {
+  const woke: any[] = [];
+  const wake = async (e: any) => { woke.push(e); return { accepted: true, reason: "started" }; };
+  // First look: the last minute only.
+  let f = fakeRpc(1_000_000, [swapLog(20_000, "0x1", 999_900), swapLog(80_000, "0x2", 999_950), swapLog(300_000, "0x3", 999_990)]);
+  let s = await watchTick(wake, { rpc: f.rpc, now: Date.parse("2026-12-06T00:00:00Z") });
+  const q = f.calls.find((c) => c.method === "eth_getLogs")!.params[0];
+  assert.equal(q.fromBlock, "0x" + (1_000_000 - START_BACK).toString(16));
+  assert.deepEqual(q.address, [POOL]);
+  assert.deepEqual(q.topics, [T]);
+  assert.equal(woke.length, 1);
+  assert.equal(woke[0].tx, "0x3");
+  assert.equal(woke[0].usd, 300_000);
+  assert.equal(s.large, 2);
+  assert.equal(await getString("trading:watch:last_block"), "1000000");
+  // Next look starts after the last block read.
+  f = fakeRpc(1_000_300, []);
+  s = await watchTick(wake, { rpc: f.rpc, now: Date.parse("2026-12-06T00:01:00Z") });
+  assert.equal(f.calls.find((c) => c.method === "eth_getLogs")!.params[0].fromBlock, "0x" + (1_000_001).toString(16));
+  assert.match(s.result, /no swap ≥ \$50000/);
+});
+
+test("watch: inside the cooldown no logs are read; after a long gap it restarts from the last minute", async () => {
+  const wake = async () => ({ accepted: true, reason: "started" });
+  await setString("trading:watch:last_block", "2000000");
+  await setString("trading:last_trigger", "2026-12-06T00:00:00.000Z");
+  let f = fakeRpc(2_000_300, []);
+  let s = await watchTick(wake, { rpc: f.rpc, now: Date.parse("2026-12-06T00:10:00Z") });
+  assert.equal(f.calls.some((c) => c.method === "eth_getLogs"), false);
+  assert.match(s.result, /cooldown/);
+  assert.equal(await getString("trading:watch:last_block"), "2000300");
+  f = fakeRpc(2_000_300 + MAX_RANGE + 50, []);
+  await watchTick(wake, { rpc: f.rpc, now: Date.parse("2026-12-06T02:00:00Z") });
+  assert.equal(f.calls.find((c) => c.method === "eth_getLogs")!.params[0].fromBlock, "0x" + (2_000_300 + MAX_RANGE + 50 - START_BACK).toString(16));
 });

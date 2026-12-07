@@ -17,7 +17,7 @@
  * from the quote, paper gas from the quote's gas estimate) are kept apart;
  * each side's net uses its own costs. Data and Claude are real money in both.
  */
-import type { EventRunRecord } from "./event-store";
+import type { EventRunRecord, ExitRunRecord, PositionRecord, SelectRunRecord } from "./event-store";
 
 /** Anthropic list prices, USD per million tokens [input, output] (2026-11). */
 export const CLAUDE_USD_PER_MTOK: Record<string, [number, number]> = {
@@ -137,4 +137,71 @@ export function buildLedger(runs: EventRunRecord[], priceNow: number | null): { 
     for (const k of ["dataUsd", "gasUsd", "claudeUsd", "realizedUsd", "wethHeld", "costBasisUsd"] as const) s[k] = r6(s[k]);
   }
   return { runs: rows, live, paper };
+}
+
+/**
+ * V2 (trending select, 2026-12-06): the same formula over the select cycles,
+ * the exits and the open positions.
+ *   - data and Claude: each select cycle's;
+ *   - gas: the buy (select run) and the sell (exit run), USD at the time;
+ *   - realized: each exit's proceeds − the position's cost;
+ *   - unrealized: each open position's last Uniswap quote back to USDC
+ *     (refreshed every 5 minutes by the exit review) − its cost.
+ */
+
+export interface TokenSide {
+  cycles: number;
+  buys: number;
+  sells: number;
+  dataUsd: number;
+  gasUsd: number;
+  claudeUsd: number;
+  realizedUsd: number;
+  costBasisUsd: number;
+  valueUsd: number | null;
+  unrealizedUsd: number | null;
+  tradeUsd: number | null;
+  netUsd: number | null;
+  /** Sells by reason: take_profit / stop_loss / expiry / manual / transfer_fee. */
+  exits: Record<string, number>;
+}
+
+const emptyTokenSide = (): TokenSide => ({ cycles: 0, buys: 0, sells: 0, dataUsd: 0, gasUsd: 0, claudeUsd: 0, realizedUsd: 0, costBasisUsd: 0, valueUsd: 0, unrealizedUsd: 0, tradeUsd: null, netUsd: null, exits: {} });
+
+export function buildTokenLedger(selects: SelectRunRecord[], exits: ExitRunRecord[], positions: PositionRecord[]): { live: TokenSide; paper: TokenSide } {
+  const live = emptyTokenSide();
+  const paper = emptyTokenSide();
+  for (const r of selects) {
+    const s = r.dryRun ? paper : live;
+    s.cycles++;
+    s.dataUsd += (r.research?.spentUsd ?? 0) + (r.research?.pendingUsd ?? 0);
+    s.claudeUsd += claudeCostUsd(r.decision?.llm) ?? 0;
+    if (r.position) {
+      s.buys++;
+      s.gasUsd += r.gasUsd ?? 0;
+    } else if (r.swap && !r.dryRun) s.gasUsd += r.gasUsd ?? 0; // a failed live buy still paid its gas
+  }
+  for (const x of exits) {
+    const s = x.dryRun ? paper : live;
+    s.gasUsd += x.gasUsd ?? 0;
+    if (x.realizedUsd !== null) {
+      s.sells++;
+      s.realizedUsd += x.realizedUsd;
+      s.exits[x.reason] = (s.exits[x.reason] ?? 0) + 1;
+    }
+  }
+  for (const p of positions) {
+    const s = p.dryRun ? paper : live;
+    s.costBasisUsd += p.costUsd;
+    const v = p.last?.valueUsd;
+    s.valueUsd = s.valueUsd === null || v === null || v === undefined ? null : s.valueUsd + v;
+  }
+  for (const s of [live, paper]) {
+    s.unrealizedUsd = s.valueUsd === null ? null : r6(s.valueUsd - s.costBasisUsd);
+    s.tradeUsd = s.unrealizedUsd === null ? null : r6(s.realizedUsd + s.unrealizedUsd);
+    s.netUsd = s.tradeUsd === null ? null : r6(s.tradeUsd - s.dataUsd - s.gasUsd - s.claudeUsd);
+    for (const k of ["dataUsd", "gasUsd", "claudeUsd", "realizedUsd", "costBasisUsd"] as const) s[k] = r6(s[k]);
+    if (s.valueUsd !== null) s.valueUsd = r6(s.valueUsd);
+  }
+  return { live, paper };
 }

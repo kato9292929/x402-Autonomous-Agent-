@@ -20,10 +20,11 @@ import { EDINET_SURFACE, osdBase } from "./paycall/surface";
 import { loadSweepItems } from "./store/sweep-items";
 import { loadProbeRuns } from "./store/probe-store";
 import { buildPaidApis } from "./paid-apis";
-import { loadEventReviews, loadEventRuns, poolPriceUsd, summarizeEvents, walletHoldings } from "./store/event-store";
-import { buildLedger } from "./store/event-ledger";
+import { loadEventReviews, loadEventRuns, loadExitRuns, loadPositions, loadSelectRuns, poolPriceUsd, summarizeEvents, walletHoldings } from "./store/event-store";
+import { buildLedger, buildTokenLedger } from "./store/event-ledger";
 import * as trading from "./trading/agent";
-import { graphqlQuery, parseAlchemy, verifyAlchemySignature, type SwapEvent } from "./trading/alchemy";
+import * as tradingSelect from "./trading/select";
+import type { SwapEvent } from "./trading/swaps";
 import { settings as tradingSettings } from "./trading/config";
 import { loadSpBuyRuns, loadReconciliations, VERDICT_LABELS, DAILY_CAP_USD, spBuyEnabled } from "./spbuy/run";
 import { applyReconciled, RECONCILED } from "./spbuy/reconciled";
@@ -133,7 +134,7 @@ function getRequiredEnv(key: string): string {
   return val;
 }
 
-/** The raw request body as bytes, decoded once (the webhook signature is over these bytes). */
+/** The request body as bytes, decoded once, with a size limit. */
 function readRawBody(req: http.IncomingMessage, limit = 2_000_000): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -622,38 +623,7 @@ export function startHttpServer(): void {
       return;
     }
 
-    // ── Autonomous Trading (src/trading): woken by Alchemy webhooks ──────────
-    if (urlPath === "/api/webhooks/alchemy" && req.method === "POST") {
-      readRawBody(req)
-        .then(async (raw) => {
-          if (!(await verifyAlchemySignature(raw, String(req.headers["x-alchemy-signature"] ?? "") || null, process.env.ALCHEMY_SIGNING_KEY))) {
-            sendJson(res, 401, { ok: false, error: "bad signature" });
-            return;
-          }
-          let payload: unknown;
-          try {
-            payload = JSON.parse(raw);
-          } catch {
-            sendJson(res, 400, { ok: false, error: "not JSON" });
-            return;
-          }
-          const cfg = tradingSettings();
-          const events = parseAlchemy(payload, cfg.pools);
-          // One wake per delivery: the largest swap at or above the threshold.
-          const pick = events.find((e) => e.usd >= cfg.minEventUsd);
-          if (!pick) {
-            sendJson(res, 200, { ok: true, events: events.length, accepted: false, reason: `no swap ≥ $${cfg.minEventUsd}` });
-            return;
-          }
-          const r = await trading.accept(pick, {});
-          sendJson(res, 200, { ok: true, events: events.length, ...r, event: pick });
-        })
-        .catch((err: unknown) => {
-          if (!res.headersSent) sendJson(res, 500, { ok: false, error: String(err) });
-        });
-      return;
-    }
-
+    // ── Autonomous Trading (src/trading): woken by on-chain swaps (watch.ts) ─
     if (urlPath === "/api/trading/trigger" && req.method === "POST") {
       if (!tradingAuthorized(req)) {
         sendJson(res, 401, { ok: false, error: "unauthorized" });
@@ -684,12 +654,49 @@ export function startHttpServer(): void {
       return;
     }
 
+    // V2: run one trending select cycle now (Bearer). Body: { dryRun, maxBuyUsd, force: { token, usd } }.
+    if (urlPath === "/api/trading/select" && req.method === "POST") {
+      if (!tradingAuthorized(req)) {
+        sendJson(res, 401, { ok: false, error: "unauthorized" });
+        return;
+      }
+      readRawBody(req)
+        .then(async (raw) => {
+          const b = (raw ? JSON.parse(raw) : {}) as Record<string, any>;
+          const force = b.force && typeof b.force.token === "string" && Number(b.force.usd) > 0 ? { token: String(b.force.token), usd: Number(b.force.usd) } : null;
+          const r = await tradingSelect.selectCycle({ manual: true, dryRun: b.dryRun !== false, maxBuyUsd: Number(b.maxBuyUsd) || undefined, force });
+          sendJson(res, r ? 200 : 409, r ? { ok: true, run: r } : { ok: false, error: "a select cycle is already running" });
+        })
+        .catch((err: unknown) => {
+          if (!res.headersSent) sendJson(res, 500, { ok: false, error: String(err) });
+        });
+      return;
+    }
+
+    // V2: sell one position back to USDC now (Bearer). Body: { token, dryRun } (dryRun picks the paper position).
+    if (urlPath === "/api/trading/sell" && req.method === "POST") {
+      if (!tradingAuthorized(req)) {
+        sendJson(res, 401, { ok: false, error: "unauthorized" });
+        return;
+      }
+      readRawBody(req)
+        .then(async (raw) => {
+          const b = (raw ? JSON.parse(raw) : {}) as Record<string, any>;
+          const x = await tradingSelect.exitPosition(String(b.token ?? ""), "manual", { dryRun: b.dryRun === true });
+          sendJson(res, x ? 200 : 404, x ? { ok: true, exit: x } : { ok: false, error: "no such position" });
+        })
+        .catch((err: unknown) => {
+          if (!res.headersSent) sendJson(res, 500, { ok: false, error: String(err) });
+        });
+      return;
+    }
+
     if (urlPath === "/api/trading/status" && req.method === "GET") {
-      trading
-        .status()
+      Promise.all([trading.status(), tradingSelect.selectStatus()])
+        .then(([v1, select]) => ({ ...v1, select }))
         .then((s) => {
           res.setHeader("Access-Control-Allow-Origin", "*");
-          sendJson(res, 200, { ...s, graphqlQuery: graphqlQuery(s.pools) });
+          sendJson(res, 200, s);
         })
         .catch((err: unknown) => sendJson(res, 500, { error: String(err) }));
       return;
@@ -712,13 +719,13 @@ export function startHttpServer(): void {
 
     // Autonomous Trading's runs, reviews and P&L (written by src/trading/agent.ts).
     if (urlPath === "/api/events" && req.method === "GET") {
-      Promise.all([loadEventRuns(1000), loadEventReviews(1000)])
-        .then(async ([runs, reviews]) => {
+      Promise.all([loadEventRuns(1000), loadEventReviews(1000), loadSelectRuns(1000), loadExitRuns(1000), loadPositions()])
+        .then(async ([runs, reviews, selects, exits, positions]) => {
           const byRun = new Map(reviews.map((v) => [v.runId, v]));
           // Autonomous Trading: one P&L for the wallet that pays for the data and trades.
           const rpc = process.env.BASE_RPC_URL || "https://base-rpc.publicnode.com";
           const pool = runs[0]?.trigger.pool || "0x6c561b446416e1a00e8e93e221854d6ea4171372";
-          const wallets = runs.find((r) => r.wallets?.swap)?.wallets ?? runs[0]?.wallets ?? null;
+          const wallets = selects.find((r) => r.wallets?.swap)?.wallets ?? runs.find((r) => r.wallets?.swap)?.wallets ?? runs[0]?.wallets ?? null;
           const now = Date.now();
           if (!eventsMarket || now - eventsMarket.at > 60_000) {
             const [priceNow, x402, swap] = await Promise.all([
@@ -729,11 +736,27 @@ export function startHttpServer(): void {
             eventsMarket = { at: now, priceNow, holdings: { x402, swap } };
           }
           const ledger = buildLedger(runs, eventsMarket.priceNow);
+          const tokens = buildTokenLedger(selects, exits, positions);
+          // One P&L for the wallet: V1 (USDC ⇄ WETH on a large swap) + V2 (trending tokens).
+          const total = (v1: typeof ledger.live, v2: typeof tokens.live) => ({
+            dataUsd: v1.dataUsd + v2.dataUsd,
+            gasUsd: v1.gasUsd + v2.gasUsd,
+            claudeUsd: v1.claudeUsd + v2.claudeUsd,
+            tradeUsd: v1.tradeUsd === null || v2.tradeUsd === null ? null : v1.tradeUsd + v2.tradeUsd,
+            netUsd: v1.netUsd === null || v2.netUsd === null ? null : v1.netUsd + v2.netUsd,
+          });
           const byAcc = new Map(ledger.runs.map((a) => [a.runId, a]));
           res.setHeader("Access-Control-Allow-Origin", "*");
           sendJson(res, 200, {
             summary: summarizeEvents(runs, reviews),
             pnl: { live: ledger.live, paper: ledger.paper, priceNow: eventsMarket.priceNow, priceAt: new Date(eventsMarket.at).toISOString(), pool },
+            tokens: {
+              pnl: tokens,
+              total: { live: total(ledger.live, tokens.live), paper: total(ledger.paper, tokens.paper) },
+              positions,
+              selects: selects.slice(0, 30),
+              exits: exits.slice(0, 50),
+            },
             wallets: wallets ? { ...wallets, holdings: eventsMarket.holdings } : null,
             runs: runs.slice(0, 50).map((r) => ({ ...r, review: byRun.get(r.id) ?? null, accounting: byAcc.get(r.id) ?? null })),
             agent: process.env.EDGE_AGENT_URL ?? null,
@@ -750,8 +773,8 @@ export function startHttpServer(): void {
     if (urlPath === "/api/paid-apis" && req.method === "GET") {
       const q = new URL(req.url ?? "/", "http://localhost").searchParams.get("days");
       const days = Math.min(30, Math.max(1, parseInt(q ?? "7", 10) || 7));
-      Promise.all([loadRuns(days * 4 + 4), loadSpBuyRuns(days + 1), loadReconciliations(), loadProbeRuns(Math.ceil(days / 7) + 2), loadSweepSummaries(), loadEventRuns(500).catch(() => [])])
-        .then(([runs, spbuy, stored, probes, sweeps, eventRuns]) => {
+      Promise.all([loadRuns(days * 4 + 4), loadSpBuyRuns(days + 1), loadReconciliations(), loadProbeRuns(Math.ceil(days / 7) + 2), loadSweepSummaries(), loadEventRuns(500).catch(() => []), loadSelectRuns(500).catch(() => [])])
+        .then(([runs, spbuy, stored, probes, sweeps, eventRuns, selectRuns]) => {
           const list = [...RECONCILED, ...stored];
           const out = buildPaidApis({
             runs,
@@ -763,7 +786,8 @@ export function startHttpServer(): void {
             probeHosts: Object.fromEntries(PROBE_TARGETS.map((t) => [t.id, t.host])),
             osdBase: osdBase(),
             days,
-            eventRuns,
+            // V2 select cycles carry the same research shape.
+            eventRuns: [...eventRuns, ...(selectRuns as unknown as typeof eventRuns)],
           });
           res.setHeader("Access-Control-Allow-Origin", "*");
           sendJson(res, 200, {

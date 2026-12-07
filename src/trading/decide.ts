@@ -16,7 +16,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import * as z from "zod/v4";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
-import type { SwapEvent } from "./alchemy";
+import type { SwapEvent } from "./swaps";
 import type { Bought } from "./research";
 import { WETH } from "./config";
 
@@ -154,13 +154,30 @@ export async function decide(event: SwapEvent, bought: Bought[], watchedPool: st
   if (!market.priceUsd) return hold("no WETH price in the data");
 
   const user = buildUserPrompt(event, bought, o, market);
+  const { call, parsed: d, failure } = await askClaude(o, SYSTEM_PROMPT, user, DecisionSchema);
+  if (failure || !d) return hold(failure ?? "no answer", call);
+  if (d.action === "hold") return { action: "hold", reason: d.reason, sizeUsd: 0, usedData: d.used_data, unusedData: d.unused_data, market, llm: call };
+  if (!(d.amount_usd > 0)) return hold(`Claude chose ${d.action} with amount ${d.amount_usd}`, call);
+  return { action: d.action, reason: d.reason, sizeUsd: Math.round(d.amount_usd * 100) / 100, usedData: d.used_data, unusedData: d.unused_data, market, llm: call };
+}
+
+/**
+ * One structured call: schema-checked JSON, server-side fallback on a refusal,
+ * the call recorded in full. `failure` says why there is no usable answer.
+ */
+export async function askClaude<S extends z.ZodType>(
+  o: Pick<LlmOptions, "client" | "model" | "effort">,
+  system: string,
+  user: string,
+  schema: S
+): Promise<{ call: LlmCall; parsed: z.infer<S> | null; failure: string | null }> {
   const call: LlmCall = {
     modelRequested: o.model,
     modelServed: null,
     fallback: false,
     effort: o.effort,
     stopReason: null,
-    input: { system: SYSTEM_PROMPT, user },
+    input: { system, user },
     output: null,
     usage: null,
     error: null,
@@ -169,9 +186,9 @@ export async function decide(event: SwapEvent, bought: Bought[], watchedPool: st
     const res = await o.client.beta.messages.parse({
       model: o.model,
       max_tokens: 16000,
-      system: SYSTEM_PROMPT,
+      system,
       messages: [{ role: "user", content: user }],
-      output_config: { effort: o.effort, format: betaZodOutputFormat(DecisionSchema) },
+      output_config: { effort: o.effort, format: betaZodOutputFormat(schema) },
       // On a classifier refusal, retry on the model Anthropic recommends for that category.
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
@@ -181,14 +198,12 @@ export async function decide(event: SwapEvent, bought: Bought[], watchedPool: st
     call.fallback = (res.usage.iterations ?? []).some((it: { type?: string }) => it.type === "fallback_message");
     call.usage = { inputTokens: res.usage.input_tokens, outputTokens: res.usage.output_tokens };
     call.output = res.content.map((b) => (b.type === "text" ? b.text : "")).join("") || null;
-    if (res.stop_reason === "refusal") return hold(`Claude declined (${res.stop_details?.category ?? "no category"})`, call);
-    const d = res.parsed_output;
-    if (!d) return hold(`Claude's answer did not match the schema (stop: ${res.stop_reason})`, call);
-    if (d.action === "hold") return { action: "hold", reason: d.reason, sizeUsd: 0, usedData: d.used_data, unusedData: d.unused_data, market, llm: call };
-    if (!(d.amount_usd > 0)) return hold(`Claude chose ${d.action} with amount ${d.amount_usd}`, call);
-    return { action: d.action, reason: d.reason, sizeUsd: Math.round(d.amount_usd * 100) / 100, usedData: d.used_data, unusedData: d.unused_data, market, llm: call };
+    if (res.stop_reason === "refusal") return { call, parsed: null, failure: `Claude declined (${res.stop_details?.category ?? "no category"})` };
+    const d = res.parsed_output as z.infer<S> | null;
+    if (!d) return { call, parsed: null, failure: `Claude's answer did not match the schema (stop: ${res.stop_reason})` };
+    return { call, parsed: d, failure: null };
   } catch (err) {
     call.error = String(err instanceof Error ? err.message : err).slice(0, 400);
-    return hold(`Claude call failed: ${call.error}`, call);
+    return { call, parsed: null, failure: `Claude call failed: ${call.error}` };
   }
 }

@@ -204,8 +204,9 @@ export function buildPaidApis(input: {
         operator: shortName(b.host.replace(/^(api|pro-api|www)\./, "")),
         host: b.host,
         method: b.method,
-        path: b.path,
-        category: b.key,
+        // One row per route: token addresses in the path and the token in the key are folded.
+        path: b.path.replace(/0x[0-9a-fA-F]{40}/g, "{address}"),
+        category: b.key.split(":")[0],
         label: null,
         chain: chainOf(b.network, b.tx),
         priceUsd: b.amountUsd ?? b.quotedUsd ?? 0,

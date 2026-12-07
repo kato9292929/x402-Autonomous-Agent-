@@ -44,11 +44,15 @@ export interface Day {
   swap_usd: number;
   triggers: number;
   swaps: number;
+  /** V2: select cycles, buys and sells sent. */
+  selects: number;
+  buys: number;
+  sells: number;
 }
 
 export async function getDay(day: string): Promise<Day> {
   const key = `trading:day:${day}`;
-  const out: Day = { data_usd: 0, swap_usd: 0, triggers: 0, swaps: 0 };
+  const out: Day = { data_usd: 0, swap_usd: 0, triggers: 0, swaps: 0, selects: 0, buys: 0, sells: 0 };
   if (up()) {
     const r = (await upstashCommand<string[] | null>(["HGETALL", key])) ?? [];
     for (let i = 0; i + 1 < r.length; i += 2) if (r[i] in out) out[r[i] as keyof Day] = Number(r[i + 1]) || 0;
@@ -123,9 +127,49 @@ export async function takeDueReviews(nowMs: number): Promise<string[]> {
   return ids;
 }
 
+/** Whole-hash JSON values (positions, blocked tokens). */
+const jsonHash = new Map<string, Map<string, string>>();
+
+export async function hashGetAll<T>(key: string): Promise<Record<string, T>> {
+  const out: Record<string, T> = {};
+  if (up()) {
+    const r = (await upstashCommand<string[] | null>(["HGETALL", key])) ?? [];
+    for (let i = 0; i + 1 < r.length; i += 2) {
+      try {
+        out[r[i]] = JSON.parse(r[i + 1]) as T;
+      } catch {
+        /* skip a broken entry */
+      }
+    }
+    return out;
+  }
+  for (const [k, v] of jsonHash.get(key) ?? []) out[k] = JSON.parse(v) as T;
+  return out;
+}
+
+export async function hashSet(key: string, field: string, value: unknown): Promise<void> {
+  const s = JSON.stringify(value);
+  if (up()) {
+    await upstashCommand(["HSET", key, field, s]);
+    return;
+  }
+  const h = jsonHash.get(key) ?? new Map<string, string>();
+  h.set(field, s);
+  jsonHash.set(key, h);
+}
+
+export async function hashDel(key: string, field: string): Promise<void> {
+  if (up()) {
+    await upstashCommand(["HDEL", key, field]);
+    return;
+  }
+  jsonHash.get(key)?.delete(field);
+}
+
 /** Test helper: forget the in-memory state. */
 export function resetMemoryState(): void {
   mem.kv.clear();
   mem.hash.clear();
   mem.zset.clear();
+  jsonHash.clear();
 }

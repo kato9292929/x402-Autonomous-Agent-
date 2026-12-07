@@ -1,7 +1,7 @@
 /**
  * Settings of Autonomous Trading (the event-driven part of AA, on Railway).
- * All from the environment; secrets (Circle, Upstash, Uniswap, Alchemy,
- * Anthropic) are Railway variables and never in the repository.
+ * All from the environment; secrets (Circle, Upstash, Uniswap, Anthropic) are
+ * Railway variables and never in the repository.
  *
  *   TRADING_DRY_RUN            "false" sends swaps; anything else stops after the
  *                              quote, the Permit2 signature and /swap (default)
@@ -14,8 +14,29 @@
  *   TRADING_RESERVE_USDC       10   USDC kept in the wallet for the 06:00 purchases:
  *                                   no data purchase or buy swap may take it below this
  *   TRADING_LLM_MODEL          claude-opus-5-5   TRADING_LLM_EFFORT  high
+ *   TRADING_WATCH              "true" turns on the minute watch of the WETH pool's Swap
+ *                              logs (V1 trigger; off by default since 2026-12-06)
+ *
+ * Trending selection (V2, 2026-12-06): every TRADING_SELECT_EVERY_MIN the agent
+ * buys CoinGecko's Base trending pools, filters them in code, checks each can
+ * be sold back, buys token info for the top few, and Claude picks 0 or 1 to
+ * buy. Positions are reviewed every TRADING_EXIT_EVERY_MIN and sold in code.
+ *   TRADING_SELECT             "false" stops the select cycle
+ *   TRADING_SELECT_EVERY_MIN   60      TRADING_EXIT_EVERY_MIN      5
+ *   TRADING_MIN_RESERVE_USD    100000  pool liquidity (reserve_in_usd)
+ *   TRADING_MIN_VOLUME_24H_USD 50000   TRADING_MIN_POOL_AGE_H      24
+ *   TRADING_MAX_SUS_REPORTS    0       CoinGecko community "suspicious" reports
+ *   TRADING_SELL_TEST_USD      5       TRADING_MAX_ROUND_TRIP_LOSS_PCT 3
+ *   TRADING_TOKEN_INFO_TOP     3       candidates whose token info is bought
+ *   TRADING_DATA_PER_SELECT_USD 0.05
+ *   TRADING_BUY_MAX_USD        5       per buy
+ *   TRADING_HELD_MAX_USD       20      cost of all open positions together
+ *   TRADING_MAX_TOKENS         3       open positions at once
+ *   TRADING_TOKEN_SLIPPAGE_PCT 1
+ *   TRADING_TAKE_PROFIT_PCT    20      TRADING_STOP_LOSS_PCT       10
+ *   TRADING_MAX_HOLD_H         48
  *   TRADING_TRIGGER_TOKEN      Bearer token of POST /api/trading/trigger
- *   ALCHEMY_SIGNING_KEY, UNISWAP_API_KEY, ANTHROPIC_API_KEY
+ *   UNISWAP_API_KEY, ANTHROPIC_API_KEY
  *   CIRCLE_EVM_WALLET_ID / CIRCLE_EVM_WALLET_ADDRESS   the one wallet (x402 and swaps)
  */
 
@@ -47,6 +68,29 @@ export interface Settings {
   /** USDC kept in the wallet for the 06:00 purchases. */
   reserveUsdc: number;
   baseRpc: string;
+  /** V1: the WETH pool's Swap-log watcher. Off unless TRADING_WATCH=true. */
+  watch: boolean;
+  /** V2: trending selection. */
+  select: boolean;
+  selectEveryMs: number;
+  exitEveryMs: number;
+  filters: {
+    minReserveUsd: number;
+    minVolume24hUsd: number;
+    minPoolAgeH: number;
+    maxSusReports: number;
+    sellTestUsd: number;
+    maxRoundTripLossPct: number;
+  };
+  tokenInfoTop: number;
+  dataPerSelectUsd: number;
+  buyMaxUsd: number;
+  heldMaxUsd: number;
+  maxTokens: number;
+  tokenSlippagePct: number;
+  takeProfitPct: number;
+  stopLossPct: number;
+  maxHoldMs: number;
 }
 
 const num = (v: string | undefined, fallback: number, min = 0) => {
@@ -75,6 +119,27 @@ export function settings(env: Env = process.env): Settings {
     llmEffort: (["low", "medium", "high", "xhigh", "max"] as const).find((e) => e === env.TRADING_LLM_EFFORT) ?? "high",
     reserveUsdc: num(env.TRADING_RESERVE_USDC, 10),
     baseRpc: env.BASE_RPC_URL || "https://base-rpc.publicnode.com",
+    watch: env.TRADING_WATCH === "true",
+    select: env.TRADING_SELECT !== "false",
+    selectEveryMs: num(env.TRADING_SELECT_EVERY_MIN, 60, 5) * 60_000,
+    exitEveryMs: num(env.TRADING_EXIT_EVERY_MIN, 5, 1) * 60_000,
+    filters: {
+      minReserveUsd: num(env.TRADING_MIN_RESERVE_USD, 100_000),
+      minVolume24hUsd: num(env.TRADING_MIN_VOLUME_24H_USD, 50_000),
+      minPoolAgeH: num(env.TRADING_MIN_POOL_AGE_H, 24),
+      maxSusReports: num(env.TRADING_MAX_SUS_REPORTS, 0),
+      sellTestUsd: num(env.TRADING_SELL_TEST_USD, 5, 0.5),
+      maxRoundTripLossPct: num(env.TRADING_MAX_ROUND_TRIP_LOSS_PCT, 3),
+    },
+    tokenInfoTop: Math.floor(num(env.TRADING_TOKEN_INFO_TOP, 3, 0)),
+    dataPerSelectUsd: num(env.TRADING_DATA_PER_SELECT_USD, 0.05),
+    buyMaxUsd: num(env.TRADING_BUY_MAX_USD, 5),
+    heldMaxUsd: num(env.TRADING_HELD_MAX_USD, 20),
+    maxTokens: Math.floor(num(env.TRADING_MAX_TOKENS, 3)),
+    tokenSlippagePct: Math.min(5, Math.round(num(env.TRADING_TOKEN_SLIPPAGE_PCT, 1) * 100) / 100),
+    takeProfitPct: num(env.TRADING_TAKE_PROFIT_PCT, 20),
+    stopLossPct: num(env.TRADING_STOP_LOSS_PCT, 10),
+    maxHoldMs: num(env.TRADING_MAX_HOLD_H, 48, 0.1) * 3_600_000,
   };
 }
 

@@ -15,7 +15,10 @@ import { runCatalystAutopilot, runEdinetAutopilot } from "./jobs/catalyst-autopi
 import { runMxeJob } from "./jobs/mxe-trades";
 import { mxeJobEnabled } from "./mxe/flags";
 import { startHttpServer } from "./server";
-import { reviewDue as reviewDueTrades } from "./trading/agent";
+import { accept as acceptTrade, reviewDue as reviewDueTrades } from "./trading/agent";
+import { watchOnce } from "./trading/watch";
+import { tick as selectTick } from "./trading/select";
+import { settings as tradingSettings } from "./trading/config";
 
 async function dailyRun(): Promise<void> {
   console.log(`\n${"=".repeat(60)}`);
@@ -144,10 +147,15 @@ async function main(): Promise<void> {
   // payment layer. Bring it up first and keep it up.
   startHttpServer();
 
-  // Autonomous Trading: swaps are reviewed an hour later (Upstash holds what is
-  // due, so a restart loses nothing). Runs themselves are woken by webhooks.
+  // Autonomous Trading, checked once a minute:
+  //   V2 (default): the trending select cycle (hourly) and the exit review of
+  //   open positions (every 5 min); TRADING_SELECT=false stops the select.
+  //   V1: the WETH pool's Swap-log watcher, only with TRADING_WATCH=true; its
+  //   swaps are reviewed an hour later (Upstash holds what is due).
   setInterval(() => {
+    if (tradingSettings().watch) void watchOnce((e) => acceptTrade(e, {}));
     reviewDueTrades().catch((err) => console.warn(`[TRADING] review loop: ${String(err)}`));
+    void selectTick().catch((err) => console.warn(`[TRADING] select loop: ${String(err)}`));
   }, 60_000).unref();
 
   // Initialising the payment layer touches the Circle API (fetches the entity

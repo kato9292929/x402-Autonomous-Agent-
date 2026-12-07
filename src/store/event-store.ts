@@ -135,3 +135,28 @@ export function summarizeEvents(runs: EventRunRecord[], reviews: EventReview[]) 
     lastAt: runs[0]?.at ?? null,
   };
 }
+
+/** V2 (trending select): the agent's select cycles, exits and open positions (src/trading/select.ts). */
+export type SelectRunRecord = import("../trading/select").SelectRun;
+export type ExitRunRecord = import("../trading/select").ExitRun;
+export type PositionRecord = import("../trading/select").Position;
+
+export async function loadSelectRuns(limit = 500): Promise<SelectRunRecord[]> {
+  if (!upstashConfigured()) return [];
+  return parse<SelectRunRecord>(await upstashCommand<string[]>(["LRANGE", "select_runs", 0, limit - 1]));
+}
+
+export async function loadExitRuns(limit = 1000): Promise<ExitRunRecord[]> {
+  if (!upstashConfigured()) return [];
+  return parse<ExitRunRecord>(await upstashCommand<string[]>(["LRANGE", "exit_runs", 0, limit - 1]));
+}
+
+export async function loadPositions(): Promise<PositionRecord[]> {
+  if (!upstashConfigured()) return [];
+  const out: PositionRecord[] = [];
+  for (const side of ["live", "paper"]) {
+    const r = (await upstashCommand<string[] | null>(["HGETALL", `trading:positions:${side}`])) ?? [];
+    for (let i = 1; i < r.length; i += 2) out.push(...parse<PositionRecord>([r[i]]));
+  }
+  return out;
+}
