@@ -23,15 +23,13 @@
  * buy. Positions are reviewed every TRADING_EXIT_EVERY_MIN and sold in code.
  *   TRADING_SELECT             "false" stops the select cycle
  *   TRADING_SELECT_EVERY_MIN   180     TRADING_EXIT_EVERY_MIN      5
- *   TRADING_DEXES              uniswap-v2-base,uniswap-v3-base,uniswap-v4-base
- *                              pools the swap can route through (Uniswap only)
- *   TRADING_EXCLUDE_TOKENS     tokenized-stock|tokenized stock|xstock (regex on the
- *                              token's CoinGecko id and name: transfer-restricted tokens)
  *   TRADING_MIN_RESERVE_USD    100000  pool liquidity (reserve_in_usd)
  *   TRADING_MIN_VOLUME_24H_USD 50000   TRADING_MIN_POOL_AGE_H      24
  *   TRADING_MAX_SUS_REPORTS    0       CoinGecko community "suspicious" reports
  *   TRADING_SELL_TEST_USD      5       TRADING_MAX_ROUND_TRIP_LOSS_PCT 3
  *   TRADING_TOKEN_INFO_TOP     3       candidates whose token info is bought
+ *   TRADING_STOCK_TOKENS       the 10 base.org/stocks tokens (comma-separated
+ *                              addresses; "none" leaves stocks out)
  *   TRADING_DATA_PER_SELECT_USD 0.05
  *   TRADING_BUY_MAX_USD        5       per buy
  *   TRADING_HELD_MAX_USD       20      cost of all open positions together
@@ -44,6 +42,19 @@
  *   CIRCLE_EVM_WALLET_ID / CIRCLE_EVM_WALLET_ADDRESS   the one wallet (x402 and swaps)
  */
 
+/** base.org/stocks, 2026-12-07. */
+export const STOCK_TOKENS: Array<{ address: string; symbol: string }> = [
+  { address: "0xb200000000000000000000ab99cfa739e253872b", symbol: "MSFTc" },
+  { address: "0xb2000000000000000000001e800a7f5189430cd0", symbol: "TSLAc" },
+  { address: "0xb2000000000000000000002d0ba3164cc74f58b7", symbol: "GOOGLc" },
+  { address: "0xb200000000000000000000397293cb8cda9a10c5", symbol: "SNDKc" },
+  { address: "0xb2000000000000000000004884b426556b92883d", symbol: "MSTRc" },
+  { address: "0xb20000000000000000000078ee7ce2fe4908108c", symbol: "NVDAc" },
+  { address: "0xb2000000000000000000007b9fcbd005511acbd5", symbol: "SPCXc" },
+  { address: "0xb2000000000000000000008bc8786b856e61707c", symbol: "METAc" },
+  { address: "0xb200000000000000000000c2e324d24d7eecd1fb", symbol: "AAPLc" },
+  { address: "0xb200000000000000000000d9192b6b456483c2e8", symbol: "AMZNc" },
+];
 export type Env = Record<string, string | undefined>;
 
 export const CHAIN_ID = 8453;
@@ -79,10 +90,6 @@ export interface Settings {
   selectEveryMs: number;
   exitEveryMs: number;
   filters: {
-    /** GeckoTerminal dex ids the swap can route through. */
-    dexes: string[];
-    /** Tokens to leave out (CoinGecko id or name), e.g. tokenized stocks. */
-    excludeTokens: RegExp | null;
     minReserveUsd: number;
     minVolume24hUsd: number;
     minPoolAgeH: number;
@@ -91,6 +98,8 @@ export interface Settings {
     maxRoundTripLossPct: number;
   };
   tokenInfoTop: number;
+  /** Tokenized stocks considered every cycle (base.org/stocks). */
+  stockTokens: Array<{ address: string; symbol: string }>;
   dataPerSelectUsd: number;
   buyMaxUsd: number;
   heldMaxUsd: number;
@@ -104,15 +113,6 @@ export interface Settings {
 const num = (v: string | undefined, fallback: number, min = 0) => {
   const n = Number(v);
   return v !== undefined && v.trim() !== "" && Number.isFinite(n) && n >= min ? n : fallback;
-};
-
-const regex = (s: string): RegExp | null => {
-  if (!s.trim()) return null;
-  try {
-    return new RegExp(s, "i");
-  } catch {
-    return /tokenized-stock|tokenized stock|xstock/i;
-  }
 };
 
 export function settings(env: Env = process.env): Settings {
@@ -141,11 +141,6 @@ export function settings(env: Env = process.env): Settings {
     selectEveryMs: num(env.TRADING_SELECT_EVERY_MIN, 180, 5) * 60_000,
     exitEveryMs: num(env.TRADING_EXIT_EVERY_MIN, 5, 1) * 60_000,
     filters: {
-      dexes: (env.TRADING_DEXES ?? "uniswap-v2-base,uniswap-v3-base,uniswap-v4-base")
-        .split(",")
-        .map((s) => s.trim().toLowerCase())
-        .filter(Boolean),
-      excludeTokens: regex(env.TRADING_EXCLUDE_TOKENS ?? "tokenized-stock|tokenized stock|xstock"),
       minReserveUsd: num(env.TRADING_MIN_RESERVE_USD, 100_000),
       minVolume24hUsd: num(env.TRADING_MIN_VOLUME_24H_USD, 50_000),
       minPoolAgeH: num(env.TRADING_MIN_POOL_AGE_H, 24),
@@ -154,6 +149,15 @@ export function settings(env: Env = process.env): Settings {
       maxRoundTripLossPct: num(env.TRADING_MAX_ROUND_TRIP_LOSS_PCT, 3),
     },
     tokenInfoTop: Math.floor(num(env.TRADING_TOKEN_INFO_TOP, 3, 0)),
+    stockTokens:
+      env.TRADING_STOCK_TOKENS === undefined
+        ? STOCK_TOKENS
+        : env.TRADING_STOCK_TOKENS.trim().toLowerCase() === "none"
+          ? []
+          : env.TRADING_STOCK_TOKENS.split(",")
+              .map((s) => s.trim().toLowerCase())
+              .filter((s) => /^0x[0-9a-f]{40}$/.test(s))
+              .map((address) => ({ address, symbol: STOCK_TOKENS.find((t) => t.address === address)?.symbol ?? address.slice(0, 10) })),
     dataPerSelectUsd: num(env.TRADING_DATA_PER_SELECT_USD, 0.05),
     buyMaxUsd: num(env.TRADING_BUY_MAX_USD, 5),
     heldMaxUsd: num(env.TRADING_HELD_MAX_USD, 20),

@@ -35,6 +35,8 @@ export interface TokenSwapPlan {
 
 export interface SwapRecord {
   side: "buy" | "sell";
+  /** Where it was routed: Uniswap's Trading API (default) or the KyberSwap aggregator. */
+  venue?: "uniswap" | "kyber";
   tokenIn: string;
   tokenOut: string;
   amountIn: string;
@@ -100,7 +102,7 @@ export async function executeTokenSwap(plan: TokenSwapPlan, d: SwapDeps): Promis
   const { tokenIn, tokenOut, amountIn } = plan;
   const slippagePct = plan.slippagePct ?? d.slippagePct;
   const rec: SwapRecord = {
-    side: plan.side, tokenIn, tokenOut, amountIn: amountIn.toString(), usd: plan.usd, dryRun: d.dryRun,
+    side: plan.side, tokenIn, tokenOut, amountIn: amountIn.toString(), usd: plan.usd, dryRun: d.dryRun, venue: "uniswap",
     approval: { needed: false, sent: false }, permitSigned: false, notes: [],
   };
   try {

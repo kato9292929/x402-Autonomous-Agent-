@@ -28,8 +28,9 @@ import { DEFAULT_POOL, jstDay, settings, USDC, type Settings } from "./config";
 import { research, type Bought, type ResearchResult } from "./research";
 import { coingeckoBase, filterPools, parseTrending, sellability, tokenInfoTarget, trendingTarget, type FilterResult, type Sellability } from "./trending";
 import { pick, dataKey, type Candidate, type PickDecision } from "./pick";
-import { executeTokenSwap, toUnits, type SwapDeps, type SwapRecord } from "./swap";
-import * as uni from "./uniswap";
+import { asCandidatePool, filterStocks, parseStocks, stocksTarget, type StockFilter, type StockRead } from "./stocks";
+import { firstQuote, orderFrom, swapVia, type Venue } from "./venue";
+import { toUnits, type SwapDeps, type SwapRecord } from "./swap";
 import { erc20Balance, poolPriceUsd } from "./chain";
 import { creds, curated, keepLlm, usdcBalance, wallet, x402Client, KEEP_S } from "./agent";
 import type { EventRun } from "./agent";
@@ -46,8 +47,11 @@ export interface Position {
   token: string;
   symbol: string | null;
   decimals: number | null;
-  /** The trending pool it was picked from. */
+  /** The trending pool it was picked from ("" for a tokenized stock). */
   pool: string;
+  source?: "trending" | "stocks";
+  /** Where it was bought, and where it is quoted and sold first. */
+  venue?: Venue;
   dryRun: boolean;
   /** Raw token units held (live: received in the receipt; paper: the quote's output). */
   amount: string;
@@ -79,7 +83,9 @@ export interface SelectRun {
   sellability: Sellability[];
   /** Survivors whose sellability was not checked (the top N was already found). */
   notChecked: Array<{ token: string; symbol: string | null }>;
-  candidates: Array<{ token: string; symbol: string | null; rank: number; info: string }>;
+  candidates: Array<{ token: string; symbol: string | null; rank: number; info: string; source?: "trending" | "stocks"; venue?: Venue | null }>;
+  /** Tokenized stocks read this cycle (base.org/stocks). */
+  stocks?: { seen: StockRead[]; passed: number; dropped: StockFilter["dropped"] } | null;
   decision: Omit<PickDecision, "llm"> & { llm: Awaited<ReturnType<typeof keepLlm>> };
   plan: { token: string; symbol: string | null; usd: number; refused: string | null; forced: boolean } | null;
   wallets: { x402: string | null; swap: string | null };
@@ -269,56 +275,72 @@ async function runSelect(opts: SelectOptions): Promise<SelectRun> {
     await state.addDay(day, { data_usd: res.spentUsd + res.pendingUsd });
     return res;
   };
+  const blockedNow = new Set(Object.keys(await blocked()));
+  const heldSet = new Set(held.map((p) => p.token));
+  const uniKey = env().UNISWAP_API_KEY ?? null;
+  const sellOpts = { testUsd: cfg.filters.sellTestUsd, maxLossPct: cfg.filters.maxRoundTripLossPct, slippagePct: cfg.tokenSlippagePct, wallet: w?.address ?? "", uniswapKey: uniKey };
+  const cands: Candidate[] = [];
+
+  // 1–4a. Trending: list → code filters → sellability (top N) → token info.
   const tr = await buy([{ key: "trending", target: trendingTarget(base) }]);
   const trending = tr.bought[0];
   if (!trending || trending.record.verdict !== "as_described" || !trending.json) {
     r.notes.push(`trending list not usable: ${trending ? `${trending.record.verdict} — ${trending.record.verdict_reason.slice(0, 160)}` : tr.skipped[0]?.reason ?? "not bought"}`);
-    return finish();
-  }
-  const pools = parseTrending(trending.json, at);
-  r.trending = pools.map((p) => ({ rank: p.rank, pool: p.address, name: p.name, dex: p.dex, token: p.base.address, symbol: p.base.symbol, quote: p.quote.symbol, reserveUsd: p.reserveUsd, volume24hUsd: p.volume24hUsd, ageH: p.ageH === null ? null : Math.round(p.ageH * 10) / 10, susReports: p.susReports, h1Pct: p.priceChangePct.h1 ?? null, h24Pct: p.priceChangePct.h24 ?? null }));
-
-  // 2. Code filters.
-  const blockedNow = new Set(Object.keys(await blocked()));
-  const f = filterPools(pools, cfg.filters, { held: new Set(held.map((p) => p.token)), blocked: blockedNow });
-  r.filters = { passed: f.passed.length, counts: f.counts, dropped: f.dropped };
-  if (!f.passed.length) {
-    r.notes.push(`none of ${pools.length} trending pools passed the filters`);
-    return finish();
-  }
-
-  // 3. Sellability, in trending order, until the top N pass.
-  const uniKey = env().UNISWAP_API_KEY;
-  if (!uniKey || !w) {
-    r.notes.push("UNISWAP_API_KEY or wallet not configured: sellability not checked");
-    return finish();
-  }
-  const ok: Array<{ pool: (typeof f.passed)[number]; sell: Sellability }> = [];
-  for (const p of f.passed) {
-    if (ok.length >= cfg.tokenInfoTop) {
-      r.notChecked.push({ token: p.base.address, symbol: p.base.symbol });
-      continue;
+  } else {
+    const pools = parseTrending(trending.json, at);
+    r.trending = pools.map((p) => ({ rank: p.rank, pool: p.address, name: p.name, dex: p.dex, token: p.base.address, symbol: p.base.symbol, quote: p.quote.symbol, reserveUsd: p.reserveUsd, volume24hUsd: p.volume24hUsd, ageH: p.ageH === null ? null : Math.round(p.ageH * 10) / 10, susReports: p.susReports, h1Pct: p.priceChangePct.h1 ?? null, h24Pct: p.priceChangePct.h24 ?? null }));
+    const f = filterPools(pools, cfg.filters, { held: heldSet, blocked: blockedNow });
+    r.filters = { passed: f.passed.length, counts: f.counts, dropped: f.dropped };
+    if (!f.passed.length) r.notes.push(`none of ${pools.length} trending pools passed the filters`);
+    else if (!w) r.notes.push("wallet not configured: sellability not checked");
+    else {
+      const ok: Array<{ pool: (typeof f.passed)[number]; sell: Sellability }> = [];
+      for (const p of f.passed) {
+        if (ok.length >= cfg.tokenInfoTop) {
+          r.notChecked.push({ token: p.base.address, symbol: p.base.symbol });
+          continue;
+        }
+        const s = await sellability(p.base, sellOpts);
+        r.sellability.push(s);
+        if (s.ok) ok.push({ pool: p, sell: s });
+      }
+      if (!ok.length) r.notes.push(`none of ${f.passed.length} filtered trending tokens passed the sellability check`);
+      else {
+        const info = await buy(ok.map((c) => ({ key: dataKey.info({ pool: c.pool } as Candidate), target: tokenInfoTarget(base, c.pool.base.address) })));
+        for (const c of ok) {
+          const b = info.bought.find((x) => x.key === dataKey.info({ pool: c.pool } as Candidate)) ?? null;
+          const state_ = b ? b.record.verdict : info.skipped.find((s) => s.key === dataKey.info({ pool: c.pool } as Candidate))?.reason ?? "not bought";
+          r.candidates.push({ token: c.pool.base.address, symbol: c.pool.base.symbol, rank: c.pool.rank, info: state_, source: "trending", venue: c.sell.venue });
+          if (b && b.record.verdict === "as_described") cands.push({ pool: c.pool, sell: c.sell, info: b, source: "trending" });
+        }
+      }
     }
-    const s = await sellability(p.base, { testUsd: cfg.filters.sellTestUsd, maxLossPct: cfg.filters.maxRoundTripLossPct, slippagePct: cfg.tokenSlippagePct, wallet: w.address, uniswapKey: uniKey });
-    r.sellability.push(s);
-    if (s.ok) ok.push({ pool: p, sell: s });
-  }
-  if (!ok.length) {
-    r.notes.push(`none of ${f.passed.length} filtered tokens passed the sellability check`);
-    return finish();
   }
 
-  // 4. Token info for the top N.
-  const info = await buy(ok.map((c) => ({ key: dataKey.info({ pool: c.pool } as Candidate), target: tokenInfoTarget(base, c.pool.base.address) })));
-  const cands: Candidate[] = [];
-  for (const c of ok) {
-    const b = info.bought.find((x) => x.key === dataKey.info({ pool: c.pool } as Candidate)) ?? null;
-    const state_ = b ? b.record.verdict : info.skipped.find((s) => s.key === dataKey.info({ pool: c.pool } as Candidate))?.reason ?? "not bought";
-    r.candidates.push({ token: c.pool.base.address, symbol: c.pool.base.symbol, rank: c.pool.rank, info: state_ });
-    if (b && b.record.verdict === "as_described") cands.push({ pool: c.pool, sell: c.sell, info: b });
+  // 4b. Tokenized stocks: one call for all of them → liquidity and volume floors → sellability.
+  let stocksData: Bought | null = null;
+  if (cfg.stockTokens.length) {
+    const st = await buy([{ key: "stocks", target: stocksTarget(base, cfg.stockTokens.map((t) => t.address)) }]);
+    const b = st.bought[0];
+    if (!b || b.record.verdict !== "as_described" || !b.json) {
+      r.notes.push(`stock data not usable: ${b ? `${b.record.verdict} — ${b.record.verdict_reason.slice(0, 160)}` : st.skipped[0]?.reason ?? "not bought"}`);
+    } else {
+      stocksData = b;
+      const reads = parseStocks(b.json, cfg.stockTokens);
+      const sf = filterStocks(reads, cfg.filters, { held: heldSet, blocked: blockedNow, taken: new Set(cands.map((c) => c.pool.base.address)) });
+      r.stocks = { seen: reads, passed: sf.passed.length, dropped: sf.dropped };
+      for (const s of w ? sf.passed : []) {
+        const p = asCandidatePool(s);
+        const sell = await sellability(p.base, sellOpts);
+        r.sellability.push(sell);
+        if (!sell.ok) continue;
+        r.candidates.push({ token: s.address, symbol: s.symbol, rank: 0, info: "stocks", source: "stocks", venue: sell.venue });
+        cands.push({ pool: p, sell, info: null, source: "stocks" });
+      }
+    }
   }
-  if (!cands.length) {
-    r.notes.push("no candidate's token info passed Seller Probe's checks: nothing to decide on");
+  if (!cands.length || !w) {
+    r.notes.push(w ? "no candidate left after the filters, the sellability check and Seller Probe's checks: nothing to decide on" : "wallet not configured: sellability not checked");
     return finish();
   }
 
@@ -337,7 +359,8 @@ async function runSelect(opts: SelectOptions): Promise<SelectRun> {
       cands,
       { buyMaxUsd: buyMax, heldMaxUsd: cfg.heldMaxUsd, heldCostUsd: heldCost, maxTokens: cfg.maxTokens, heldCount: held.length, usdcAvailable: usdcAvail, takeProfitPct: cfg.takeProfitPct, stopLossPct: cfg.stopLossPct, maxHoldH: cfg.maxHoldMs / 3_600_000 },
       held.map((p) => ({ token: p.token, symbol: p.symbol, costUsd: p.costUsd, valueUsd: p.last?.valueUsd ?? null, openedAt: p.openedAt })),
-      { client: outside.claude(env().ANTHROPIC_API_KEY!), model: cfg.llmModel, effort: cfg.llmEffort }
+      { client: outside.claude(env().ANTHROPIC_API_KEY!), model: cfg.llmModel, effort: cfg.llmEffort },
+      stocksData
     );
   }
   const { llm, ...rest } = d;
@@ -373,10 +396,11 @@ async function runSelect(opts: SelectOptions): Promise<SelectRun> {
     return finish();
   }
 
-  // 7. USDC → token.
-  r.swap = await executeTokenSwap({ side: "buy", tokenIn: USDC, tokenOut: d.token, amountIn: toUnits(usd, 6), usd }, deps);
-  r.gasUsd = await gasUsdOf(cfg, r.swap);
+  // 7. USDC → token, on the venue whose round trip passed.
   const c = cands.find((x) => x.pool.base.address === d.token)!;
+  const venue: Venue = c.sell.venue ?? "uniswap";
+  r.swap = await swapVia(venue, { side: "buy", tokenIn: USDC, tokenOut: d.token, amountIn: toUnits(usd, 6), usd }, deps);
+  r.gasUsd = await gasUsdOf(cfg, r.swap);
   const got = dryRun ? r.swap.quote?.amountOut : r.swap.receipt?.ok ? r.swap.receipt.amountOut : undefined;
   if (r.swap.error || !got || BigInt(got) <= 0n) {
     r.notes.push(`buy failed: ${r.swap.error ?? "nothing received"}`);
@@ -387,6 +411,8 @@ async function runSelect(opts: SelectOptions): Promise<SelectRun> {
     symbol: d.symbol,
     decimals: c.pool.base.decimals,
     pool: c.pool.address,
+    source: c.source ?? "trending",
+    venue,
     dryRun,
     amount: got,
     costUsd: dryRun ? usd : Number(BigInt(r.swap.receipt!.amountIn)) / 1e6,
@@ -448,19 +474,15 @@ export async function exitReview(nowMs = Date.now()): Promise<ExitRun[]> {
     const cfg = settings();
     const out: ExitRun[] = [];
     const w = wallet();
-    const key = env().UNISWAP_API_KEY;
-    if (!w || !key) return out;
+    const key = env().UNISWAP_API_KEY ?? null;
+    if (!w) return out;
     for (const dryRun of [false, true]) {
       for (const p of await positions(dryRun)) {
         let valueUsd: number | null = null;
         let error: string | null = null;
-        try {
-          const q = await uni.quote({ wallet: w.address, tokenIn: p.token, tokenOut: USDC, amount: p.amount, slippagePct: cfg.tokenSlippagePct }, key);
-          if (q.routing !== "CLASSIC") throw new Error(`routing ${q.routing}`);
-          valueUsd = q.quote?.output?.amount ? Number(BigInt(q.quote.output.amount)) / 1e6 : null;
-        } catch (e) {
-          error = err(e);
-        }
+        const { q, tried } = await firstQuote(orderFrom(p.venue), { tokenIn: p.token, tokenOut: USDC, amount: p.amount, wallet: w.address, slippagePct: cfg.tokenSlippagePct, uniswapKey: key });
+        if (q) valueUsd = Number(q.amountOut) / 1e6;
+        else error = tried.map((t) => `${t.venue}: ${t.reason}`).join("; ");
         const pnlPct = valueUsd === null ? null : Math.round((valueUsd / p.costUsd - 1) * 10_000) / 100;
         p.last = { at: new Date(nowMs).toISOString(), valueUsd, pnlPct, error };
         await state.hashSet(posKey(dryRun), p.token, p);
@@ -521,7 +543,14 @@ export async function exitPosition(
     }
     if (amount <= 0n) x.errors.push("nothing to sell");
     else {
-      x.swap = await executeTokenSwap({ side: "sell", tokenIn: p.token, tokenOut: USDC, amountIn: amount, usd: x.valueUsd ?? p.costUsd }, deps);
+      // The position's venue; if it has no route now, the other.
+      const sellPlan = { side: "sell" as const, tokenIn: p.token, tokenOut: USDC, amountIn: amount, usd: x.valueUsd ?? p.costUsd };
+      const order = orderFrom(p.venue);
+      x.swap = await swapVia(order[0], sellPlan, deps);
+      if (x.swap.error && !x.swap.circle && /no route|routing|route gives|quote gives|\[KYBER\]|\[UNISWAP\] \/quote/i.test(x.swap.error)) {
+        x.notes.push(`${order[0]}: ${x.swap.error.slice(0, 160)}; sold through ${order[1]}`);
+        x.swap = await swapVia(order[1], sellPlan, deps);
+      }
       x.gasUsd = await gasUsdOf(cfg, x.swap);
       const out = p.dryRun ? x.swap.quote?.amountOut : x.swap.receipt?.ok ? x.swap.receipt.amountOut : undefined;
       if (!x.swap.error && out) {
@@ -565,6 +594,8 @@ export async function selectStatus() {
     lastSelectAt: await state.getString("trading:select:last"),
     filters: cfg.filters,
     tokenInfoTop: cfg.tokenInfoTop,
+    stocks: cfg.stockTokens,
+    venues: ["uniswap", "kyber"],
     caps: { buyMaxUsd: cfg.buyMaxUsd, heldMaxUsd: cfg.heldMaxUsd, maxTokens: cfg.maxTokens, dataPerSelectUsd: cfg.dataPerSelectUsd, dataDailyUsd: cfg.dataDailyUsd, reserveUsdc: cfg.reserveUsdc, slippagePct: cfg.tokenSlippagePct },
     exits: { takeProfitPct: cfg.takeProfitPct, stopLossPct: cfg.stopLossPct, maxHoldH: cfg.maxHoldMs / 3_600_000 },
     positions: { live: await positions(false), paper: await positions(true) },

@@ -761,17 +761,17 @@ function pnlBlock(total, v1, v2, label, headline) {
     </div>`;
 }
 
-const FILTER_LABEL = { network: 'not Base', dex: 'not a Uniswap pool', restricted_token: 'tokenized stock', quote_token: 'quote not USDC/WETH', token_is_usdc_or_weth: 'USDC/WETH itself', liquidity: 'liquidity', volume_24h: '24h volume', pool_age: 'pool age', suspicious_reports: 'suspicious reports', duplicate_token: 'duplicate', already_held: 'held', blocked: 'blocked' };
+const FILTER_LABEL = { network: 'not Base', quote_token: 'quote not USDC/WETH', token_is_usdc_or_weth: 'USDC/WETH itself', liquidity: 'liquidity', volume_24h: '24h volume', pool_age: 'pool age', suspicious_reports: 'suspicious reports', duplicate_token: 'duplicate', already_held: 'held', blocked: 'blocked' };
 
 function positionRow(x) {
   const last = x.last || {};
   const ageH = (Date.now() - Date.parse(x.openedAt)) / 3_600_000;
   return row({
-    name: `<b>${esc(x.symbol || shortTx(x.token))}</b> held`,
+    name: `<b>${esc(x.symbol || shortTx(x.token))}</b> held${x.source === 'stocks' ? ' · stock' : ''}`,
     badge: x.dryRun ? 'paper' : 'live', badgeOk: !x.dryRun,
     cost: last.pnlPct == null ? '—' : `${last.pnlPct >= 0 ? '+' : '−'}${Math.abs(last.pnlPct).toFixed(1)}%`,
     tx: `<a class="settle__tx" href="https://basescan.org/token/${x.token}" target="_blank" rel="noopener">token</a>`,
-    line: facts([`cost ${usdPlain(x.costUsd, 2)}`, `value ${usdPlain(last.valueUsd, 2)} (Uniswap quote${last.at ? `, ${new Date(last.at).toLocaleTimeString(LOCALE)}` : ''})`, `held ${ageH.toFixed(1)}h`, last.error ? `quote: ${last.error}` : null]),
+    line: facts([`cost ${usdPlain(x.costUsd, 2)}`, `value ${usdPlain(last.valueUsd, 2)} (${x.venue === 'kyber' ? 'KyberSwap' : 'Uniswap'} quote${last.at ? `, ${new Date(last.at).toLocaleTimeString(LOCALE)}` : ''})`, `held ${ageH.toFixed(1)}h`, last.error ? `quote: ${last.error}` : null]),
     bad: !!last.error,
   });
 }
@@ -783,7 +783,12 @@ function selectRow(r) {
   const sellOk = (r.sellability || []).filter((x) => x.ok).length;
   const data = (r.research?.spentUsd || 0) + (r.research?.pendingUsd || 0);
   const llm = d.llm;
-  const funnel = r.trending ? [`${r.trending.length} trending`, `${f ? f.passed : '—'} passed filters`, `${sellOk}/${(r.sellability || []).length} sellable`, `${r.candidates?.length ?? 0} to Claude`] : [];
+  const funnel = [
+    r.trending ? `${r.trending.length} trending, ${f ? f.passed : '—'} passed filters` : null,
+    r.stocks ? `${r.stocks.seen.length} stocks, ${r.stocks.passed} passed floors` : null,
+    (r.sellability || []).length ? `${sellOk}/${(r.sellability || []).length} sellable` : null,
+    `${r.candidates?.length ?? 0} to Claude`,
+  ].filter(Boolean);
   const sw = r.swap;
   const swapTx = sw && sw.circle && sw.circle.txHash;
   const what = d.action === 'buy' ? `buy <b>${esc(d.symbol || '')}</b> $${d.sizeUsd}` : 'no buy';
@@ -794,7 +799,7 @@ function selectRow(r) {
     tx: swapTx ? txLink(swapTx, 'swap') : '',
     line: facts([new Date(r.at).toLocaleString(LOCALE), ...funnel, ...(drops ? drops.split(', ').map((x) => `− ${x}`) : []),
         llm ? `Claude · ${llm.modelServed || llm.modelRequested}${llm.fallback ? ' (fallback)' : ''}` : null,
-        sw && !sw.error && !swapTx ? `quoted ${(sw.quote && sw.quote.route) || ''}, not sent` : null]) +
+        sw && !sw.error && !swapTx ? `${sw.venue === 'kyber' ? 'KyberSwap' : 'Uniswap'} ${(sw.quote && sw.quote.route) || ''}, not sent` : null]) +
       `<div class="settle__note">${esc(String(d.action === 'buy' || d.llm ? d.reason || '' : (r.notes || []).slice(-1)[0] || d.reason || '').slice(0, 260))}</div>` +
       (sw && sw.error ? reason(`buy: ${sw.error}`) : ''),
     bad: !!(sw && sw.error) || !!(r.errors && r.errors.length),
