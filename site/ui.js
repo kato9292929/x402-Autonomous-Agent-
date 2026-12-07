@@ -763,6 +763,8 @@ function pnlBlock(total, v1, v2, label, headline) {
 
 const FILTER_LABEL = { market_closed: 'stock, US market closed', network: 'not Base', quote_token: 'quote not USDC/WETH', token_is_usdc_or_weth: 'USDC/WETH itself', liquidity: 'liquidity', volume_24h: '24h volume', pool_age: 'pool age', suspicious_reports: 'suspicious reports', duplicate_token: 'duplicate', already_held: 'held', blocked: 'blocked' };
 
+const VENUE_LABEL = { uniswap: 'Uniswap', kyber: 'KyberSwap', jupiter: 'Jupiter' };
+
 function positionRow(x) {
   const last = x.last || {};
   const ageH = (Date.now() - Date.parse(x.openedAt)) / 3_600_000;
@@ -770,8 +772,9 @@ function positionRow(x) {
     name: `<b>${esc(x.symbol || shortTx(x.token))}</b> held${x.stock || x.source === 'stocks' ? ' · stock' : ''}`,
     badge: x.dryRun ? 'paper' : 'live', badgeOk: !x.dryRun,
     cost: last.pnlPct == null ? '—' : `${last.pnlPct >= 0 ? '+' : '−'}${Math.abs(last.pnlPct).toFixed(1)}%`,
-    tx: `<a class="settle__tx" href="https://basescan.org/token/${x.token}" target="_blank" rel="noopener">token</a>`,
-    line: facts([`cost ${usdPlain(x.costUsd, 2)}`, `value ${usdPlain(last.valueUsd, 2)} (${x.venue === 'kyber' ? 'KyberSwap' : 'Uniswap'} quote${last.at ? `, ${new Date(last.at).toLocaleTimeString(LOCALE)}` : ''})`, `held ${ageH.toFixed(1)}h`, last.error ? `quote: ${last.error}` : null]),
+    tx: `<a class="settle__tx" href="${x.chain === 'solana' ? 'https://solscan.io/token/' : 'https://basescan.org/token/'}${x.token}" target="_blank" rel="noopener">token</a>`,
+    line: facts([`cost ${usdPlain(x.costUsd, 2)}`, `value ${usdPlain(last.valueUsd, 2)} (${VENUE_LABEL[x.venue] || 'Uniswap'} quote${last.at ? `, ${new Date(last.at).toLocaleTimeString(LOCALE)}` : ''})`, `held ${ageH.toFixed(1)}h`,
+      x.token2022 && x.token2022.extensions && x.token2022.extensions.length ? `Token-2022: ${x.token2022.extensions.join(', ')}` : null, last.error ? `quote: ${last.error}` : null]),
     bad: !!last.error,
   });
 }
@@ -799,7 +802,7 @@ function selectRow(r) {
     tx: swapTx ? txLink(swapTx, 'swap') : '',
     line: facts([new Date(r.at).toLocaleString(LOCALE), ...funnel, ...(drops ? drops.split(', ').map((x) => `− ${x}`) : []),
         llm ? `Claude · ${llm.modelServed || llm.modelRequested}${llm.fallback ? ' (fallback)' : ''}` : null,
-        sw && !sw.error && !swapTx ? `${sw.venue === 'kyber' ? 'KyberSwap' : 'Uniswap'} ${(sw.quote && sw.quote.route) || ''}, not sent` : null]) +
+        sw && !sw.error && !swapTx ? `${VENUE_LABEL[sw.venue] || 'Uniswap'} ${(sw.quote && sw.quote.route) || ''}, ${sw.permitSigned ? 'signed, ' : ''}not sent` : null]) +
       `<div class="settle__note">${esc(String(d.action === 'buy' || d.llm ? d.reason || '' : (r.notes || []).slice(-1)[0] || d.reason || '').slice(0, 260))}</div>` +
       (sw && sw.error ? reason(`buy: ${sw.error}`) : ''),
     bad: !!(sw && sw.error) || !!(r.errors && r.errors.length),
@@ -841,6 +844,24 @@ function v1Row(r) {
   });
 }
 
+const CG_ATTR = '<a class="cg-attr" href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">Data by CoinGecko API</a>';
+
+/** One chain's net: the same formula; Base adds V1 (USDC ⇄ WETH on a large swap). */
+function chainBlock(label, total, v1, v2, live) {
+  const tone = total.netUsd == null ? '' : total.netUsd >= 0 ? ' pnl__net--up' : ' pnl__net--down';
+  const buys = (v2.buys || 0) + (v1 ? v1.swaps || 0 : 0);
+  const exits = Object.entries(v2.exits || {}).map(([k, n]) => `${n} ${EXIT_LABEL[k] || k}`).join(', ');
+  return `
+    <div class="pnl__side">
+      <div class="pnl__label">${esc(label)}${live ? '' : ' · dry run'}</div>
+      <div class="pnl__net${tone}">${usdSigned(total.netUsd, 3)}</div>
+      <div class="pnl__eq mono">
+        <span>trades ${usdSigned(total.tradeUsd, 3)}</span><span>− data ${usdPlain(total.dataUsd)}</span><span>− gas ${usdPlain(total.gasUsd, 4)}</span><span>− Claude ${usdPlain(total.claudeUsd)}</span>
+      </div>
+      <div class="pnl__sub">${(v2.cycles || 0) + (v1 ? v1.runs || 0 : 0)} cycles · ${buys} ${live ? '' : 'paper '}buy${buys === 1 ? '' : 's'} · ${v2.sells || 0} sold${exits ? ` (${exits})` : ''}</div>
+    </div>`;
+}
+
 async function loadTrading() {
   const list = document.getElementById('trading-list');
   const box = document.getElementById('trading-pnl');
@@ -853,44 +874,59 @@ async function loadTrading() {
     const pnl = p.pnl || {};
     const tk = p.tokens || { pnl: { live: {}, paper: {} }, total: { live: {}, paper: {} }, positions: [], selects: [], exits: [] };
     const v1 = { live: pnl.live || {}, paper: pnl.paper || {} };
-    const v2 = tk.pnl;
-    const tot = tk.total;
-    const ran = (k) => (v1[k].runs || 0) + (v2[k].cycles || 0);
+    const chains = tk.chains || { base: { pnl: tk.pnl, total: tk.total } };
+    const all = tk.all || tk.total;
+    const sol = chains.solana || null;
+    const cyc = (k) => (v1[k].runs || 0) + Object.values(chains).reduce((a, c) => a + ((c.pnl && c.pnl[k] && c.pnl[k].cycles) || 0), 0);
     // The headline is the live net once anything ran live; until then the dry runs', marked as such.
-    const liveFirst = ran('live') > 0 || !ran('paper');
+    const live = cyc('live') > 0 || !cyc('paper');
+    const k = live ? 'live' : 'paper';
+    const chainOf = (x) => x.chain || 'base';
     const h = p.wallets && p.wallets.holdings ? p.wallets.holdings : {};
-    const px = pnl.priceNow;
     const walletLine = p.wallets && p.wallets.x402
       ? `<div class="pnl__wallets mono">${[
-          `wallet ${txLink(p.wallets.x402, shortTx(p.wallets.x402)).replace('/tx/', '/address/')}`,
-          h.x402 ? `${(h.x402.usdc ?? 0).toFixed(2)} USDC · ${(h.x402.eth ?? 0).toFixed(5)} ETH` : null,
-          'keeps $10 USDC for the daily purchases',
-          px ? `ETH ${usdPlain(px, 2)}` : null,
+          `Base ${txLink(p.wallets.x402, shortTx(p.wallets.x402)).replace('/tx/', '/address/')}${h.x402 ? ` ${(h.x402.usdc ?? 0).toFixed(2)} USDC · ${(h.x402.eth ?? 0).toFixed(5)} ETH` : ''}`,
+          p.wallets.solana ? `Solana <a class="settle__tx" href="https://solscan.io/account/${p.wallets.solana}" target="_blank" rel="noopener">${esc(shortTx(p.wallets.solana))}</a>${h.solana ? ` ${(h.solana.usdc ?? 0).toFixed(2)} USDC · ${(h.solana.sol ?? 0).toFixed(4)} SOL` : ''}` : null,
+          'each keeps $10 USDC',
         ].filter(Boolean).join(' · ')}</div>`
       : '';
-    box.innerHTML = (liveFirst
-      ? pnlBlock(tot.live, v1.live, v2.live, 'Net, live trading', true) + (ran('paper') ? pnlBlock(tot.paper, v1.paper, v2.paper, 'Dry run (paper trades, real data and Claude costs)', false) : '')
-      : pnlBlock(tot.paper, v1.paper, v2.paper, 'Net, dry run (paper trades — nothing sent yet)', true)) + walletLine;
-    const live = (tk.positions || []).filter((x) => !x.dryRun);
-    const paperPos = (tk.positions || []).filter((x) => x.dryRun);
+    const tone = all[k].netUsd == null ? '' : all[k].netUsd >= 0 ? ' pnl__net--up' : ' pnl__net--down';
+    box.innerHTML = `
+      <div class="pnl__side pnl__side--main">
+        <div class="pnl__label">${live ? 'Net, live trading, all chains' : 'Net, dry run, all chains (paper trades — nothing sent yet)'}</div>
+        <div class="pnl__net${tone}">${usdSigned(all[k].netUsd, 2)}</div>
+        <div class="pnl__eq mono"><span>trades ${usdSigned(all[k].tradeUsd, 3)}</span><span>− data ${usdPlain(all[k].dataUsd)}</span><span>− gas ${usdPlain(all[k].gasUsd, 4)}</span><span>− Claude ${usdPlain(all[k].claudeUsd)}</span></div>
+      </div>
+      <div class="pnl__chains">
+        ${chainBlock('Base', chains.base.total[k], v1[k], chains.base.pnl[k], live)}
+        ${sol ? chainBlock('Solana', sol.total[k], null, sol.pnl[k], live) : ''}
+      </div>` + walletLine;
+    const pos = tk.positions || [];
     const allExits = tk.exits || [];
     setStats('trading-stats', [
-      [String(live.length), 'Held', `Tokens held now (live). Paper: ${paperPos.length}`],
-      [String(((v2.live.buys || 0) + (v2.paper.buys || 0))), 'Bought', `Live ${v2.live.buys || 0} · paper ${v2.paper.buys || 0}`],
+      [String(pos.filter((x) => !x.dryRun).length), 'Held', `Tokens held now (live), all chains. Paper: ${pos.filter((x) => x.dryRun).length}`],
+      [String(Object.values(chains).reduce((a, c) => a + ((c.pnl.live.buys || 0) + (c.pnl.paper.buys || 0)), 0)), 'Bought', 'Live and paper, all chains'],
       [String(allExits.filter((x) => x.realizedUsd != null).length), 'Sold', 'By take profit, stop loss, expiry or a manual request'],
     ]);
     const last = tk.selects && tk.selects[0];
-    document.getElementById('trading-when').textContent = last ? new Date(last.at).toLocaleString(LOCALE) : runs[0] ? new Date(runs[0].at).toLocaleString(LOCALE) : 'not started';
+    document.getElementById('trading-when').innerHTML = `${esc(last ? new Date(last.at).toLocaleString(LOCALE) : runs[0] ? new Date(runs[0].at).toLocaleString(LOCALE) : 'not started')} · ${CG_ATTR}`;
     const parts = [];
-    if (live.length || paperPos.length) parts.push(group('Held'), ...live.map(positionRow), ...paperPos.map(positionRow));
-    if (allExits.length) parts.push(group('Sold'), ...allExits.slice(0, 15).map(exitRow));
-    if ((tk.selects || []).length) parts.push(group('Selection (every 3 hours)'), ...tk.selects.slice(0, 24).map(selectRow));
-    if (runs.length) parts.push(group('V1: large swaps in the WETH pool'), ...runs.slice(0, 10).map(v1Row));
+    for (const [id, label] of [['base', 'Base'], ['solana', 'Solana']]) {
+      const held = pos.filter((x) => chainOf(x) === id);
+      const sold = allExits.filter((x) => chainOf(x) === id);
+      const sel = (tk.selects || []).filter((x) => chainOf(x) === id);
+      if (!held.length && !sold.length && !sel.length && !(id === 'base' && runs.length)) continue;
+      parts.push(`<li class="settle__chain">${esc(label)}</li>`);
+      if (held.length) parts.push(group('Held'), ...held.filter((x) => !x.dryRun).map(positionRow), ...held.filter((x) => x.dryRun).map(positionRow));
+      if (sold.length) parts.push(group('Sold'), ...sold.slice(0, 15).map(exitRow));
+      if (sel.length) parts.push(`<li class="settle__group">Selection (every 3 hours) · ${CG_ATTR}</li>`, ...sel.slice(0, 16).map(selectRow));
+      if (id === 'base' && runs.length) parts.push(group('V1: large swaps in the WETH pool'), ...runs.slice(0, 10).map(v1Row));
+    }
     if (!parts.length) {
       list.innerHTML = empty('No runs yet. It starts in dry-run mode (buys the data, asks Claude, quotes and signs, sends nothing).');
       return;
     }
-    list.innerHTML = parts.join('') + note('Net = trade P&amp;L (realized on sells; unrealized = each held token quoted back to USDC on Uniswap, refreshed every 5 minutes) − x402 data bought for these decisions (the 06:00 purchases from the same wallet are not counted) − gas (approvals, buys and sells) − Claude (tokens at the list price of the model that answered). Sells are made by code, not Claude: +20% take profit, −10% stop loss, or after 48 hours; tokenized stocks +5%, −3% or after 5 US trading days, and only the stop loss while the US market is closed (new stock buys wait for the open). Dry runs: paper fills from the quote, paper gas from its estimate; their data and Claude costs are real.');
+    list.innerHTML = parts.join('') + note('Net = trade P&amp;L (realized on sells; unrealized = each held token quoted back to USDC where it was bought — Uniswap or KyberSwap on Base, Jupiter on Solana — refreshed every 5 minutes) − x402 data bought for these decisions (the 06:00 purchases from the same wallet are not counted) − gas and fees (approvals, buys and sells) − Claude (tokens at the list price of the model that answered). Sells are made by code, not Claude: +20% take profit, −10% stop loss, or after 48 hours; tokenized stocks +5%, −3% or after 5 US trading days, and only the stop loss while the US market is closed (new stock buys wait for the open). Dry runs: paper fills from the quote, paper gas from its estimate; their data and Claude costs are real. Market data: ' + CG_ATTR + '.');
   } catch (e) { list.innerHTML = empty(`Could not load (${e})`); }
 }
 loadTrading();

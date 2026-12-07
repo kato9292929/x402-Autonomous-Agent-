@@ -168,9 +168,14 @@ export interface TokenSide {
 
 const emptyTokenSide = (): TokenSide => ({ cycles: 0, buys: 0, sells: 0, dataUsd: 0, gasUsd: 0, claudeUsd: 0, realizedUsd: 0, costBasisUsd: 0, valueUsd: 0, unrealizedUsd: 0, tradeUsd: null, netUsd: null, exits: {} });
 
-export function buildTokenLedger(selects: SelectRunRecord[], exits: ExitRunRecord[], positions: PositionRecord[]): { live: TokenSide; paper: TokenSide } {
+/** `chain` limits it to one chain (records without a chain are Base); omitted, all chains. */
+export function buildTokenLedger(selects: SelectRunRecord[], exits: ExitRunRecord[], positions: PositionRecord[], chain?: "base" | "solana"): { live: TokenSide; paper: TokenSide } {
   const live = emptyTokenSide();
   const paper = emptyTokenSide();
+  const on = (c: string | undefined) => !chain || (c ?? "base") === chain;
+  selects = selects.filter((r) => on(r.chain));
+  exits = exits.filter((x) => on(x.chain));
+  positions = positions.filter((p) => on(p.chain));
   for (const r of selects) {
     const s = r.dryRun ? paper : live;
     s.cycles++;

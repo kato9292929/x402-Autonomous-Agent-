@@ -86,6 +86,37 @@ When there is no room (3 tokens held, or $20 at cost), the cycle buys no data at
 - `exit_runs` (one per sell): the reason (`take_profit` / `stop_loss` / `expiry` / `manual` / `transfer_fee`), the quote, the swap, the proceeds and realized P&L.
 - Open positions are in `trading:positions:live|paper`: amount, cost, gas, last quote. Blocked tokens are in `trading:blocked`.
 
+## Solana (2026-12-07)
+
+The same select cycle runs on Solana; `TRADING_CHAINS` (default `base,solana`) picks the chains. Base and Solana keep their positions, counters and blocked tokens apart (Solana's Upstash keys start `trading:sol:`); the records carry `chain: "solana"`.
+
+| | Base | Solana |
+|---|---|---|
+| Data (CoinGecko over x402, $0.005 a call) | paid from 0xAE7C… (Circle EVM) | paid from 7PVT… (Circle Solana; `src/probe/svm-client.ts`, Solana legs only) |
+| Trending | `networks/base/trending_pools` | `networks/solana/trending_pools`; quote token USDC or SOL; mints keep their case |
+| Round trip, valuation | Uniswap, then KyberSwap; loss ≤ 3% | Jupiter `/order` without a taker (quotes only); loss ≤ 1.5% (`TRADING_SOL_MAX_ROUND_TRIP_LOSS_PCT`) |
+| Swap | Uniswap / KyberSwap via Circle contract execution | Jupiter Swap API V2: `GET /order` (taker 7PVT…) → the transaction signed by Circle's sign-transaction API → `POST /execute` (`src/trading/jupiter.ts`) |
+| Tokenized stocks | base.org/stocks (10, Coinbase) | Backed's xStocks, **off** unless `TRADING_SOL_STOCKS=true` |
+| Reserve | USDC $10 | USDC $10 (`TRADING_SOL_RESERVE_USDC`) and SOL 0.05 (`TRADING_SOL_RESERVE_SOL`) for fees and token-account rent |
+
+**Jupiter.**
+- The transaction from `/order` asks only the taker (7PVT…) to sign; it is decoded, the taker's slot is filled with Circle's signature, and it is sent to `/execute` unchanged otherwise. A dry run signs too (that is the check) and does not call `/execute`.
+- Fees: the transaction fee from the confirmed transaction (lamports) at the SOL price (Jupiter Price API V3). The rent of a new token account (about 0.002 SOL) is recorded in the swap's notes.
+- Without `JUPITER_API_KEY` Jupiter allows 0.5 requests a second; calls are paced to it and a 429 is retried. A free key (developers.jup.ag/portal) doubles it.
+
+**xStocks.**
+- Listed from Backed's public API (`https://api.xstocks.fi/api/v2/public/assets`, Solana deployments), then kept only where Jupiter shows liquidity ≥ `TRADING_MIN_RESERVE_USD`; the `TRADING_SOL_STOCK_TOP` (10) most liquid. On 2026-12-07: 1,420 listed, 20 with ≥ $100k.
+- Bought only while the US market is open, exit on the stock rules — the same as Base.
+- **Off by default.** Backed's pages exclude the US, US persons and the UK, and "any other jurisdiction" where the offer would be unlawful; Japan is not named, and the full restricted-country list (in the prospectus at assets.backed.fi) could not be read from here. Set `TRADING_SOL_STOCKS=true` once eligibility is confirmed.
+
+**Token-2022.**
+- Before a buy and a sell the mint's extensions are read (`getAccountInfo`) and recorded: pausable, permanent delegate (the issuer can move tokens), transfer hook, scaled UI amount, freeze authority.
+- A paused mint is not bought and is blocked; a held one that is paused cannot be sold and is blocked until it is unpaused.
+
+**Manual test.** `POST /api/trading/select` with `{ "chain": "solana", "dryRun": false, "force": { "token": "<mint>", "usd": 1 } }` buys a token even outside the candidates, once it passes the round-trip check and the caps; `POST /api/trading/sell` with `{ "chain": "solana", "token": "<mint>" }` sells it back.
+
+**On the site** the card shows the net per chain and in total, Solana transactions link to Solscan, and the CoinGecko data is marked "Data by CoinGecko API".
+
 ## One wallet, $10 kept for the 06:00 purchases
 
 AA's Base wallet `0xAE7C…feC8` (Circle Developer-Controlled Wallet, EOA) does both jobs: it pays for the data over x402 and it sends the swaps. `TRADING_RESERVE_USDC` (default $10, about 11 days of the 06:00 purchases) stays in it.
@@ -173,6 +204,8 @@ net = trade P&L (realized + unrealized) − x402 data − gas − Claude
 **Optional, with defaults:**
 - `TRADING_DRY_RUN=true`
 - V2: `TRADING_SELECT=true`, `TRADING_SELECT_EVERY_MIN=180`, `TRADING_EXIT_EVERY_MIN=5`
+- Chains: `TRADING_CHAINS=base,solana`
+- Solana: `TRADING_SOL_RESERVE_USDC=10`, `TRADING_SOL_RESERVE_SOL=0.05`, `TRADING_SOL_MAX_ROUND_TRIP_LOSS_PCT=1.5`, `TRADING_SOL_SLIPPAGE_PCT=1`, `TRADING_SOL_STOCKS=false`, `TRADING_SOL_STOCK_TOP=10`; `JUPITER_API_KEY` (optional); `SOLANA_RPC_URL` and `CIRCLE_SOLANA_WALLET_ID` / `_ADDRESS` (already set for the x402 Solana payments)
 - V2 stocks: `TRADING_STOCK_TOKENS` (the 10 base.org/stocks addresses; `none` to leave them out), `TRADING_STOCK_TAKE_PROFIT_PCT=5`, `TRADING_STOCK_STOP_LOSS_PCT=3`, `TRADING_STOCK_MAX_HOLD_DAYS=5`, `TRADING_MARKET_HOLIDAYS`
 - V2 filters: `TRADING_MIN_RESERVE_USD=100000`, `TRADING_MIN_VOLUME_24H_USD=50000`, `TRADING_MIN_POOL_AGE_H=24`, `TRADING_MAX_SUS_REPORTS=0`, `TRADING_SELL_TEST_USD=5`, `TRADING_MAX_ROUND_TRIP_LOSS_PCT=3`, `TRADING_TOKEN_INFO_TOP=3`
 - V2 caps and exits: `TRADING_BUY_MAX_USD=5`, `TRADING_HELD_MAX_USD=20`, `TRADING_MAX_TOKENS=3`, `TRADING_DATA_PER_SELECT_USD=0.05`, `TRADING_TOKEN_SLIPPAGE_PCT=1`, `TRADING_TAKE_PROFIT_PCT=20`, `TRADING_STOP_LOSS_PCT=10`, `TRADING_MAX_HOLD_H=48`

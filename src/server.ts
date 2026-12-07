@@ -24,6 +24,7 @@ import { loadEventReviews, loadEventRuns, loadExitRuns, loadPositions, loadSelec
 import { buildLedger, buildTokenLedger } from "./store/event-ledger";
 import * as trading from "./trading/agent";
 import * as tradingSelect from "./trading/select";
+import * as tradingChains from "./trading/chains";
 import type { SwapEvent } from "./trading/swaps";
 import { settings as tradingSettings } from "./trading/config";
 import { loadSpBuyRuns, loadReconciliations, VERDICT_LABELS, DAILY_CAP_USD, spBuyEnabled } from "./spbuy/run";
@@ -654,7 +655,7 @@ export function startHttpServer(): void {
       return;
     }
 
-    // V2: run one trending select cycle now (Bearer). Body: { dryRun, maxBuyUsd, force: { token, usd } }.
+    // V2: run one select cycle now (Bearer). Body: { chain: "base"|"solana", dryRun, maxBuyUsd, force: { token, usd } }.
     if (urlPath === "/api/trading/select" && req.method === "POST") {
       if (!tradingAuthorized(req)) {
         sendJson(res, 401, { ok: false, error: "unauthorized" });
@@ -663,8 +664,9 @@ export function startHttpServer(): void {
       readRawBody(req)
         .then(async (raw) => {
           const b = (raw ? JSON.parse(raw) : {}) as Record<string, any>;
-          const force = b.force && typeof b.force.token === "string" && Number(b.force.usd) > 0 ? { token: String(b.force.token), usd: Number(b.force.usd) } : null;
-          const r = await tradingSelect.selectCycle({ manual: true, dryRun: b.dryRun !== false, maxBuyUsd: Number(b.maxBuyUsd) || undefined, force });
+          const force = b.force && typeof b.force.token === "string" && Number(b.force.usd) > 0 ? { token: String(b.force.token), usd: Number(b.force.usd), symbol: typeof b.force.symbol === "string" ? b.force.symbol : undefined } : null;
+          const chain = b.chain === "solana" ? "solana" : "base";
+          const r = await tradingSelect.selectCycle({ chain, manual: true, dryRun: b.dryRun !== false, maxBuyUsd: Number(b.maxBuyUsd) || undefined, force });
           sendJson(res, r ? 200 : 409, r ? { ok: true, run: r } : { ok: false, error: "a select cycle is already running" });
         })
         .catch((err: unknown) => {
@@ -673,7 +675,7 @@ export function startHttpServer(): void {
       return;
     }
 
-    // V2: sell one position back to USDC now (Bearer). Body: { token, dryRun } (dryRun picks the paper position).
+    // V2: sell one position back to USDC now (Bearer). Body: { chain, token, dryRun } (dryRun picks the paper position).
     if (urlPath === "/api/trading/sell" && req.method === "POST") {
       if (!tradingAuthorized(req)) {
         sendJson(res, 401, { ok: false, error: "unauthorized" });
@@ -682,7 +684,7 @@ export function startHttpServer(): void {
       readRawBody(req)
         .then(async (raw) => {
           const b = (raw ? JSON.parse(raw) : {}) as Record<string, any>;
-          const x = await tradingSelect.exitPosition(String(b.token ?? ""), "manual", { dryRun: b.dryRun === true });
+          const x = await tradingSelect.exitPosition(String(b.token ?? ""), "manual", { dryRun: b.dryRun === true, chain: b.chain === "solana" ? "solana" : "base" });
           sendJson(res, x ? 200 : 404, x ? { ok: true, exit: x } : { ok: false, error: "no such position" });
         })
         .catch((err: unknown) => {
@@ -733,31 +735,44 @@ export function startHttpServer(): void {
               wallets?.x402 ? walletHoldings(rpc, wallets.x402) : Promise.resolve(null),
               wallets?.swap && wallets.swap !== wallets.x402 ? walletHoldings(rpc, wallets.swap) : Promise.resolve(null),
             ]);
-            eventsMarket = { at: now, priceNow, holdings: { x402, swap } };
+            // Solana: AA's Circle Solana wallet (7PVT…), USDC and SOL (the RPC URL is never echoed).
+            const solOps = tradingChains.solanaOps(tradingSettings());
+            const solana = solOps.wallet() ? { usdc: await solOps.usdcBalance(), sol: await solOps.nativeBalance() } : null;
+            eventsMarket = { at: now, priceNow, holdings: { x402, swap, solana } };
           }
           const ledger = buildLedger(runs, eventsMarket.priceNow);
-          const tokens = buildTokenLedger(selects, exits, positions);
-          // One P&L for the wallet: V1 (USDC ⇄ WETH on a large swap) + V2 (trending tokens).
-          const total = (v1: typeof ledger.live, v2: typeof tokens.live) => ({
-            dataUsd: v1.dataUsd + v2.dataUsd,
-            gasUsd: v1.gasUsd + v2.gasUsd,
-            claudeUsd: v1.claudeUsd + v2.claudeUsd,
-            tradeUsd: v1.tradeUsd === null || v2.tradeUsd === null ? null : v1.tradeUsd + v2.tradeUsd,
-            netUsd: v1.netUsd === null || v2.netUsd === null ? null : v1.netUsd + v2.netUsd,
+          const tokens = buildTokenLedger(selects, exits, positions, "base");
+          const sol = buildTokenLedger(selects, exits, positions, "solana");
+          // One P&L per chain and in total. Base: V1 (USDC ⇄ WETH on a large swap) + V2; Solana: V2.
+          type Part = { dataUsd: number; gasUsd: number; claudeUsd: number; tradeUsd: number | null; netUsd: number | null };
+          const add = (...xs: Part[]) => ({
+            dataUsd: xs.reduce((a, x) => a + x.dataUsd, 0),
+            gasUsd: xs.reduce((a, x) => a + x.gasUsd, 0),
+            claudeUsd: xs.reduce((a, x) => a + x.claudeUsd, 0),
+            tradeUsd: xs.some((x) => x.tradeUsd === null) ? null : xs.reduce((a, x) => a + (x.tradeUsd ?? 0), 0),
+            netUsd: xs.some((x) => x.netUsd === null) ? null : xs.reduce((a, x) => a + (x.netUsd ?? 0), 0),
           });
+          const total = (v1: Part, v2: Part) => add(v1, v2);
           const byAcc = new Map(ledger.runs.map((a) => [a.runId, a]));
           res.setHeader("Access-Control-Allow-Origin", "*");
           sendJson(res, 200, {
             summary: summarizeEvents(runs, reviews),
             pnl: { live: ledger.live, paper: ledger.paper, priceNow: eventsMarket.priceNow, priceAt: new Date(eventsMarket.at).toISOString(), pool },
             tokens: {
+              // Base (kept as before for the card) and per chain.
               pnl: tokens,
               total: { live: total(ledger.live, tokens.live), paper: total(ledger.paper, tokens.paper) },
+              chains: {
+                base: { pnl: tokens, total: { live: total(ledger.live, tokens.live), paper: total(ledger.paper, tokens.paper) } },
+                solana: { pnl: sol, total: { live: add(sol.live), paper: add(sol.paper) } },
+              },
+              all: { live: add(ledger.live, tokens.live, sol.live), paper: add(ledger.paper, tokens.paper, sol.paper) },
               positions,
-              selects: selects.slice(0, 30),
+              selects: selects.slice(0, 40),
               exits: exits.slice(0, 50),
+              attribution: "Data by CoinGecko API",
             },
-            wallets: wallets ? { ...wallets, holdings: eventsMarket.holdings } : null,
+            wallets: wallets ? { ...wallets, solana: process.env.CIRCLE_SOLANA_WALLET_ADDRESS ?? selects.find((r) => r.chain === "solana")?.wallets?.x402 ?? null, holdings: eventsMarket.holdings } : null,
             runs: runs.slice(0, 50).map((r) => ({ ...r, review: byRun.get(r.id) ?? null, accounting: byAcc.get(r.id) ?? null })),
             agent: process.env.EDGE_AGENT_URL ?? null,
           });

@@ -67,14 +67,18 @@ function pointAt(base: Target, path: string, query: Record<string, string>, extr
   };
 }
 
-/** GET …/onchain/networks/base/trending_pools?duration=1h&include=…&include_gt_community_data=true */
-export function trendingTarget(base: Target): Target {
-  return pointAt(base, `${API_ROOT}/networks/base/trending_pools`, TRENDING_QUERY, [], "trending pools");
+/** EVM addresses are compared lowercase; Solana mints are case-sensitive base58. */
+export const normAddr = (network: string) => (network === "solana" ? (s: string) => s : (s: string) => s.toLowerCase());
+
+/** GET …/onchain/networks/{network}/trending_pools?duration=1h&include=…&include_gt_community_data=true */
+export function trendingTarget(base: Target, network = "base"): Target {
+  return pointAt(base, `${API_ROOT}/networks/${network}/trending_pools`, TRENDING_QUERY, [], "trending pools");
 }
 
-/** GET …/onchain/networks/base/tokens/{address}?include=top_pools */
-export function tokenInfoTarget(base: Target, address: string): Target {
-  return pointAt(base, `${API_ROOT}/networks/base/tokens/${address.toLowerCase()}`, { include: "top_pools" }, [{ in: "path", name: "address", value: address.toLowerCase() }], "token info");
+/** GET …/onchain/networks/{network}/tokens/{address}?include=top_pools */
+export function tokenInfoTarget(base: Target, address: string, network = "base"): Target {
+  const a = normAddr(network)(address);
+  return pointAt(base, `${API_ROOT}/networks/${network}/tokens/${a}`, { include: "top_pools" }, [{ in: "path", name: "address", value: a }], "token info");
 }
 
 export interface TokenRef {
@@ -115,20 +119,21 @@ const num = (v: unknown): number | null => {
   return Number.isFinite(x) ? x : null;
 };
 const idAddr = (id: unknown) => {
-  const s = String(id ?? "").toLowerCase();
+  const s = String(id ?? "");
   const i = s.lastIndexOf("_");
-  return { network: i > 0 ? s.slice(0, i) : null, address: i >= 0 ? s.slice(i + 1) : s };
+  return { network: i > 0 ? s.slice(0, i).toLowerCase() : null, address: i >= 0 ? s.slice(i + 1) : s };
 };
 
-/** The trending_pools JSON:API body → pools in CoinGecko's order. */
-export function parseTrending(json: unknown, now: Date = new Date()): TrendingPool[] {
+/** The trending_pools JSON:API body → pools in CoinGecko's order. `network` decides address case (Solana keeps it). */
+export function parseTrending(json: unknown, now: Date = new Date(), network = "base"): TrendingPool[] {
   const j = json as { data?: any[]; included?: any[] } | null;
   if (!j || !Array.isArray(j.data)) return [];
-  const inc = new Map((j.included ?? []).map((x: any) => [String(x?.id ?? "").toLowerCase(), x]));
+  const norm = normAddr(network);
+  const inc = new Map((j.included ?? []).map((x: any) => [String(x?.id ?? ""), x]));
   const token = (rel: any): TokenRef => {
-    const id = String(rel?.data?.id ?? "").toLowerCase();
+    const id = String(rel?.data?.id ?? "");
     const a = inc.get(id)?.attributes ?? {};
-    return { address: String(a.address ?? idAddr(id).address).toLowerCase(), symbol: a.symbol ?? null, name: a.name ?? null, decimals: num(a.decimals), coingeckoId: a.coingecko_coin_id ?? null };
+    return { address: norm(String(a.address ?? idAddr(id).address)), symbol: a.symbol ?? null, name: a.name ?? null, decimals: num(a.decimals), coingeckoId: a.coingecko_coin_id ?? null };
   };
   return j.data.map((p: any, i: number) => {
     const a = p?.attributes ?? {};
@@ -138,7 +143,7 @@ export function parseTrending(json: unknown, now: Date = new Date()): TrendingPo
     const pc = a.price_change_percentage ?? {};
     return {
       rank: i + 1,
-      address: String(a.address ?? idAddr(p?.id).address).toLowerCase(),
+      address: norm(String(a.address ?? idAddr(p?.id).address)),
       name: a.name ?? null,
       network: idAddr(p?.id).network,
       dex: r.dex?.data?.id ?? null,
@@ -195,8 +200,18 @@ const QUOTES = new Set([USDC.toLowerCase(), WETH.toLowerCase()]);
 export function filterPools(
   pools: TrendingPool[],
   f: Settings["filters"],
-  o: { held?: Set<string>; blocked?: Set<string>; marketOpen?: boolean; isStock?: (t: TokenRef) => boolean } = {}
+  o: {
+    held?: Set<string>;
+    blocked?: Set<string>;
+    marketOpen?: boolean;
+    isStock?: (t: TokenRef) => boolean;
+    /** The chain's network id and its quote tokens (default Base: USDC, WETH). */
+    network?: string;
+    quotes?: Set<string>;
+  } = {}
 ): FilterResult {
+  const network = o.network ?? "base";
+  const quotes = o.quotes ?? QUOTES;
   const counts = Object.fromEntries(FILTERS.map((k) => [k, 0])) as Record<FilterName, number>;
   const res: FilterResult = { passed: [], dropped: [], counts };
   const passedTokens = new Set<string>();
@@ -210,9 +225,9 @@ export function filterPools(
       counts[k]++;
     };
     const t = p.base.address;
-    if (p.network !== "base") fail("network", `network ${p.network ?? "?"}`);
-    if (!QUOTES.has(p.quote.address)) fail("quote_token", `quote ${p.quote.symbol ?? p.quote.address}`);
-    if (QUOTES.has(t)) fail("token_is_usdc_or_weth", `token ${p.base.symbol ?? t}`);
+    if (p.network !== network) fail("network", `network ${p.network ?? "?"}`);
+    if (!quotes.has(p.quote.address)) fail("quote_token", `quote ${p.quote.symbol ?? p.quote.address}`);
+    if (quotes.has(t)) fail("token_is_usdc_or_weth", `token ${p.base.symbol ?? t}`);
     if (!(p.reserveUsd !== null && p.reserveUsd >= f.minReserveUsd)) fail("liquidity", `liquidity $${Math.round(p.reserveUsd ?? 0)} < $${f.minReserveUsd}`);
     if (!(p.volume24hUsd !== null && p.volume24hUsd >= f.minVolume24hUsd)) fail("volume_24h", `24h volume $${Math.round(p.volume24hUsd ?? 0)} < $${f.minVolume24hUsd}`);
     if (!(p.ageH !== null && p.ageH >= f.minPoolAgeH)) fail("pool_age", `pool age ${p.ageH === null ? "?" : p.ageH.toFixed(1)}h < ${f.minPoolAgeH}h`);

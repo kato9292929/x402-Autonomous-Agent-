@@ -50,8 +50,8 @@ export interface Day {
   sells: number;
 }
 
-export async function getDay(day: string): Promise<Day> {
-  const key = `trading:day:${day}`;
+export async function getDay(day: string, prefix = "trading"): Promise<Day> {
+  const key = `${prefix}:day:${day}`;
   const out: Day = { data_usd: 0, swap_usd: 0, triggers: 0, swaps: 0, selects: 0, buys: 0, sells: 0 };
   if (up()) {
     const r = (await upstashCommand<string[] | null>(["HGETALL", key])) ?? [];
@@ -62,8 +62,8 @@ export async function getDay(day: string): Promise<Day> {
   return out;
 }
 
-export async function addDay(day: string, add: Partial<Day>): Promise<void> {
-  const key = `trading:day:${day}`;
+export async function addDay(day: string, add: Partial<Day>, prefix = "trading"): Promise<void> {
+  const key = `${prefix}:day:${day}`;
   for (const [field, v] of Object.entries(add)) {
     if (!v) continue;
     if (up()) await upstashCommand(["HINCRBYFLOAT", key, field, v]);

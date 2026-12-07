@@ -23,7 +23,7 @@ export interface Candidate {
   /** Token info bought for it (trending candidates; null for stocks). */
   info: Bought | null;
   /** Where it came from: the trending list or the tokenized stocks (base.org/stocks). */
-  source?: "trending" | "stocks";
+  source?: "trending" | "stocks" | "manual";
 }
 
 export const PickSchema = z.object({
@@ -62,9 +62,18 @@ export interface PickLimits {
   usMarket?: string;
 }
 
-export const PICK_SYSTEM_PROMPT = [
-  "You pick at most one token for an autonomous agent on Base to buy with USDC. Candidates come from two sources: tokens trending on CoinGecko in the last hour, and tokenized US stocks on Base (Coinbase Tokenized Stock, base.org/stocks).",
-  "Trending candidates have passed code filters (liquidity, 24h volume, pool age, no community suspicious reports, quote token USDC or WETH); stock candidates have passed the liquidity and 24h volume floors. All have a round-trip quote showing they can be sold back.",
+/** The chain the pick is for: its name, its quote tokens and what its tokenized stocks are. */
+export interface PickChain {
+  label: string;
+  quotes: string;
+  stocks: string;
+}
+export const BASE_PICK: PickChain = { label: "Base", quotes: "USDC or WETH", stocks: "tokenized US stocks on Base (Coinbase Tokenized Stock, base.org/stocks)" };
+export const SOLANA_PICK: PickChain = { label: "Solana", quotes: "USDC or SOL", stocks: "tokenized US stocks on Solana (Backed's xStocks, SPL Token-2022; the issuer can pause and move them)" };
+
+export const pickSystemPrompt = (c: PickChain) => [
+  `You pick at most one token for an autonomous agent on ${c.label} to buy with USDC. Candidates come from two sources: tokens trending on CoinGecko in the last hour, and ${c.stocks}.`,
+  `Trending candidates have passed code filters (liquidity, 24h volume, pool age, no community suspicious reports, quote token ${c.quotes}); stock candidates have passed the liquidity and 24h volume floors. All have a round-trip quote showing they can be sold back.`,
   "You get, unedited, each trending candidate's trending-pool entry and the token info bought for it, the stock market data bought for the stocks, each candidate's round-trip quote, the limits and the open positions. A tokenized stock follows its share price; the US market may be closed.",
   "The code sells every position by fixed rules you do not control: take profit, stop loss, or the maximum holding time (given in the limits; tokenized stocks have their own, tighter rules). Choose a token whose move over that horizon the data supports.",
   "Tokenized stocks are offered only while the US market is open.",
@@ -72,6 +81,7 @@ export const PICK_SYSTEM_PROMPT = [
   "The amount is in USD and must not exceed the per-buy cap, the room left under the total held, or the USDC available. Anything over a cap is not bought. Use 0 for none.",
   "In used_data list the keys of the data your decision rests on; in unused_data list every other key you were given, with why you did not use it.",
 ].join("\n");
+export const PICK_SYSTEM_PROMPT = pickSystemPrompt(BASE_PICK);
 
 export const dataKey = {
   trending: (c: Candidate) => `trending:${c.pool.base.symbol ?? c.pool.base.address}`,
@@ -152,16 +162,18 @@ export async function pick(
   limits: PickLimits,
   positions: Parameters<typeof buildPickPrompt>[2],
   o: Pick<LlmOptions, "client" | "model" | "effort">,
-  stocks: Bought | null = null
+  stocks: Bought | null = null,
+  chain: PickChain = BASE_PICK
 ): Promise<PickDecision> {
   const none = (reason: string, llm: LlmCall | null = null): PickDecision => ({ action: "none", token: null, symbol: null, sizeUsd: 0, reason, usedData: [], unusedData: [], llm });
   if (!cands.length) return none("no candidate passed the filters and the sellability check");
   const user = buildPickPrompt(cands, limits, positions, stocks);
-  const { call, parsed: d, failure } = await askClaude(o, PICK_SYSTEM_PROMPT, user, PickSchema);
+  const { call, parsed: d, failure } = await askClaude(o, pickSystemPrompt(chain), user, PickSchema);
   if (failure || !d) return none(failure ?? "no answer", call);
   const base = { reason: d.reason, usedData: d.used_data, unusedData: d.unused_data, llm: call };
   if (d.action === "none") return { action: "none", token: null, symbol: null, sizeUsd: 0, ...base };
-  const c = cands.find((x) => x.pool.base.address === d.token.trim().toLowerCase());
+  const want = d.token.trim();
+  const c = cands.find((x) => x.pool.base.address === want) ?? cands.find((x) => x.pool.base.address.toLowerCase() === want.toLowerCase() && /^0x/i.test(want));
   if (!c) return { ...none(`Claude chose ${d.token}, which is not a candidate: not bought`, call), reason: `Claude chose ${d.token}, which is not a candidate: not bought. Its reason: ${d.reason}` };
   if (!(d.amount_usd > 0)) return { ...none(`Claude chose ${c.pool.base.symbol} with amount ${d.amount_usd}`, call) };
   return { action: "buy", token: c.pool.base.address, symbol: c.pool.base.symbol, sizeUsd: Math.round(d.amount_usd * 100) / 100, ...base };

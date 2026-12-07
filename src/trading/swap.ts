@@ -36,7 +36,7 @@ export interface TokenSwapPlan {
 export interface SwapRecord {
   side: "buy" | "sell";
   /** Where it was routed: Uniswap's Trading API (default) or the KyberSwap aggregator. */
-  venue?: "uniswap" | "kyber";
+  venue?: "uniswap" | "kyber" | "jupiter";
   tokenIn: string;
   tokenOut: string;
   amountIn: string;

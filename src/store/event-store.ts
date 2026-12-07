@@ -154,9 +154,11 @@ export async function loadExitRuns(limit = 1000): Promise<ExitRunRecord[]> {
 export async function loadPositions(): Promise<PositionRecord[]> {
   if (!upstashConfigured()) return [];
   const out: PositionRecord[] = [];
-  for (const side of ["live", "paper"]) {
-    const r = (await upstashCommand<string[] | null>(["HGETALL", `trading:positions:${side}`])) ?? [];
-    for (let i = 1; i < r.length; i += 2) out.push(...parse<PositionRecord>([r[i]]));
+  for (const [prefix, chain] of [["trading", "base"], ["trading:sol", "solana"]] as const) {
+    for (const side of ["live", "paper"]) {
+      const r = (await upstashCommand<string[] | null>(["HGETALL", `${prefix}:positions:${side}`])) ?? [];
+      for (let i = 1; i < r.length; i += 2) out.push(...parse<PositionRecord>([r[i]]).map((p) => ({ ...p, chain: p.chain ?? chain })));
+    }
   }
   return out;
 }
