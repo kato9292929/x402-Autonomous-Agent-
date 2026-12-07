@@ -173,6 +173,7 @@ export const FILTERS = [
   "duplicate_token",
   "already_held",
   "blocked",
+  "market_closed",
 ] as const;
 export type FilterName = (typeof FILTERS)[number];
 
@@ -194,7 +195,7 @@ const QUOTES = new Set([USDC.toLowerCase(), WETH.toLowerCase()]);
 export function filterPools(
   pools: TrendingPool[],
   f: Settings["filters"],
-  o: { held?: Set<string>; blocked?: Set<string> } = {}
+  o: { held?: Set<string>; blocked?: Set<string>; marketOpen?: boolean; isStock?: (t: TokenRef) => boolean } = {}
 ): FilterResult {
   const counts = Object.fromEntries(FILTERS.map((k) => [k, 0])) as Record<FilterName, number>;
   const res: FilterResult = { passed: [], dropped: [], counts };
@@ -222,6 +223,8 @@ export function filterPools(
     if (passedTokens.has(t)) fail("duplicate_token", "token already passed in a higher-ranked pool");
     if (o.held?.has(t)) fail("already_held", "already held");
     if (o.blocked?.has(t)) fail("blocked", "blocked after a failed check");
+    // A tokenized stock is bought only while the US market is open.
+    if (o.marketOpen === false && o.isStock?.(p.base)) fail("market_closed", "tokenized stock: the US market is closed");
     if (!why.length) passedTokens.add(t);
     if (why.length) res.dropped.push({ rank: p.rank, pool: p.address, token: t, symbol: p.base.symbol, reasons: why, detail });
     else res.passed.push(p);

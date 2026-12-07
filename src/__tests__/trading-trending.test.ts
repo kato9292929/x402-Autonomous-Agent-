@@ -196,7 +196,7 @@ test("pick: Claude reads each candidate's data unedited and picks one of them, o
 });
 
 test("exit rules: take profit, stop loss, expiry, in that order", () => {
-  const cfg = { takeProfitPct: 20, stopLossPct: 10, maxHoldMs: 48 * 3_600_000 };
+  const cfg = { takeProfitPct: 20, stopLossPct: 10, maxHoldMs: 48 * 3_600_000, stockTakeProfitPct: 5, stockStopLossPct: 3, stockMaxHoldDays: 5 };
   const p = { openedAt: "2026-12-06T00:00:00Z" };
   const t = Date.parse("2026-12-06T12:00:00Z");
   assert.equal(exitRule(p, 20, cfg, t), "take_profit");
@@ -204,6 +204,42 @@ test("exit rules: take profit, stop loss, expiry, in that order", () => {
   assert.equal(exitRule(p, 5, cfg, t), null);
   assert.equal(exitRule(p, null, cfg, t), null);
   assert.equal(exitRule(p, 5, cfg, Date.parse("2026-12-08T00:00:00Z")), "expiry");
+});
+
+test("exit rules for tokenized stocks: +5% / −3% / 5 US trading days; only the stop loss while the market is closed", () => {
+  const cfg = { takeProfitPct: 20, stopLossPct: 10, maxHoldMs: 48 * 3_600_000, stockTakeProfitPct: 5, stockStopLossPct: 3, stockMaxHoldDays: 5 };
+  const p = { openedAt: "2026-12-07T15:00:00Z", stock: true }; // Monday 10:00 ET
+  const open = { open: true };
+  const closed = { open: false };
+  const monLater = Date.parse("2026-12-07T18:00:00Z");
+  assert.equal(exitRule(p, 5, cfg, monLater, open), "take_profit");
+  assert.equal(exitRule(p, 4.9, cfg, monLater, open), null, "the token rules (+20%) do not apply");
+  assert.equal(exitRule(p, -3, cfg, monLater, open), "stop_loss");
+  assert.equal(exitRule(p, 12, cfg, monLater, closed), null, "no take profit while closed");
+  assert.equal(exitRule(p, -3.5, cfg, monLater, closed), "stop_loss", "the stop loss applies while closed");
+  // Five trading days after Monday 12-07 is Monday 12-14; Saturday 12-12 is only four.
+  assert.equal(exitRule(p, 0, cfg, Date.parse("2026-12-12T16:00:00Z"), closed), null);
+  assert.equal(exitRule(p, 0, cfg, Date.parse("2026-12-11T16:00:00Z"), open), null);
+  assert.equal(exitRule(p, 0, cfg, Date.parse("2026-12-14T15:00:00Z"), open), "expiry");
+  assert.equal(exitRule(p, 0, cfg, Date.parse("2026-12-14T15:00:00Z"), closed), null, "expiry waits for the open");
+});
+
+test("US market hours: weekdays 9:30–16:00 New York time, holidays and early closes, daylight saving", () => {
+  assert.equal(usMarket(Date.parse("2026-12-07T14:29:00Z"), {}).open, false);
+  assert.equal(usMarket(Date.parse("2026-12-07T14:30:00Z"), {}).open, true);
+  assert.equal(usMarket(Date.parse("2026-12-07T21:00:00Z"), {}).open, false);
+  assert.equal(usMarket(Date.parse("2026-12-05T16:00:00Z"), {}).reason, "weekend");
+  assert.equal(usMarket(Date.parse("2026-12-25T16:00:00Z"), {}).reason, "US market holiday");
+  assert.equal(usMarket(Date.parse("2026-12-24T18:30:00Z"), {}).open, false, "13:00 early close");
+  assert.equal(usMarket(Date.parse("2027-03-15T13:30:00Z"), {}).open, true, "EDT: 9:30 is 13:30 UTC");
+  assert.equal(usMarket(Date.parse("2026-12-08T16:00:00Z"), { TRADING_MARKET_HOLIDAYS: "2026-12-08" }).open, false);
+  assert.equal(isTokenizedStock({ address: "0xb2000000000000000000002d0ba3164cc74f58b7" }), true);
+  assert.equal(isTokenizedStock({ address: A, coingeckoId: "micron-coinbase-tokenized-stock" }), true);
+  assert.equal(isTokenizedStock({ address: A, coingeckoId: "doppler-finance" }), false);
+  // A tokenized stock in the trending list is dropped while the market is closed.
+  const fc = filterPools(parseTrending(trendingJson, NOW), settings({}).filters, { marketOpen: false, isStock: (t) => t.address === A });
+  assert.equal(fc.counts.market_closed, 2);
+  assert.equal(fc.passed.length, 0);
 });
 
 test("exit review: a paper position at +25% is sold from the quote and leaves the book", async () => {
@@ -359,6 +395,7 @@ test("select cycle (dry run): trending → filters → sellability → token inf
 
 
 import { parseStocks, filterStocks, stocksTarget, STOCK_TOKENS } from "../trading/stocks";
+import { usMarket, isTokenizedStock } from "../trading/market";
 import { setKyberPacingForTest } from "../trading/kyber";
 setKyberPacingForTest(0);
 import { exitReview as exitReview2 } from "../trading/select";
@@ -446,6 +483,7 @@ test("select cycle (dry run): a tokenized stock Uniswap cannot route is checked,
     return new Response("{}", { status: 404 });
   }) as typeof fetch;
   let prompt = "";
+  setSelectDepsForTest({ market: () => ({ open: true, reason: "US market open (test)", nyDate: "2026-12-07" }) });
   setSelectDepsForTest({ claude: () => ({ beta: { messages: { parse: async (p: any) => { prompt = p.messages[0].content; const parsed = { action: "buy", token: m.address, amount_usd: 2, reason: "r", used_data: ["stocks"], unused_data: [] }; return { model: p.model, stop_reason: "end_turn", usage: { input_tokens: 3000, output_tokens: 300 }, content: [], parsed_output: parsed }; } } } }) as any });
   try {
     const r = (await selectCycle({}))!;
@@ -464,7 +502,17 @@ test("select cycle (dry run): a tokenized stock Uniswap cannot route is checked,
     await exitReview2(Date.now());
     assert.ok(seen.slice(before).some((u) => u.includes("/routes?") && u.includes(`tokenIn=${m.address}`)));
     assert.equal((await positions(true))[0].last!.valueUsd, 1.998);
+    assert.equal(r.position!.stock, true);
+
+    // With the market closed, the stocks are not considered: no stock data is bought.
+    state.resetMemoryState();
+    setSelectDepsForTest({ market: () => ({ open: false, reason: "weekend", nyDate: "2026-12-12" }) });
+    const shut = (await selectCycle({}))!;
+    assert.equal(shut.stocks, undefined);
+    assert.ok(!shut.research.bought.some((b) => b.key === "stocks"));
+    assert.ok(shut.notes.some((n) => /stocks not considered: weekend/.test(n)));
   } finally {
+    setSelectDepsForTest({ market: (ms: number) => usMarket(ms) });
     globalThis.fetch = real;
     delete process.env.ANTHROPIC_API_KEY;
     delete process.env.TRADING_STOCK_TOKENS;

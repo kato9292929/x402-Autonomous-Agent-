@@ -37,6 +37,12 @@
  *   TRADING_TOKEN_SLIPPAGE_PCT 1
  *   TRADING_TAKE_PROFIT_PCT    20      TRADING_STOP_LOSS_PCT       10
  *   TRADING_MAX_HOLD_H         48
+ *   Tokenized stocks (base.org/stocks and any Coinbase Tokenized Stock in the
+ *   trending list) are bought only while the US market is open, and exit on
+ *   their own rules; while the market is closed only the stop loss applies:
+ *   TRADING_STOCK_TAKE_PROFIT_PCT 5   TRADING_STOCK_STOP_LOSS_PCT 3
+ *   TRADING_STOCK_MAX_HOLD_DAYS   5   (US trading days)
+ *   TRADING_MARKET_HOLIDAYS       extra closed dates, YYYY-MM-DD comma-separated
  *   TRADING_TRIGGER_TOKEN      Bearer token of POST /api/trading/trigger
  *   UNISWAP_API_KEY, ANTHROPIC_API_KEY
  *   CIRCLE_EVM_WALLET_ID / CIRCLE_EVM_WALLET_ADDRESS   the one wallet (x402 and swaps)
@@ -108,6 +114,10 @@ export interface Settings {
   takeProfitPct: number;
   stopLossPct: number;
   maxHoldMs: number;
+  stockTakeProfitPct: number;
+  stockStopLossPct: number;
+  /** US trading days. */
+  stockMaxHoldDays: number;
 }
 
 const num = (v: string | undefined, fallback: number, min = 0) => {
@@ -166,6 +176,9 @@ export function settings(env: Env = process.env): Settings {
     takeProfitPct: num(env.TRADING_TAKE_PROFIT_PCT, 20),
     stopLossPct: num(env.TRADING_STOP_LOSS_PCT, 10),
     maxHoldMs: num(env.TRADING_MAX_HOLD_H, 48, 0.1) * 3_600_000,
+    stockTakeProfitPct: num(env.TRADING_STOCK_TAKE_PROFIT_PCT, 5),
+    stockStopLossPct: num(env.TRADING_STOCK_STOP_LOSS_PCT, 3),
+    stockMaxHoldDays: Math.max(1, Math.floor(num(env.TRADING_STOCK_MAX_HOLD_DAYS, 5, 1))),
   };
 }
 

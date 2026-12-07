@@ -57,13 +57,17 @@ export interface PickLimits {
   takeProfitPct: number;
   stopLossPct: number;
   maxHoldH: number;
+  /** Exit rules for tokenized stocks, and the US market now. */
+  stock?: { takeProfitPct: number; stopLossPct: number; maxHoldTradingDays: number };
+  usMarket?: string;
 }
 
 export const PICK_SYSTEM_PROMPT = [
   "You pick at most one token for an autonomous agent on Base to buy with USDC. Candidates come from two sources: tokens trending on CoinGecko in the last hour, and tokenized US stocks on Base (Coinbase Tokenized Stock, base.org/stocks).",
   "Trending candidates have passed code filters (liquidity, 24h volume, pool age, no community suspicious reports, quote token USDC or WETH); stock candidates have passed the liquidity and 24h volume floors. All have a round-trip quote showing they can be sold back.",
   "You get, unedited, each trending candidate's trending-pool entry and the token info bought for it, the stock market data bought for the stocks, each candidate's round-trip quote, the limits and the open positions. A tokenized stock follows its share price; the US market may be closed.",
-  "The code sells every position by fixed rules you do not control: take profit, stop loss, or the maximum holding time (given in the limits). Choose a token whose move over that horizon the data supports.",
+  "The code sells every position by fixed rules you do not control: take profit, stop loss, or the maximum holding time (given in the limits; tokenized stocks have their own, tighter rules). Choose a token whose move over that horizon the data supports.",
+  "Tokenized stocks are offered only while the US market is open.",
   "Choosing nothing is a normal outcome. Choose none when the data does not support a buy.",
   "The amount is in USD and must not exceed the per-buy cap, the room left under the total held, or the USDC available. Anything over a cap is not bought. Use 0 for none.",
   "In used_data list the keys of the data your decision rests on; in unused_data list every other key you were given, with why you did not use it.",
@@ -93,6 +97,10 @@ export function buildPickPrompt(
       tokens_held: limits.heldCount,
       usdc_available: limits.usdcAvailable === null ? "unknown" : Number(limits.usdcAvailable.toFixed(2)),
       exit_rules: { take_profit_pct: limits.takeProfitPct, stop_loss_pct: -limits.stopLossPct, max_hold_hours: limits.maxHoldH },
+      ...(limits.stock
+        ? { exit_rules_tokenized_stocks: { take_profit_pct: limits.stock.takeProfitPct, stop_loss_pct: -limits.stock.stopLossPct, max_hold_us_trading_days: limits.stock.maxHoldTradingDays, while_us_market_closed: "stop loss only" } }
+        : {}),
+      ...(limits.usMarket ? { us_market: limits.usMarket } : {}),
     }),
     "## Open positions",
     JSON.stringify(positions),

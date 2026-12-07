@@ -30,6 +30,7 @@ import { coingeckoBase, filterPools, parseTrending, sellability, tokenInfoTarget
 import { pick, dataKey, type Candidate, type PickDecision } from "./pick";
 import { asCandidatePool, filterStocks, parseStocks, stocksTarget, type StockFilter, type StockRead } from "./stocks";
 import { firstQuote, orderFrom, swapVia, type Venue } from "./venue";
+import { isTokenizedStock, tradingDaysBetween, usMarket, type MarketState } from "./market";
 import { toUnits, type SwapDeps, type SwapRecord } from "./swap";
 import { erc20Balance, poolPriceUsd } from "./chain";
 import { creds, curated, keepLlm, usdcBalance, wallet, x402Client, KEEP_S } from "./agent";
@@ -50,6 +51,8 @@ export interface Position {
   /** The trending pool it was picked from ("" for a tokenized stock). */
   pool: string;
   source?: "trending" | "stocks";
+  /** A tokenized stock (exits on the stock rules, by US trading days). */
+  stock?: boolean;
   /** Where it was bought, and where it is quoted and sold first. */
   venue?: Venue;
   dryRun: boolean;
@@ -86,6 +89,8 @@ export interface SelectRun {
   candidates: Array<{ token: string; symbol: string | null; rank: number; info: string; source?: "trending" | "stocks"; venue?: Venue | null }>;
   /** Tokenized stocks read this cycle (base.org/stocks). */
   stocks?: { seen: StockRead[]; passed: number; dropped: StockFilter["dropped"] } | null;
+  /** The US market when the cycle ran (stocks are bought only while it is open). */
+  market?: MarketState;
   decision: Omit<PickDecision, "llm"> & { llm: Awaited<ReturnType<typeof keepLlm>> };
   plan: { token: string; symbol: string | null; usd: number; refused: string | null; forced: boolean } | null;
   wallets: { x402: string | null; swap: string | null };
@@ -172,6 +177,7 @@ const outside = {
   research,
   x402Client,
   claude: (apiKey: string): Pick<Anthropic, "beta"> => new Anthropic({ apiKey }),
+  market: (ms: number): MarketState => usMarket(ms),
 };
 export function setSelectDepsForTest(d: Partial<typeof outside>): void {
   Object.assign(outside, d);
@@ -276,6 +282,8 @@ async function runSelect(opts: SelectOptions): Promise<SelectRun> {
     return res;
   };
   const blockedNow = new Set(Object.keys(await blocked()));
+  const market = outside.market(at.getTime());
+  r.market = market;
   const heldSet = new Set(held.map((p) => p.token));
   const uniKey = env().UNISWAP_API_KEY ?? null;
   const sellOpts = { testUsd: cfg.filters.sellTestUsd, maxLossPct: cfg.filters.maxRoundTripLossPct, slippagePct: cfg.tokenSlippagePct, wallet: w?.address ?? "", uniswapKey: uniKey };
@@ -289,7 +297,7 @@ async function runSelect(opts: SelectOptions): Promise<SelectRun> {
   } else {
     const pools = parseTrending(trending.json, at);
     r.trending = pools.map((p) => ({ rank: p.rank, pool: p.address, name: p.name, dex: p.dex, token: p.base.address, symbol: p.base.symbol, quote: p.quote.symbol, reserveUsd: p.reserveUsd, volume24hUsd: p.volume24hUsd, ageH: p.ageH === null ? null : Math.round(p.ageH * 10) / 10, susReports: p.susReports, h1Pct: p.priceChangePct.h1 ?? null, h24Pct: p.priceChangePct.h24 ?? null }));
-    const f = filterPools(pools, cfg.filters, { held: heldSet, blocked: blockedNow });
+    const f = filterPools(pools, cfg.filters, { held: heldSet, blocked: blockedNow, marketOpen: market.open, isStock: (t) => isTokenizedStock(t, cfg.stockTokens) });
     r.filters = { passed: f.passed.length, counts: f.counts, dropped: f.dropped };
     if (!f.passed.length) r.notes.push(`none of ${pools.length} trending pools passed the filters`);
     else if (!w) r.notes.push("wallet not configured: sellability not checked");
@@ -319,7 +327,8 @@ async function runSelect(opts: SelectOptions): Promise<SelectRun> {
 
   // 4b. Tokenized stocks: one call for all of them → liquidity and volume floors → sellability.
   let stocksData: Bought | null = null;
-  if (cfg.stockTokens.length) {
+  if (cfg.stockTokens.length && !market.open) r.notes.push(`stocks not considered: ${market.reason}`);
+  if (cfg.stockTokens.length && market.open) {
     const st = await buy([{ key: "stocks", target: stocksTarget(base, cfg.stockTokens.map((t) => t.address)) }]);
     const b = st.bought[0];
     if (!b || b.record.verdict !== "as_described" || !b.json) {
@@ -357,7 +366,7 @@ async function runSelect(opts: SelectOptions): Promise<SelectRun> {
   } else {
     d = await pick(
       cands,
-      { buyMaxUsd: buyMax, heldMaxUsd: cfg.heldMaxUsd, heldCostUsd: heldCost, maxTokens: cfg.maxTokens, heldCount: held.length, usdcAvailable: usdcAvail, takeProfitPct: cfg.takeProfitPct, stopLossPct: cfg.stopLossPct, maxHoldH: cfg.maxHoldMs / 3_600_000 },
+      { buyMaxUsd: buyMax, heldMaxUsd: cfg.heldMaxUsd, heldCostUsd: heldCost, maxTokens: cfg.maxTokens, heldCount: held.length, usdcAvailable: usdcAvail, takeProfitPct: cfg.takeProfitPct, stopLossPct: cfg.stopLossPct, maxHoldH: cfg.maxHoldMs / 3_600_000, stock: { takeProfitPct: cfg.stockTakeProfitPct, stopLossPct: cfg.stockStopLossPct, maxHoldTradingDays: cfg.stockMaxHoldDays }, usMarket: market.reason },
       held.map((p) => ({ token: p.token, symbol: p.symbol, costUsd: p.costUsd, valueUsd: p.last?.valueUsd ?? null, openedAt: p.openedAt })),
       { client: outside.claude(env().ANTHROPIC_API_KEY!), model: cfg.llmModel, effort: cfg.llmEffort },
       stocksData
@@ -412,6 +421,7 @@ async function runSelect(opts: SelectOptions): Promise<SelectRun> {
     decimals: c.pool.base.decimals,
     pool: c.pool.address,
     source: c.source ?? "trending",
+    stock: c.source === "stocks" || isTokenizedStock(c.pool.base, cfg.stockTokens),
     venue,
     dryRun,
     amount: got,
@@ -456,8 +466,25 @@ function summarize(b: Bought): EventRun["research"]["bought"][number] {
   };
 }
 
-/** The rule a position meets now, if any. */
-export function exitRule(p: Pick<Position, "openedAt">, pnlPct: number | null, cfg: Pick<Settings, "takeProfitPct" | "stopLossPct" | "maxHoldMs">, nowMs: number): ExitReason | null {
+/**
+ * The rule a position meets now, if any.
+ * A tokenized stock: +stockTakeProfit / −stockStopLoss / stockMaxHoldDays US
+ * trading days; while the US market is closed only the stop loss applies.
+ */
+export function exitRule(
+  p: Pick<Position, "openedAt" | "stock">,
+  pnlPct: number | null,
+  cfg: Pick<Settings, "takeProfitPct" | "stopLossPct" | "maxHoldMs" | "stockTakeProfitPct" | "stockStopLossPct" | "stockMaxHoldDays">,
+  nowMs: number,
+  market: Pick<MarketState, "open"> = usMarket(nowMs)
+): ExitReason | null {
+  if (p.stock) {
+    if (pnlPct !== null && pnlPct <= -cfg.stockStopLossPct) return "stop_loss";
+    if (!market.open) return null;
+    if (pnlPct !== null && pnlPct >= cfg.stockTakeProfitPct) return "take_profit";
+    if (tradingDaysBetween(Date.parse(p.openedAt), nowMs) >= cfg.stockMaxHoldDays) return "expiry";
+    return null;
+  }
   if (pnlPct !== null && pnlPct >= cfg.takeProfitPct) return "take_profit";
   if (pnlPct !== null && pnlPct <= -cfg.stopLossPct) return "stop_loss";
   if (nowMs - Date.parse(p.openedAt) >= cfg.maxHoldMs) return "expiry";
@@ -486,7 +513,7 @@ export async function exitReview(nowMs = Date.now()): Promise<ExitRun[]> {
         const pnlPct = valueUsd === null ? null : Math.round((valueUsd / p.costUsd - 1) * 10_000) / 100;
         p.last = { at: new Date(nowMs).toISOString(), valueUsd, pnlPct, error };
         await state.hashSet(posKey(dryRun), p.token, p);
-        const rule = exitRule(p, pnlPct, cfg, nowMs);
+        const rule = exitRule(p, pnlPct, cfg, nowMs, outside.market(nowMs));
         if (!rule) continue;
         if (p.sellFailedAt && nowMs - Date.parse(p.sellFailedAt) < SELL_RETRY_MS) continue;
         const x = await exitPosition(p.token, rule, { dryRun, valueUsd, pnlPct });
@@ -598,6 +625,8 @@ export async function selectStatus() {
     venues: ["uniswap", "kyber"],
     caps: { buyMaxUsd: cfg.buyMaxUsd, heldMaxUsd: cfg.heldMaxUsd, maxTokens: cfg.maxTokens, dataPerSelectUsd: cfg.dataPerSelectUsd, dataDailyUsd: cfg.dataDailyUsd, reserveUsdc: cfg.reserveUsdc, slippagePct: cfg.tokenSlippagePct },
     exits: { takeProfitPct: cfg.takeProfitPct, stopLossPct: cfg.stopLossPct, maxHoldH: cfg.maxHoldMs / 3_600_000 },
+    stockExits: { takeProfitPct: cfg.stockTakeProfitPct, stopLossPct: cfg.stockStopLossPct, maxHoldTradingDays: cfg.stockMaxHoldDays, onlyStopLossWhileClosed: true },
+    usMarket: usMarket(),
     positions: { live: await positions(false), paper: await positions(true) },
     blocked: await blocked(),
   };
