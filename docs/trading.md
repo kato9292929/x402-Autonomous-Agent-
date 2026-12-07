@@ -2,12 +2,15 @@
 
 AA's trading part runs inside the Railway server, next to the 06:00 run. Since 2026-12-06 (V2) it chooses what to trade from CoinGecko's Base trending pools:
 
-1. **Every hour** (`TRADING_SELECT_EVERY_MIN`) it buys the trending list over x402, filters it in code, checks each token can be sold back, and buys token info for the top three.
-2. **Claude** reads that data and picks one token to buy, or none.
-3. It **buys** with USDC on Uniswap, within caps the code enforces.
-4. **Every 5 minutes** (`TRADING_EXIT_EVERY_MIN`) each position is quoted back to USDC on Uniswap. The code, not Claude, sells it at +20% (take profit), −10% (stop loss) or after 48 hours (expiry).
+1. **Every 3 hours** (`TRADING_SELECT_EVERY_MIN`, 180) it buys the trending list over x402, filters it in code, checks each token can be sold back, and buys token info for the top three.
+2. While the US market is open, the same cycle buys the market data of the **tokenized US stocks on Base** (base.org/stocks, 10 tokens) in one call, and checks those the same way.
+3. **Claude** reads that data and picks one token to buy, or none.
+4. It **buys** with USDC on Uniswap, or through **KyberSwap** when Uniswap has no route, within caps the code enforces.
+5. **Every 5 minutes** (`TRADING_EXIT_EVERY_MIN`) each position is quoted back to USDC where it was bought. The code, not Claude, sells it at +20% (take profit), −10% (stop loss) or after 48 hours (expiry); a tokenized stock at +5%, −3% or after 5 US trading days, with only the stop loss while the US market is closed.
 
-The code is in `src/trading/` (`select.ts`, `trending.ts`, `pick.ts`); state is kept in Upstash (`src/trading/state.ts`).
+AA is an internal test: the company's own money, the company as the buyer. Trades in tokenized US stocks stay on chain and show on aa.x402jp.com, like every other trade; anything published about it starts from that.
+
+The code is in `src/trading/` (`select.ts`, `trending.ts`, `stocks.ts`, `venue.ts`, `kyber.ts`, `pick.ts`); state is kept in Upstash (`src/trading/state.ts`).
 
 **V1 is kept but off.** V1 (2026-12-05) woke on a large swap in the USDC/WETH pool and traded USDC ⇄ WETH (`agent.ts`, `watch.ts`). It runs only with `TRADING_WATCH=true`. Its records stay in `event_runs`, and its P&L is still added to the same total.
 
@@ -28,13 +31,18 @@ The code is in `src/trading/` (`select.ts`, `trending.ts`, `pick.ts`); state is 
 - community suspicious reports = 0, counted per token: a report on any pool of the token drops all its pools (missing community data counts as a fail);
 - not a token that already passed in a higher-ranked pool, not already held, not blocked.
 
-**Can it be sold back.** For each survivor in trending order, until three pass:
-- a Uniswap `/quote` buys it for $5 (`TRADING_SELL_TEST_USD`), then another sells what that buys back to USDC;
-- the round trip may lose at most 3%;
-- both quotes must be CLASSIC routing;
-- the route may report no transfer fee (`buyFeeBps` / `sellFeeBps`).
+**Tokenized stocks** (`src/trading/stocks.ts`, `TRADING_STOCK_TOKENS`; `none` leaves them out).
+- One call for all ten: `GET /api/v3/x402/onchain/simple/networks/base/token_price/{addresses}?include_market_cap=true&include_24hr_vol=true&include_24hr_price_change=true&include_total_reserve_in_usd=true` ($0.005), built from Seller Probe's CoinGecko request like the trending list. (`tokens/multi` is not offered over x402.)
+- The same liquidity and 24h volume floors; pool age and community reports do not apply (the answer has no pool, and the issuer is known). Held, blocked and already-trending tokens are left out.
+- Every stock that passes goes to the sellability check; no token info is bought for them.
+- **Only while the US market is open** (Mon–Fri 9:30–16:00 America/New_York, NYSE holidays and 13:00 early closes excepted; `src/trading/market.ts`, calendar for 2026–2027, `TRADING_MARKET_HOLIDAYS` adds dates). Outside those hours the share price does not move but the DEX price does, so a new stock buy waits for the open: the stock data is not bought, and a tokenized stock in the trending list (a Coinbase Tokenized Stock by its CoinGecko id or address) is dropped as `market_closed`.
 
-Nothing is signed or sent for this check.
+**Can it be sold back** (`trending.ts`, `venue.ts`). For each trending survivor in order until three pass, and for each stock that passed its floors:
+- a quote buys it for $5 (`TRADING_SELL_TEST_USD`), then another sells what that buys back to USDC, both on the same venue;
+- Uniswap's Trading API first (CLASSIC routing, Uniswap pools only); if it has no route or the round trip fails there, KyberSwap's aggregator (no API key; it routes across Base DEXes, Aerodrome included);
+- the round trip may lose at most 3%, and the route may report no transfer fee (`buyFeeBps` / `sellFeeBps`, Uniswap only).
+
+Nothing is signed or sent for this check. The venue that passed is recorded, and the buy, the exit quotes and the sell use it (the sell falls back to the other venue when it has no route).
 
 **Decision (Claude).**
 - Claude gets, unedited: each candidate's trending entry, its round-trip quote and its token info.
@@ -45,7 +53,9 @@ Nothing is signed or sent for this check.
 - No call is made when no candidate is left.
 
 **Buy.**
-- USDC → token, through the same Uniswap flow as V1: `check_approval` → `/quote` → Permit2 signature → `/swap` → Circle contract execution.
+- USDC → token on the recorded venue.
+  - Uniswap, the same flow as V1: `check_approval` → `/quote` → Permit2 signature → `/swap` → Circle contract execution.
+  - KyberSwap (`kyber.ts`): `GET /routes` → an ERC-20 `approve` of the exact amount to its router when the allowance is short (Circle contract execution) → `POST /route/build` with gas estimation (a simulation) → the router calldata unchanged as a Circle contract execution. A dry run builds without estimation, since nothing is approved yet.
 - Slippage is `TRADING_TOKEN_SLIPPAGE_PCT` (1%).
 - **Transfer-fee check after the buy.** The quotes do not always show a transfer fee. When the wallet receives clearly less than quoted (below the quote less slippage and 0.5%), the token is blocked and sold at once (reason `transfer_fee`).
 
@@ -59,8 +69,9 @@ Nothing is signed or sent for this check.
 When there is no room (3 tokens held, or $20 at cost), the cycle buys no data at all.
 
 **Exit (code, every 5 minutes).**
-- Each position is quoted back to USDC.
+- Each position is quoted back to USDC on its venue (the other if that has no route).
 - It is sold at ≥ +20% (`TRADING_TAKE_PROFIT_PCT`), ≤ −10% (`TRADING_STOP_LOSS_PCT`) or after 48h (`TRADING_MAX_HOLD_H`).
+- **Tokenized stocks have their own rules:** +5% (`TRADING_STOCK_TAKE_PROFIT_PCT`), −3% (`TRADING_STOCK_STOP_LOSS_PCT`), or after 5 US trading days (`TRADING_STOCK_MAX_HOLD_DAYS`). While the US market is closed only the stop loss applies.
 - A failed sell is tried again after 30 minutes.
 - A manual sell is `POST /api/trading/sell`.
 
@@ -161,7 +172,8 @@ net = trade P&L (realized + unrealized) − x402 data − gas − Claude
 
 **Optional, with defaults:**
 - `TRADING_DRY_RUN=true`
-- V2: `TRADING_SELECT=true`, `TRADING_SELECT_EVERY_MIN=60`, `TRADING_EXIT_EVERY_MIN=5`
+- V2: `TRADING_SELECT=true`, `TRADING_SELECT_EVERY_MIN=180`, `TRADING_EXIT_EVERY_MIN=5`
+- V2 stocks: `TRADING_STOCK_TOKENS` (the 10 base.org/stocks addresses; `none` to leave them out), `TRADING_STOCK_TAKE_PROFIT_PCT=5`, `TRADING_STOCK_STOP_LOSS_PCT=3`, `TRADING_STOCK_MAX_HOLD_DAYS=5`, `TRADING_MARKET_HOLIDAYS`
 - V2 filters: `TRADING_MIN_RESERVE_USD=100000`, `TRADING_MIN_VOLUME_24H_USD=50000`, `TRADING_MIN_POOL_AGE_H=24`, `TRADING_MAX_SUS_REPORTS=0`, `TRADING_SELL_TEST_USD=5`, `TRADING_MAX_ROUND_TRIP_LOSS_PCT=3`, `TRADING_TOKEN_INFO_TOP=3`
 - V2 caps and exits: `TRADING_BUY_MAX_USD=5`, `TRADING_HELD_MAX_USD=20`, `TRADING_MAX_TOKENS=3`, `TRADING_DATA_PER_SELECT_USD=0.05`, `TRADING_TOKEN_SLIPPAGE_PCT=1`, `TRADING_TAKE_PROFIT_PCT=20`, `TRADING_STOP_LOSS_PCT=10`, `TRADING_MAX_HOLD_H=48`
 - V1: `TRADING_WATCH=false` (`true` turns the minute watch back on)
@@ -171,4 +183,4 @@ net = trade P&L (realized + unrealized) − x402 data − gas − Claude
 - `TRADING_SWAP_MAX_USD=5`, `TRADING_SWAP_DAILY_MAX_USD=20`, `TRADING_SLIPPAGE_PCT=0.5`
 - `TRADING_QUOTE_MAX_AGE_SEC=30`, `TRADING_REVIEW_AFTER_SEC=3600`
 - `TRADING_RESERVE_USDC=10`
-- `TRADING_LLM_MODEL=claude-opus-5-5`, `TRADING_LLM_EFFORT=high`
+- `TRADING_LLM_MODEL=claude-opus-5-5`, `TRADING_LLM_EFFORT=medium`

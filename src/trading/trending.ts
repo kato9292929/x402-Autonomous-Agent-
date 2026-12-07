@@ -8,15 +8,16 @@
  *   2. The pools are filtered in code (filterPools): Base, quote USDC or WETH,
  *      liquidity, 24h volume, pool age, community "suspicious" reports.
  *   3. Each survivor, in trending order, is checked for being sellable
- *      (sellability): a Uniswap quote buying it for $5, then a quote selling
- *      what that buys back to USDC; the round trip may lose at most 3%, the
- *      routing must be CLASSIC and the route may report no transfer fee.
+ *      (sellability): a quote buying it for $5, then a quote selling what that
+ *      buys back to USDC, on Uniswap first and on KyberSwap when Uniswap has no
+ *      route; the round trip may lose at most 3% and the route may report no
+ *      transfer fee.
  */
 import type { CatalogEntry, CuratedItem, Target } from "../spbuy/select";
 import { selectTargets } from "../spbuy/select";
 import { USDC, WETH, type Settings } from "./config";
-import * as uni from "./uniswap";
 import { toUnits } from "./swap";
+import { quoteOut, VENUES, type QuoteOut, type Venue } from "./venue";
 
 const COINGECKO = "pro-api.coingecko.com";
 const ONCHAIN_TOKEN = /\/onchain\/networks\/[^/]+\/tokens\/0x[0-9a-f]{40}$/i;
@@ -81,6 +82,7 @@ export interface TokenRef {
   symbol: string | null;
   name: string | null;
   decimals: number | null;
+  coingeckoId?: string | null;
 }
 
 export interface TrendingPool {
@@ -126,7 +128,7 @@ export function parseTrending(json: unknown, now: Date = new Date()): TrendingPo
   const token = (rel: any): TokenRef => {
     const id = String(rel?.data?.id ?? "").toLowerCase();
     const a = inc.get(id)?.attributes ?? {};
-    return { address: String(a.address ?? idAddr(id).address).toLowerCase(), symbol: a.symbol ?? null, name: a.name ?? null, decimals: num(a.decimals) };
+    return { address: String(a.address ?? idAddr(id).address).toLowerCase(), symbol: a.symbol ?? null, name: a.name ?? null, decimals: num(a.decimals), coingeckoId: a.coingecko_coin_id ?? null };
   };
   return j.data.map((p: any, i: number) => {
     const a = p?.attributes ?? {};
@@ -171,6 +173,7 @@ export const FILTERS = [
   "duplicate_token",
   "already_held",
   "blocked",
+  "market_closed",
 ] as const;
 export type FilterName = (typeof FILTERS)[number];
 
@@ -192,7 +195,7 @@ const QUOTES = new Set([USDC.toLowerCase(), WETH.toLowerCase()]);
 export function filterPools(
   pools: TrendingPool[],
   f: Settings["filters"],
-  o: { held?: Set<string>; blocked?: Set<string> } = {}
+  o: { held?: Set<string>; blocked?: Set<string>; marketOpen?: boolean; isStock?: (t: TokenRef) => boolean } = {}
 ): FilterResult {
   const counts = Object.fromEntries(FILTERS.map((k) => [k, 0])) as Record<FilterName, number>;
   const res: FilterResult = { passed: [], dropped: [], counts };
@@ -220,6 +223,8 @@ export function filterPools(
     if (passedTokens.has(t)) fail("duplicate_token", "token already passed in a higher-ranked pool");
     if (o.held?.has(t)) fail("already_held", "already held");
     if (o.blocked?.has(t)) fail("blocked", "blocked after a failed check");
+    // A tokenized stock is bought only while the US market is open.
+    if (o.marketOpen === false && o.isStock?.(p.base)) fail("market_closed", "tokenized stock: the US market is closed");
     if (!why.length) passedTokens.add(t);
     if (why.length) res.dropped.push({ rank: p.rank, pool: p.address, token: t, symbol: p.base.symbol, reasons: why, detail });
     else res.passed.push(p);
@@ -231,6 +236,8 @@ export interface Sellability {
   token: string;
   symbol: string | null;
   ok: boolean;
+  /** The venue whose round trip passed (or the last one tried). */
+  venue: Venue | null;
   testUsd: number;
   /** Raw token amount the $testUsd buy quote gives, and the USDC the sell quote gives back. */
   tokenOut: string | null;
@@ -240,21 +247,41 @@ export interface Sellability {
   route: { buy: string | null; sell: string | null };
   transferFeeBps: { buy: number; sell: number } | null;
   reason: string;
+  /** Venues tried before the one recorded, and why they did not pass. */
+  tried: Array<{ venue: Venue; reason: string }>;
 }
 
 /**
  * A round trip in quotes: buy `testUsd` of the token with USDC, sell what that
- * buys back. Nothing is signed or sent. Fails on: no route, non-CLASSIC
- * routing, a transfer fee reported on the route, a loss above the limit.
+ * buys back. Nothing is signed or sent. Tried on Uniswap first, then KyberSwap
+ * (both legs on the same venue). A venue fails on: no route, non-CLASSIC
+ * routing (Uniswap), a transfer fee reported on the route, a loss above the limit.
  */
 export async function sellability(
   token: TokenRef,
-  o: { testUsd: number; maxLossPct: number; slippagePct: number; wallet: string; uniswapKey: string; fetchImpl?: typeof fetch }
+  o: { testUsd: number; maxLossPct: number; slippagePct: number; wallet: string; uniswapKey: string | null; venues?: Venue[]; fetchImpl?: typeof fetch }
+): Promise<Sellability> {
+  const tried: Array<{ venue: Venue; reason: string }> = [];
+  let last: Sellability | null = null;
+  for (const venue of o.venues ?? VENUES) {
+    const r = await roundTrip(venue, token, o);
+    if (r.ok) return { ...r, tried };
+    tried.push({ venue, reason: r.reason });
+    last = r;
+  }
+  return { ...(last as Sellability), tried: tried.slice(0, -1), reason: tried.map((t) => `${t.venue}: ${t.reason}`).join("; ") };
+}
+
+async function roundTrip(
+  venue: Venue,
+  token: TokenRef,
+  o: { testUsd: number; maxLossPct: number; slippagePct: number; wallet: string; uniswapKey: string | null; fetchImpl?: typeof fetch }
 ): Promise<Sellability> {
   const r: Sellability = {
     token: token.address,
     symbol: token.symbol,
     ok: false,
+    venue,
     testUsd: o.testUsd,
     tokenOut: null,
     usdcBack: null,
@@ -263,48 +290,32 @@ export async function sellability(
     route: { buy: null, sell: null },
     transferFeeBps: null,
     reason: "",
+    tried: [],
   };
-  const f = o.fetchImpl ?? fetch;
-  let buy: uni.QuoteResponse;
+  const base = { wallet: o.wallet, slippagePct: o.slippagePct, uniswapKey: o.uniswapKey, fetchImpl: o.fetchImpl };
+  let buy: QuoteOut;
   try {
-    buy = await uni.quote({ wallet: o.wallet, tokenIn: USDC, tokenOut: token.address, amount: toUnits(o.testUsd, 6).toString(), slippagePct: o.slippagePct }, o.uniswapKey, f);
+    buy = await quoteOut(venue, { ...base, tokenIn: USDC, tokenOut: token.address, amount: toUnits(o.testUsd, 6).toString() });
   } catch (err) {
     r.reason = `no buy quote: ${String(err instanceof Error ? err.message : err).slice(0, 200)}`;
     return r;
   }
   r.routing.buy = buy.routing;
-  r.route.buy = buy.quote?.routeString ?? null;
-  r.tokenOut = buy.quote?.output?.amount ?? null;
-  if (buy.routing !== "CLASSIC") {
-    r.reason = `buy routing ${buy.routing}, not CLASSIC`;
-    return r;
-  }
-  if (!r.tokenOut || BigInt(r.tokenOut) <= 0n) {
-    r.reason = "buy quote gives no tokens";
-    return r;
-  }
-  let sell: uni.QuoteResponse;
+  r.route.buy = buy.route;
+  r.tokenOut = buy.amountOut.toString();
+  let sell: QuoteOut;
   try {
-    sell = await uni.quote({ wallet: o.wallet, tokenIn: token.address, tokenOut: USDC, amount: r.tokenOut, slippagePct: o.slippagePct }, o.uniswapKey, f);
+    sell = await quoteOut(venue, { ...base, tokenIn: token.address, tokenOut: USDC, amount: r.tokenOut });
   } catch (err) {
     r.reason = `no sell quote: ${String(err instanceof Error ? err.message : err).slice(0, 200)}`;
     return r;
   }
   r.routing.sell = sell.routing;
-  r.route.sell = sell.quote?.routeString ?? null;
-  const fb = uni.transferFeeBps(buy.quote, token.address);
-  const fs = uni.transferFeeBps(sell.quote, token.address);
+  r.route.sell = sell.route;
+  const fb = buy.transferFeeBps;
+  const fs = sell.transferFeeBps;
   r.transferFeeBps = fb || fs ? { buy: Math.max(fb?.buy ?? 0, fs?.buy ?? 0), sell: Math.max(fb?.sell ?? 0, fs?.sell ?? 0) } : null;
-  if (sell.routing !== "CLASSIC") {
-    r.reason = `sell routing ${sell.routing}, not CLASSIC`;
-    return r;
-  }
-  const back = sell.quote?.output?.amount;
-  r.usdcBack = back ? Number(BigInt(back)) / 1e6 : null;
-  if (r.usdcBack === null) {
-    r.reason = "sell quote gives no USDC";
-    return r;
-  }
+  r.usdcBack = Number(sell.amountOut) / 1e6;
   r.lossPct = Math.round((1 - r.usdcBack / o.testUsd) * 10_000) / 100;
   if (r.transferFeeBps && (r.transferFeeBps.buy > 0 || r.transferFeeBps.sell > 0)) {
     r.reason = `transfer fee on the route (buy ${r.transferFeeBps.buy} bps, sell ${r.transferFeeBps.sell} bps)`;
@@ -315,6 +326,6 @@ export async function sellability(
     return r;
   }
   r.ok = true;
-  r.reason = `round trip loses ${r.lossPct}%`;
+  r.reason = `round trip loses ${r.lossPct}% on ${venue}`;
   return r;
 }

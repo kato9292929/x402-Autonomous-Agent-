@@ -761,17 +761,17 @@ function pnlBlock(total, v1, v2, label, headline) {
     </div>`;
 }
 
-const FILTER_LABEL = { network: 'not Base', quote_token: 'quote not USDC/WETH', token_is_usdc_or_weth: 'USDC/WETH itself', liquidity: 'liquidity', volume_24h: '24h volume', pool_age: 'pool age', suspicious_reports: 'suspicious reports', duplicate_token: 'duplicate', already_held: 'held', blocked: 'blocked' };
+const FILTER_LABEL = { market_closed: 'stock, US market closed', network: 'not Base', quote_token: 'quote not USDC/WETH', token_is_usdc_or_weth: 'USDC/WETH itself', liquidity: 'liquidity', volume_24h: '24h volume', pool_age: 'pool age', suspicious_reports: 'suspicious reports', duplicate_token: 'duplicate', already_held: 'held', blocked: 'blocked' };
 
 function positionRow(x) {
   const last = x.last || {};
   const ageH = (Date.now() - Date.parse(x.openedAt)) / 3_600_000;
   return row({
-    name: `<b>${esc(x.symbol || shortTx(x.token))}</b> held`,
+    name: `<b>${esc(x.symbol || shortTx(x.token))}</b> held${x.stock || x.source === 'stocks' ? ' · stock' : ''}`,
     badge: x.dryRun ? 'paper' : 'live', badgeOk: !x.dryRun,
     cost: last.pnlPct == null ? '—' : `${last.pnlPct >= 0 ? '+' : '−'}${Math.abs(last.pnlPct).toFixed(1)}%`,
     tx: `<a class="settle__tx" href="https://basescan.org/token/${x.token}" target="_blank" rel="noopener">token</a>`,
-    line: facts([`cost ${usdPlain(x.costUsd, 2)}`, `value ${usdPlain(last.valueUsd, 2)} (Uniswap quote${last.at ? `, ${new Date(last.at).toLocaleTimeString(LOCALE)}` : ''})`, `held ${ageH.toFixed(1)}h`, last.error ? `quote: ${last.error}` : null]),
+    line: facts([`cost ${usdPlain(x.costUsd, 2)}`, `value ${usdPlain(last.valueUsd, 2)} (${x.venue === 'kyber' ? 'KyberSwap' : 'Uniswap'} quote${last.at ? `, ${new Date(last.at).toLocaleTimeString(LOCALE)}` : ''})`, `held ${ageH.toFixed(1)}h`, last.error ? `quote: ${last.error}` : null]),
     bad: !!last.error,
   });
 }
@@ -783,18 +783,23 @@ function selectRow(r) {
   const sellOk = (r.sellability || []).filter((x) => x.ok).length;
   const data = (r.research?.spentUsd || 0) + (r.research?.pendingUsd || 0);
   const llm = d.llm;
-  const funnel = r.trending ? [`${r.trending.length} trending`, `${f ? f.passed : '—'} passed filters`, `${sellOk}/${(r.sellability || []).length} sellable`, `${r.candidates?.length ?? 0} to Claude`] : [];
+  const funnel = [
+    r.trending ? `${r.trending.length} trending, ${f ? f.passed : '—'} passed filters` : null,
+    r.stocks ? `${r.stocks.seen.length} stocks, ${r.stocks.passed} passed floors` : r.market && !r.market.open ? `stocks skipped: ${r.market.reason}` : null,
+    (r.sellability || []).length ? `${sellOk}/${(r.sellability || []).length} sellable` : null,
+    `${r.candidates?.length ?? 0} to Claude`,
+  ].filter(Boolean);
   const sw = r.swap;
   const swapTx = sw && sw.circle && sw.circle.txHash;
   const what = d.action === 'buy' ? `buy <b>${esc(d.symbol || '')}</b> $${d.sizeUsd}` : 'no buy';
   return row({
-    name: `${r.manual ? 'manual' : 'hourly'} select → ${what}${r.plan && r.plan.refused ? ` (not sent: ${esc(r.plan.refused)})` : ''}`,
+    name: `${r.manual ? 'manual' : 'scheduled'} select → ${what}${r.plan && r.plan.refused ? ` (not sent: ${esc(r.plan.refused)})` : ''}`,
     badge: r.dryRun ? 'dry run' : '', badgeOk: !r.dryRun,
     cost: usdPlain(data, 3),
     tx: swapTx ? txLink(swapTx, 'swap') : '',
     line: facts([new Date(r.at).toLocaleString(LOCALE), ...funnel, ...(drops ? drops.split(', ').map((x) => `− ${x}`) : []),
         llm ? `Claude · ${llm.modelServed || llm.modelRequested}${llm.fallback ? ' (fallback)' : ''}` : null,
-        sw && !sw.error && !swapTx ? `quoted ${(sw.quote && sw.quote.route) || ''}, not sent` : null]) +
+        sw && !sw.error && !swapTx ? `${sw.venue === 'kyber' ? 'KyberSwap' : 'Uniswap'} ${(sw.quote && sw.quote.route) || ''}, not sent` : null]) +
       `<div class="settle__note">${esc(String(d.action === 'buy' || d.llm ? d.reason || '' : (r.notes || []).slice(-1)[0] || d.reason || '').slice(0, 260))}</div>` +
       (sw && sw.error ? reason(`buy: ${sw.error}`) : ''),
     bad: !!(sw && sw.error) || !!(r.errors && r.errors.length),
@@ -879,13 +884,13 @@ async function loadTrading() {
     const parts = [];
     if (live.length || paperPos.length) parts.push(group('Held'), ...live.map(positionRow), ...paperPos.map(positionRow));
     if (allExits.length) parts.push(group('Sold'), ...allExits.slice(0, 15).map(exitRow));
-    if ((tk.selects || []).length) parts.push(group('Hourly selection'), ...tk.selects.slice(0, 24).map(selectRow));
+    if ((tk.selects || []).length) parts.push(group('Selection (every 3 hours)'), ...tk.selects.slice(0, 24).map(selectRow));
     if (runs.length) parts.push(group('V1: large swaps in the WETH pool'), ...runs.slice(0, 10).map(v1Row));
     if (!parts.length) {
       list.innerHTML = empty('No runs yet. It starts in dry-run mode (buys the data, asks Claude, quotes and signs, sends nothing).');
       return;
     }
-    list.innerHTML = parts.join('') + note('Net = trade P&amp;L (realized on sells; unrealized = each held token quoted back to USDC on Uniswap, refreshed every 5 minutes) − x402 data bought for these decisions (the 06:00 purchases from the same wallet are not counted) − gas (approvals, buys and sells) − Claude (tokens at the list price of the model that answered). Sells are made by code, not Claude: +20% take profit, −10% stop loss, or after 48 hours. Dry runs: paper fills from the quote, paper gas from its estimate; their data and Claude costs are real.');
+    list.innerHTML = parts.join('') + note('Net = trade P&amp;L (realized on sells; unrealized = each held token quoted back to USDC on Uniswap, refreshed every 5 minutes) − x402 data bought for these decisions (the 06:00 purchases from the same wallet are not counted) − gas (approvals, buys and sells) − Claude (tokens at the list price of the model that answered). Sells are made by code, not Claude: +20% take profit, −10% stop loss, or after 48 hours; tokenized stocks +5%, −3% or after 5 US trading days, and only the stop loss while the US market is closed (new stock buys wait for the open). Dry runs: paper fills from the quote, paper gas from its estimate; their data and Claude costs are real.');
   } catch (e) { list.innerHTML = empty(`Could not load (${e})`); }
 }
 loadTrading();

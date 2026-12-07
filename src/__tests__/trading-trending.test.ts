@@ -128,7 +128,7 @@ const uniFake = (o: { out?: string; back?: string; routing?: string; fee?: { sel
     return new Response(JSON.stringify({ routing: o.routing ?? "CLASSIC", quote: { output: { amount: isBuy ? o.out ?? "10000000000000000000" : o.back ?? "4900000" }, routeString: "v3", route }, permitData: null }), { status: 200 });
   }) as unknown as typeof fetch;
 
-const sellOpts = (f: typeof fetch) => ({ testUsd: 5, maxLossPct: 3, slippagePct: 1, wallet: "0xAE7C34B72D0f49605ee2448C5f0D0eCFB4fcfeC8", uniswapKey: "k", fetchImpl: f });
+const sellOpts = (f: typeof fetch) => ({ testUsd: 5, maxLossPct: 3, slippagePct: 1, wallet: "0xAE7C34B72D0f49605ee2448C5f0D0eCFB4fcfeC8", uniswapKey: "k", venues: ["uniswap" as const], fetchImpl: f });
 const ref = { address: A, symbol: "AAA", name: "AAA", decimals: 18 };
 
 test("sellability: a round trip in quotes; loss, routing, transfer fees and missing routes fail", async () => {
@@ -167,7 +167,7 @@ const cand = (): Candidate => {
   const p = parseTrending(trendingJson, NOW)[0];
   return {
     pool: p,
-    sell: { token: A, symbol: "AAA", ok: true, testUsd: 5, tokenOut: "1", usdcBack: 4.9, lossPct: 2, routing: { buy: "CLASSIC", sell: "CLASSIC" }, route: { buy: "v3", sell: "v3" }, transferFeeBps: null, reason: "" },
+    sell: { token: A, symbol: "AAA", ok: true, testUsd: 5, tokenOut: "1", usdcBack: 4.9, lossPct: 2, routing: { buy: "CLASSIC", sell: "CLASSIC" }, route: { buy: "v3", sell: "v3" }, transferFeeBps: null, reason: "", venue: "uniswap", tried: [] },
     info: { key: "token_info:AAA", record: { request: { method: "GET", url: "https://x/tokens/a" }, amount_usd: 0.005, verdict: "as_described" } as any, json: {}, body: '{"data":{"attributes":{"symbol":"AAA"}}}' },
   };
 };
@@ -196,7 +196,7 @@ test("pick: Claude reads each candidate's data unedited and picks one of them, o
 });
 
 test("exit rules: take profit, stop loss, expiry, in that order", () => {
-  const cfg = { takeProfitPct: 20, stopLossPct: 10, maxHoldMs: 48 * 3_600_000 };
+  const cfg = { takeProfitPct: 20, stopLossPct: 10, maxHoldMs: 48 * 3_600_000, stockTakeProfitPct: 5, stockStopLossPct: 3, stockMaxHoldDays: 5 };
   const p = { openedAt: "2026-12-06T00:00:00Z" };
   const t = Date.parse("2026-12-06T12:00:00Z");
   assert.equal(exitRule(p, 20, cfg, t), "take_profit");
@@ -204,6 +204,42 @@ test("exit rules: take profit, stop loss, expiry, in that order", () => {
   assert.equal(exitRule(p, 5, cfg, t), null);
   assert.equal(exitRule(p, null, cfg, t), null);
   assert.equal(exitRule(p, 5, cfg, Date.parse("2026-12-08T00:00:00Z")), "expiry");
+});
+
+test("exit rules for tokenized stocks: +5% / −3% / 5 US trading days; only the stop loss while the market is closed", () => {
+  const cfg = { takeProfitPct: 20, stopLossPct: 10, maxHoldMs: 48 * 3_600_000, stockTakeProfitPct: 5, stockStopLossPct: 3, stockMaxHoldDays: 5 };
+  const p = { openedAt: "2026-12-07T15:00:00Z", stock: true }; // Monday 10:00 ET
+  const open = { open: true };
+  const closed = { open: false };
+  const monLater = Date.parse("2026-12-07T18:00:00Z");
+  assert.equal(exitRule(p, 5, cfg, monLater, open), "take_profit");
+  assert.equal(exitRule(p, 4.9, cfg, monLater, open), null, "the token rules (+20%) do not apply");
+  assert.equal(exitRule(p, -3, cfg, monLater, open), "stop_loss");
+  assert.equal(exitRule(p, 12, cfg, monLater, closed), null, "no take profit while closed");
+  assert.equal(exitRule(p, -3.5, cfg, monLater, closed), "stop_loss", "the stop loss applies while closed");
+  // Five trading days after Monday 12-07 is Monday 12-14; Saturday 12-12 is only four.
+  assert.equal(exitRule(p, 0, cfg, Date.parse("2026-12-12T16:00:00Z"), closed), null);
+  assert.equal(exitRule(p, 0, cfg, Date.parse("2026-12-11T16:00:00Z"), open), null);
+  assert.equal(exitRule(p, 0, cfg, Date.parse("2026-12-14T15:00:00Z"), open), "expiry");
+  assert.equal(exitRule(p, 0, cfg, Date.parse("2026-12-14T15:00:00Z"), closed), null, "expiry waits for the open");
+});
+
+test("US market hours: weekdays 9:30–16:00 New York time, holidays and early closes, daylight saving", () => {
+  assert.equal(usMarket(Date.parse("2026-12-07T14:29:00Z"), {}).open, false);
+  assert.equal(usMarket(Date.parse("2026-12-07T14:30:00Z"), {}).open, true);
+  assert.equal(usMarket(Date.parse("2026-12-07T21:00:00Z"), {}).open, false);
+  assert.equal(usMarket(Date.parse("2026-12-05T16:00:00Z"), {}).reason, "weekend");
+  assert.equal(usMarket(Date.parse("2026-12-25T16:00:00Z"), {}).reason, "US market holiday");
+  assert.equal(usMarket(Date.parse("2026-12-24T18:30:00Z"), {}).open, false, "13:00 early close");
+  assert.equal(usMarket(Date.parse("2027-03-15T13:30:00Z"), {}).open, true, "EDT: 9:30 is 13:30 UTC");
+  assert.equal(usMarket(Date.parse("2026-12-08T16:00:00Z"), { TRADING_MARKET_HOLIDAYS: "2026-12-08" }).open, false);
+  assert.equal(isTokenizedStock({ address: "0xb2000000000000000000002d0ba3164cc74f58b7" }), true);
+  assert.equal(isTokenizedStock({ address: A, coingeckoId: "micron-coinbase-tokenized-stock" }), true);
+  assert.equal(isTokenizedStock({ address: A, coingeckoId: "doppler-finance" }), false);
+  // A tokenized stock in the trending list is dropped while the market is closed.
+  const fc = filterPools(parseTrending(trendingJson, NOW), settings({}).filters, { marketOpen: false, isStock: (t) => t.address === A });
+  assert.equal(fc.counts.market_closed, 2);
+  assert.equal(fc.passed.length, 0);
 });
 
 test("exit review: a paper position at +25% is sold from the quote and leaves the book", async () => {
@@ -269,7 +305,8 @@ test("TRADING_WATCH is off unless set to true; the select runs unless TRADING_SE
   assert.equal(s.buyMaxUsd, 5);
   assert.equal(s.heldMaxUsd, 20);
   assert.equal(s.maxTokens, 3);
-  assert.equal(s.selectEveryMs, 3_600_000);
+  assert.equal(s.selectEveryMs, 3 * 3_600_000);
+  assert.equal(s.llmEffort, "medium");
   assert.equal(s.exitEveryMs, 300_000);
 });
 
@@ -278,6 +315,7 @@ import { setTradingDepsForTest } from "../trading/agent";
 
 test("select cycle (dry run): trending → filters → sellability → token info → Claude → caps → quote; a paper position", async () => {
   state.resetMemoryState();
+  process.env.TRADING_STOCK_TOKENS = "none";
   process.env.ANTHROPIC_API_KEY = "test";
   delete process.env.TRADING_DRY_RUN;
   const cgItem = {
@@ -352,5 +390,131 @@ test("select cycle (dry run): trending → filters → sellability → token inf
   } finally {
     globalThis.fetch = real;
     delete process.env.ANTHROPIC_API_KEY;
+  }
+});
+
+
+import { parseStocks, filterStocks, stocksTarget, STOCK_TOKENS } from "../trading/stocks";
+import { usMarket, isTokenizedStock } from "../trading/market";
+import { setKyberPacingForTest } from "../trading/kyber";
+setKyberPacingForTest(0);
+import { exitReview as exitReview2 } from "../trading/select";
+
+/** KyberSwap stand-in: routes give `rate` token units per USDC unit (and back), build returns calldata. */
+const kyberFake = (rate: bigint, seen: string[]) => async (url: string, init: any) => {
+  seen.push(String(url));
+  if (String(url).includes("/routes?")) {
+    const q = new URL(String(url)).searchParams;
+    const amt = BigInt(q.get("amountIn")!);
+    const out = q.get("tokenIn")!.toLowerCase() === USDC.toLowerCase() ? amt * rate : (amt / rate) * 999n / 1000n;
+    return new Response(JSON.stringify({ code: 0, message: "ok", data: { routeSummary: { amountIn: String(amt), amountOut: String(out), gasUsd: "0.002", route: [[{ exchange: "aero-cl" }]] }, routerAddress: "0x6131B5fae19EA4f9D964eAc0408E4408b66337b5" } }));
+  }
+  if (String(url).includes("/route/build")) {
+    const b = JSON.parse(init.body);
+    return new Response(JSON.stringify({ code: 0, message: "ok", data: { amountIn: b.routeSummary.amountIn, amountOut: b.routeSummary.amountOut, gasUsd: "0.003", data: "0xe21fd0e9", routerAddress: "0x6131B5fae19EA4f9D964eAc0408E4408b66337b5", transactionValue: "0" } }));
+  }
+  return null;
+};
+
+test("sellability: when Uniswap has no route, the round trip is tried on KyberSwap", async () => {
+  const seen: string[] = [];
+  const k = kyberFake(100n, seen);
+  const f = (async (url: string, init: any) => (await k(url, init)) ?? new Response("no route", { status: 404 })) as unknown as typeof fetch;
+  const s = await sellability(ref, { ...sellOpts(f), venues: undefined });
+  assert.equal(s.ok, true);
+  assert.equal(s.venue, "kyber");
+  assert.equal(s.tried[0].venue, "uniswap");
+  assert.match(s.tried[0].reason, /no buy quote/);
+  assert.equal(s.lossPct, 0.1);
+  assert.equal(s.route.buy, "aero-cl");
+});
+
+test("stocks: one token_price call for all of them, parsed per token, liquidity and volume floors", () => {
+  const base = coingeckoBase([{ id: "cg", operator: "CoinGecko", operator_key: "k", host: "pro-api.coingecko.com", url: "https://pro-api.coingecko.com/api/v3/x402/onchain/networks/base/tokens/0x1", category: "data", reasons: { listed_in: ["known_company"] }, last: { ts: NOW.toISOString(), date: "x", category: "C3", v1_category: "as_described", network: "eip155:8453", amount: "5000", request: { method: "GET", url: "https://pro-api.coingecko.com/api/v3/x402/onchain/networks/base/tokens/0x0000000000000000000000000000000000000001", values: [] } } }], new Map(), NOW)!;
+  const t = stocksTarget(base, STOCK_TOKENS.slice(0, 2).map((x) => x.address));
+  assert.equal(t.request.url, `https://pro-api.coingecko.com/api/v3/x402/onchain/simple/networks/base/token_price/${STOCK_TOKENS[0].address},${STOCK_TOKENS[1].address}?include_market_cap=true&include_24hr_vol=true&include_24hr_price_change=true&include_total_reserve_in_usd=true`);
+  assert.equal(STOCK_TOKENS.length, 10);
+  const [m, t2] = STOCK_TOKENS;
+  const json = { data: { attributes: { token_prices: { [m.address.toUpperCase().replace("0X", "0x")]: "450.1" }, market_cap_usd: { [m.address]: "1300000" }, h24_volume_usd: { [m.address]: "3900000", [t2.address]: "20000" }, h24_price_change_percentage: { [m.address]: "-0.5" }, total_reserve_in_usd: { [m.address]: "297000", [t2.address]: "500000" } } } };
+  const reads = parseStocks(json, STOCK_TOKENS.slice(0, 2));
+  assert.equal(reads[0].priceUsd, 450.1);
+  assert.equal(reads[0].reserveUsd, 297000);
+  assert.equal(reads[1].priceUsd, null);
+  const f = filterStocks(reads, settings({}).filters, { held: new Set() });
+  assert.deepEqual(f.passed.map((x) => x.symbol), ["MSFTc"]);
+  assert.deepEqual(f.dropped[0].reasons, ["volume_24h"]);
+});
+
+test("select cycle (dry run): a tokenized stock Uniswap cannot route is checked, bought and exited through KyberSwap", async () => {
+  state.resetMemoryState();
+  process.env.ANTHROPIC_API_KEY = "test";
+  delete process.env.TRADING_DRY_RUN;
+  const [m] = STOCK_TOKENS;
+  process.env.TRADING_STOCK_TOKENS = m.address;
+  const cgItem = {
+    id: "cg", operator: "CoinGecko", operator_key: "payto:0x110c", host: "pro-api.coingecko.com",
+    url: "https://pro-api.coingecko.com/api/v3/x402/onchain/networks/base/tokens/0xc0634090f2fe6c6d75e61be2b949464abb498973",
+    category: "data", price_usd: 0.01, reasons: { listed_in: ["known_company"] },
+    last: { ts: new Date(Date.now() - 86_400_000).toISOString(), date: "x", category: "C3", v1_category: "as_described", network: "eip155:8453", amount: "5000", request: { method: "GET", url: "https://pro-api.coingecko.com/api/v3/x402/onchain/networks/base/tokens/0xc0634090f2fe6c6d75e61be2b949464abb498973?include=top_pools", values: [] } },
+  };
+  setTradingDepsForTest({ loadSources: async () => ({ items: [cgItem], generatedAt: null, catalog: new Map() }) as any, usdcBalance: async () => 15 });
+  const stocksJson = { data: { attributes: { token_prices: { [m.address]: "450" }, h24_volume_usd: { [m.address]: "3900000" }, total_reserve_in_usd: { [m.address]: "300000" } } } };
+  setSelectDepsForTest({
+    x402Client: () => ({}) as any,
+    research: async (list) => ({
+      bought: list.map(({ key, target }) => {
+        const json = key === "stocks" ? stocksJson : { data: [], included: [] };
+        return { key, json, body: JSON.stringify(json), record: { host: target.host, request: target.request, verdict: "as_described", verdict_reason: "ok", quoted_usd: 0.005, amount_usd: 0.005, tx: "0xpaid", network: "eip155:8453", checks: [] } as any };
+      }),
+      spentUsd: 0.005 * list.length,
+      pendingUsd: 0,
+      skipped: [],
+    }),
+  });
+  const seen: string[] = [];
+  const k = kyberFake(10n ** 2n, seen); // 1 USDC unit (1e-6) → 100 units (1e-6 of a 8-decimal token)
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init: any) => {
+    const kk = await k(url, init);
+    if (kk) return kk;
+    const body = init?.body ? JSON.parse(init.body) : {};
+    if (String(url).includes("trade-api.gateway.uniswap.org")) return new Response("no route", { status: 404 });
+    if (body.method === "eth_call") return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x" + (10n ** 12n).toString(16) }));
+    return new Response("{}", { status: 404 });
+  }) as typeof fetch;
+  let prompt = "";
+  setSelectDepsForTest({ market: () => ({ open: true, reason: "US market open (test)", nyDate: "2026-12-07" }) });
+  setSelectDepsForTest({ claude: () => ({ beta: { messages: { parse: async (p: any) => { prompt = p.messages[0].content; const parsed = { action: "buy", token: m.address, amount_usd: 2, reason: "r", used_data: ["stocks"], unused_data: [] }; return { model: p.model, stop_reason: "end_turn", usage: { input_tokens: 3000, output_tokens: 300 }, content: [], parsed_output: parsed }; } } } }) as any });
+  try {
+    const r = (await selectCycle({}))!;
+    assert.equal(r.stocks!.passed, 1);
+    assert.deepEqual(r.candidates.map((c) => [c.symbol, c.source, c.venue]), [["MSFTc", "stocks", "kyber"]]);
+    assert.ok(prompt.includes(JSON.stringify(stocksJson)), "the stock data is given unedited");
+    assert.ok(prompt.includes("tokenized stock"));
+    assert.equal(r.swap!.venue, "kyber");
+    assert.equal(r.swap!.error, undefined);
+    assert.equal(r.swap!.calldata!.to, "0x6131B5fae19EA4f9D964eAc0408E4408b66337b5");
+    assert.equal(r.position!.venue, "kyber");
+    assert.equal(r.position!.source, "stocks");
+    assert.equal(r.position!.amount, String(2_000_000n * 100n));
+    // The exit review quotes it on KyberSwap.
+    const before = seen.length;
+    await exitReview2(Date.now());
+    assert.ok(seen.slice(before).some((u) => u.includes("/routes?") && u.includes(`tokenIn=${m.address}`)));
+    assert.equal((await positions(true))[0].last!.valueUsd, 1.998);
+    assert.equal(r.position!.stock, true);
+
+    // With the market closed, the stocks are not considered: no stock data is bought.
+    state.resetMemoryState();
+    setSelectDepsForTest({ market: () => ({ open: false, reason: "weekend", nyDate: "2026-12-12" }) });
+    const shut = (await selectCycle({}))!;
+    assert.equal(shut.stocks, undefined);
+    assert.ok(!shut.research.bought.some((b) => b.key === "stocks"));
+    assert.ok(shut.notes.some((n) => /stocks not considered: weekend/.test(n)));
+  } finally {
+    setSelectDepsForTest({ market: (ms: number) => usMarket(ms) });
+    globalThis.fetch = real;
+    delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.TRADING_STOCK_TOKENS;
   }
 });

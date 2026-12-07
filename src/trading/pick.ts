@@ -20,8 +20,10 @@ import { askClaude, type LlmCall, type LlmOptions } from "./decide";
 export interface Candidate {
   pool: TrendingPool;
   sell: Sellability;
-  /** Token info bought for it (null when not bought or not as described). */
+  /** Token info bought for it (trending candidates; null for stocks). */
   info: Bought | null;
+  /** Where it came from: the trending list or the tokenized stocks (base.org/stocks). */
+  source?: "trending" | "stocks";
 }
 
 export const PickSchema = z.object({
@@ -55,13 +57,17 @@ export interface PickLimits {
   takeProfitPct: number;
   stopLossPct: number;
   maxHoldH: number;
+  /** Exit rules for tokenized stocks, and the US market now. */
+  stock?: { takeProfitPct: number; stopLossPct: number; maxHoldTradingDays: number };
+  usMarket?: string;
 }
 
 export const PICK_SYSTEM_PROMPT = [
-  "You pick at most one token for an autonomous agent on Base to buy with USDC, from tokens trending on CoinGecko in the last hour.",
-  "The candidates have already passed code filters (liquidity, 24h volume, pool age, no community suspicious reports, quote token USDC or WETH) and a round-trip quote showing they can be sold back.",
-  "You get, unedited, each candidate's trending-pool entry, its round-trip quote and the token info bought for it, plus the limits and the open positions.",
-  "The code sells every position by fixed rules you do not control: take profit, stop loss, or the maximum holding time (given in the limits). Choose a token whose move over that horizon the data supports.",
+  "You pick at most one token for an autonomous agent on Base to buy with USDC. Candidates come from two sources: tokens trending on CoinGecko in the last hour, and tokenized US stocks on Base (Coinbase Tokenized Stock, base.org/stocks).",
+  "Trending candidates have passed code filters (liquidity, 24h volume, pool age, no community suspicious reports, quote token USDC or WETH); stock candidates have passed the liquidity and 24h volume floors. All have a round-trip quote showing they can be sold back.",
+  "You get, unedited, each trending candidate's trending-pool entry and the token info bought for it, the stock market data bought for the stocks, each candidate's round-trip quote, the limits and the open positions. A tokenized stock follows its share price; the US market may be closed.",
+  "The code sells every position by fixed rules you do not control: take profit, stop loss, or the maximum holding time (given in the limits; tokenized stocks have their own, tighter rules). Choose a token whose move over that horizon the data supports.",
+  "Tokenized stocks are offered only while the US market is open.",
   "Choosing nothing is a normal outcome. Choose none when the data does not support a buy.",
   "The amount is in USD and must not exceed the per-buy cap, the room left under the total held, or the USDC available. Anything over a cap is not bought. Use 0 for none.",
   "In used_data list the keys of the data your decision rests on; in unused_data list every other key you were given, with why you did not use it.",
@@ -73,7 +79,12 @@ export const dataKey = {
   info: (c: Candidate) => `token_info:${c.pool.base.symbol ?? c.pool.base.address}`,
 };
 
-export function buildPickPrompt(cands: Candidate[], limits: PickLimits, positions: Array<{ token: string; symbol: string | null; costUsd: number; valueUsd: number | null; openedAt: string }>): string {
+export function buildPickPrompt(
+  cands: Candidate[],
+  limits: PickLimits,
+  positions: Array<{ token: string; symbol: string | null; costUsd: number; valueUsd: number | null; openedAt: string }>,
+  stocks: Bought | null = null
+): string {
   const parts: string[] = [];
   parts.push(
     "## Limits",
@@ -86,19 +97,40 @@ export function buildPickPrompt(cands: Candidate[], limits: PickLimits, position
       tokens_held: limits.heldCount,
       usdc_available: limits.usdcAvailable === null ? "unknown" : Number(limits.usdcAvailable.toFixed(2)),
       exit_rules: { take_profit_pct: limits.takeProfitPct, stop_loss_pct: -limits.stopLossPct, max_hold_hours: limits.maxHoldH },
+      ...(limits.stock
+        ? { exit_rules_tokenized_stocks: { take_profit_pct: limits.stock.takeProfitPct, stop_loss_pct: -limits.stock.stopLossPct, max_hold_us_trading_days: limits.stock.maxHoldTradingDays, while_us_market_closed: "stop loss only" } }
+        : {}),
+      ...(limits.usMarket ? { us_market: limits.usMarket } : {}),
     }),
     "## Open positions",
     JSON.stringify(positions),
     "## Candidates"
   );
-  for (const c of cands) {
+  const stockCands = cands.filter((c) => c.source === "stocks");
+  if (stockCands.length && stocks) {
+    parts.push(
+      `### stocks: ${stocks.record.request.method} ${stocks.record.request.url}`,
+      `CoinGecko onchain token prices for the tokenized stocks (one call); paid ${stocks.record.amount_usd ?? stocks.record.quoted_usd ?? "?"} USDC; Seller Probe checks: ${stocks.record.verdict}`,
+      "```",
+      stocks.body ?? "(no body)",
+      "```"
+    );
+    for (const c of stockCands) {
+      parts.push(
+        `### ${c.pool.base.symbol} — tokenized stock ${c.pool.base.address}`,
+        `#### ${dataKey.sell(c)}: quotes on ${c.sell.venue}, buy $${c.sell.testUsd} then sell what it buys`,
+        JSON.stringify({ usdc_back: c.sell.usdcBack, loss_pct: c.sell.lossPct, route_buy: c.sell.route.buy, route_sell: c.sell.route.sell })
+      );
+    }
+  }
+  for (const c of cands.filter((x) => x.source !== "stocks")) {
     parts.push(
       `### ${c.pool.base.symbol ?? "?"} — token ${c.pool.base.address} (trending rank ${c.pool.rank}, pool ${c.pool.address})`,
       `#### ${dataKey.trending(c)}: its entry in GET /onchain/networks/base/trending_pools?duration=1h (CoinGecko, x402)`,
       "```",
       JSON.stringify(c.pool.raw),
       "```",
-      `#### ${dataKey.sell(c)}: Uniswap quotes, buy $${c.sell.testUsd} then sell what it buys`,
+      `#### ${dataKey.sell(c)}: quotes on ${c.sell.venue}, buy $${c.sell.testUsd} then sell what it buys`,
       JSON.stringify({ usdc_back: c.sell.usdcBack, loss_pct: c.sell.lossPct, route_buy: c.sell.route.buy, route_sell: c.sell.route.sell }),
     );
     if (c.info) {
@@ -119,11 +151,12 @@ export async function pick(
   cands: Candidate[],
   limits: PickLimits,
   positions: Parameters<typeof buildPickPrompt>[2],
-  o: Pick<LlmOptions, "client" | "model" | "effort">
+  o: Pick<LlmOptions, "client" | "model" | "effort">,
+  stocks: Bought | null = null
 ): Promise<PickDecision> {
   const none = (reason: string, llm: LlmCall | null = null): PickDecision => ({ action: "none", token: null, symbol: null, sizeUsd: 0, reason, usedData: [], unusedData: [], llm });
   if (!cands.length) return none("no candidate passed the filters and the sellability check");
-  const user = buildPickPrompt(cands, limits, positions);
+  const user = buildPickPrompt(cands, limits, positions, stocks);
   const { call, parsed: d, failure } = await askClaude(o, PICK_SYSTEM_PROMPT, user, PickSchema);
   if (failure || !d) return none(failure ?? "no answer", call);
   const base = { reason: d.reason, usedData: d.used_data, unusedData: d.unused_data, llm: call };
