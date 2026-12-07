@@ -81,6 +81,7 @@ export interface TokenRef {
   symbol: string | null;
   name: string | null;
   decimals: number | null;
+  coingeckoId?: string | null;
 }
 
 export interface TrendingPool {
@@ -126,7 +127,7 @@ export function parseTrending(json: unknown, now: Date = new Date()): TrendingPo
   const token = (rel: any): TokenRef => {
     const id = String(rel?.data?.id ?? "").toLowerCase();
     const a = inc.get(id)?.attributes ?? {};
-    return { address: String(a.address ?? idAddr(id).address).toLowerCase(), symbol: a.symbol ?? null, name: a.name ?? null, decimals: num(a.decimals) };
+    return { address: String(a.address ?? idAddr(id).address).toLowerCase(), symbol: a.symbol ?? null, name: a.name ?? null, decimals: num(a.decimals), coingeckoId: a.coingecko_coin_id ?? null };
   };
   return j.data.map((p: any, i: number) => {
     const a = p?.attributes ?? {};
@@ -162,6 +163,8 @@ export function parseTrending(json: unknown, now: Date = new Date()): TrendingPo
 /** The conditions, in the order they are reported. */
 export const FILTERS = [
   "network",
+  "dex",
+  "restricted_token",
   "quote_token",
   "token_is_usdc_or_weth",
   "liquidity",
@@ -208,6 +211,10 @@ export function filterPools(
     };
     const t = p.base.address;
     if (p.network !== "base") fail("network", `network ${p.network ?? "?"}`);
+    // The swap goes through Uniswap's Trading API, which routes only through Uniswap pools.
+    if (!p.dex || !f.dexes.includes(p.dex.toLowerCase())) fail("dex", `dex ${p.dex ?? "?"} (the swap routes only through ${f.dexes.join(", ")})`);
+    const ident = `${p.base.coingeckoId ?? ""} ${p.base.name ?? ""}`;
+    if (f.excludeTokens && f.excludeTokens.test(ident)) fail("restricted_token", `excluded token (${p.base.coingeckoId ?? p.base.name}): may restrict transfers`);
     if (!QUOTES.has(p.quote.address)) fail("quote_token", `quote ${p.quote.symbol ?? p.quote.address}`);
     if (QUOTES.has(t)) fail("token_is_usdc_or_weth", `token ${p.base.symbol ?? t}`);
     if (!(p.reserveUsd !== null && p.reserveUsd >= f.minReserveUsd)) fail("liquidity", `liquidity $${Math.round(p.reserveUsd ?? 0)} < $${f.minReserveUsd}`);

@@ -13,7 +13,7 @@
  *   TRADING_REVIEW_AFTER_SEC   3600
  *   TRADING_RESERVE_USDC       10   USDC kept in the wallet for the 06:00 purchases:
  *                                   no data purchase or buy swap may take it below this
- *   TRADING_LLM_MODEL          claude-opus-5-5   TRADING_LLM_EFFORT  high
+ *   TRADING_LLM_MODEL          claude-opus-5-5   TRADING_LLM_EFFORT  medium
  *   TRADING_WATCH              "true" turns on the minute watch of the WETH pool's Swap
  *                              logs (V1 trigger; off by default since 2026-12-06)
  *
@@ -22,7 +22,11 @@
  * be sold back, buys token info for the top few, and Claude picks 0 or 1 to
  * buy. Positions are reviewed every TRADING_EXIT_EVERY_MIN and sold in code.
  *   TRADING_SELECT             "false" stops the select cycle
- *   TRADING_SELECT_EVERY_MIN   60      TRADING_EXIT_EVERY_MIN      5
+ *   TRADING_SELECT_EVERY_MIN   180     TRADING_EXIT_EVERY_MIN      5
+ *   TRADING_DEXES              uniswap-v2-base,uniswap-v3-base,uniswap-v4-base
+ *                              pools the swap can route through (Uniswap only)
+ *   TRADING_EXCLUDE_TOKENS     tokenized-stock|tokenized stock|xstock (regex on the
+ *                              token's CoinGecko id and name: transfer-restricted tokens)
  *   TRADING_MIN_RESERVE_USD    100000  pool liquidity (reserve_in_usd)
  *   TRADING_MIN_VOLUME_24H_USD 50000   TRADING_MIN_POOL_AGE_H      24
  *   TRADING_MAX_SUS_REPORTS    0       CoinGecko community "suspicious" reports
@@ -75,6 +79,10 @@ export interface Settings {
   selectEveryMs: number;
   exitEveryMs: number;
   filters: {
+    /** GeckoTerminal dex ids the swap can route through. */
+    dexes: string[];
+    /** Tokens to leave out (CoinGecko id or name), e.g. tokenized stocks. */
+    excludeTokens: RegExp | null;
     minReserveUsd: number;
     minVolume24hUsd: number;
     minPoolAgeH: number;
@@ -98,6 +106,15 @@ const num = (v: string | undefined, fallback: number, min = 0) => {
   return v !== undefined && v.trim() !== "" && Number.isFinite(n) && n >= min ? n : fallback;
 };
 
+const regex = (s: string): RegExp | null => {
+  if (!s.trim()) return null;
+  try {
+    return new RegExp(s, "i");
+  } catch {
+    return /tokenized-stock|tokenized stock|xstock/i;
+  }
+};
+
 export function settings(env: Env = process.env): Settings {
   return {
     dryRun: env.TRADING_DRY_RUN !== "false",
@@ -116,14 +133,19 @@ export function settings(env: Env = process.env): Settings {
     quoteMaxAgeMs: num(env.TRADING_QUOTE_MAX_AGE_SEC, 30, 1) * 1000,
     reviewAfterSec: num(env.TRADING_REVIEW_AFTER_SEC, 3600, 60),
     llmModel: env.TRADING_LLM_MODEL || "claude-opus-5-5",
-    llmEffort: (["low", "medium", "high", "xhigh", "max"] as const).find((e) => e === env.TRADING_LLM_EFFORT) ?? "high",
+    llmEffort: (["low", "medium", "high", "xhigh", "max"] as const).find((e) => e === env.TRADING_LLM_EFFORT) ?? "medium",
     reserveUsdc: num(env.TRADING_RESERVE_USDC, 10),
     baseRpc: env.BASE_RPC_URL || "https://base-rpc.publicnode.com",
     watch: env.TRADING_WATCH === "true",
     select: env.TRADING_SELECT !== "false",
-    selectEveryMs: num(env.TRADING_SELECT_EVERY_MIN, 60, 5) * 60_000,
+    selectEveryMs: num(env.TRADING_SELECT_EVERY_MIN, 180, 5) * 60_000,
     exitEveryMs: num(env.TRADING_EXIT_EVERY_MIN, 5, 1) * 60_000,
     filters: {
+      dexes: (env.TRADING_DEXES ?? "uniswap-v2-base,uniswap-v3-base,uniswap-v4-base")
+        .split(",")
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean),
+      excludeTokens: regex(env.TRADING_EXCLUDE_TOKENS ?? "tokenized-stock|tokenized stock|xstock"),
       minReserveUsd: num(env.TRADING_MIN_RESERVE_USD, 100_000),
       minVolume24hUsd: num(env.TRADING_MIN_VOLUME_24H_USD, 50_000),
       minPoolAgeH: num(env.TRADING_MIN_POOL_AGE_H, 24),

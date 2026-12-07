@@ -78,6 +78,16 @@ test("filterPools: every condition evaluated and counted; no community data fail
   assert.equal(f.counts.volume_24h, 1);
   assert.deepEqual(f.dropped.find((d) => d.pool === "0x05")!.reasons, ["volume_24h", "pool_age"]);
   assert.match(f.dropped.find((d) => d.pool === "0x06")!.detail.join(), /community data missing/);
+  // Only Uniswap pools (the swap routes only through them), and no tokenized stocks.
+  const aero = { ...pool("0x20", A, USDC.toLowerCase(), { sus: 0 }), relationships: { ...pool("0x20", A, USDC.toLowerCase()).relationships, dex: { data: { id: "aero-slipstream-base", type: "dex" } } } };
+  const stock = pool("0x21", B, USDC.toLowerCase(), { sus: 0 });
+  const stockToken = { id: tok(B), type: "token", attributes: { address: B, symbol: "GOOGLc", name: "Alphabet Inc.", decimals: 6, coingecko_coin_id: "alphabet-coinbase-tokenized-stock" } };
+  const fd = filterPools(parseTrending({ data: [aero, stock], included: [token(A, "AAA"), stockToken, token(USDC.toLowerCase(), "USDC")] }, NOW), settings({}).filters);
+  assert.equal(fd.passed.length, 0);
+  assert.equal(fd.counts.dex, 1);
+  assert.equal(fd.counts.restricted_token, 1);
+  assert.match(fd.dropped[0].detail.join(), /aero-slipstream-base/);
+  assert.equal(filterPools(parseTrending({ data: [aero], included: [token(A, "AAA"), token(USDC.toLowerCase(), "USDC")] }, NOW), settings({ TRADING_DEXES: "aero-slipstream-base" }).filters).passed.length, 1, "settable");
   const twin = filterPools(parseTrending({ data: [pool("0x10", C, USDC.toLowerCase(), { sus: 1 }), pool("0x11", C, WETH, { sus: 0 })], included: trendingJson.included }, NOW), settings({}).filters);
   assert.equal(twin.passed.length, 0, "a report on one pool of a token drops its other pools");
   assert.match(twin.dropped[1].detail.join(), /another pool/);
@@ -269,7 +279,9 @@ test("TRADING_WATCH is off unless set to true; the select runs unless TRADING_SE
   assert.equal(s.buyMaxUsd, 5);
   assert.equal(s.heldMaxUsd, 20);
   assert.equal(s.maxTokens, 3);
-  assert.equal(s.selectEveryMs, 3_600_000);
+  assert.equal(s.selectEveryMs, 3 * 3_600_000);
+  assert.equal(s.llmEffort, "medium");
+  assert.deepEqual(s.filters.dexes, ["uniswap-v2-base", "uniswap-v3-base", "uniswap-v4-base"]);
   assert.equal(s.exitEveryMs, 300_000);
 });
 

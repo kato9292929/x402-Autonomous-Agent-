@@ -761,7 +761,7 @@ function pnlBlock(total, v1, v2, label, headline) {
     </div>`;
 }
 
-const FILTER_LABEL = { network: 'not Base', quote_token: 'quote not USDC/WETH', token_is_usdc_or_weth: 'USDC/WETH itself', liquidity: 'liquidity', volume_24h: '24h volume', pool_age: 'pool age', suspicious_reports: 'suspicious reports', duplicate_token: 'duplicate', already_held: 'held', blocked: 'blocked' };
+const FILTER_LABEL = { network: 'not Base', dex: 'not a Uniswap pool', restricted_token: 'tokenized stock', quote_token: 'quote not USDC/WETH', token_is_usdc_or_weth: 'USDC/WETH itself', liquidity: 'liquidity', volume_24h: '24h volume', pool_age: 'pool age', suspicious_reports: 'suspicious reports', duplicate_token: 'duplicate', already_held: 'held', blocked: 'blocked' };
 
 function positionRow(x) {
   const last = x.last || {};
@@ -788,7 +788,7 @@ function selectRow(r) {
   const swapTx = sw && sw.circle && sw.circle.txHash;
   const what = d.action === 'buy' ? `buy <b>${esc(d.symbol || '')}</b> $${d.sizeUsd}` : 'no buy';
   return row({
-    name: `${r.manual ? 'manual' : 'hourly'} select → ${what}${r.plan && r.plan.refused ? ` (not sent: ${esc(r.plan.refused)})` : ''}`,
+    name: `${r.manual ? 'manual' : 'scheduled'} select → ${what}${r.plan && r.plan.refused ? ` (not sent: ${esc(r.plan.refused)})` : ''}`,
     badge: r.dryRun ? 'dry run' : '', badgeOk: !r.dryRun,
     cost: usdPlain(data, 3),
     tx: swapTx ? txLink(swapTx, 'swap') : '',
@@ -879,7 +879,7 @@ async function loadTrading() {
     const parts = [];
     if (live.length || paperPos.length) parts.push(group('Held'), ...live.map(positionRow), ...paperPos.map(positionRow));
     if (allExits.length) parts.push(group('Sold'), ...allExits.slice(0, 15).map(exitRow));
-    if ((tk.selects || []).length) parts.push(group('Hourly selection'), ...tk.selects.slice(0, 24).map(selectRow));
+    if ((tk.selects || []).length) parts.push(group('Selection (every 3 hours)'), ...tk.selects.slice(0, 24).map(selectRow));
     if (runs.length) parts.push(group('V1: large swaps in the WETH pool'), ...runs.slice(0, 10).map(v1Row));
     if (!parts.length) {
       list.innerHTML = empty('No runs yet. It starts in dry-run mode (buys the data, asks Claude, quotes and signs, sends nothing).');

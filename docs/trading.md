@@ -2,7 +2,7 @@
 
 AA's trading part runs inside the Railway server, next to the 06:00 run. Since 2026-12-06 (V2) it chooses what to trade from CoinGecko's Base trending pools:
 
-1. **Every hour** (`TRADING_SELECT_EVERY_MIN`) it buys the trending list over x402, filters it in code, checks each token can be sold back, and buys token info for the top three.
+1. **Every 3 hours** (`TRADING_SELECT_EVERY_MIN`, 180) it buys the trending list over x402, filters it in code, checks each token can be sold back, and buys token info for the top three.
 2. **Claude** reads that data and picks one token to buy, or none.
 3. It **buys** with USDC on Uniswap, within caps the code enforces.
 4. **Every 5 minutes** (`TRADING_EXIT_EVERY_MIN`) each position is quoted back to USDC on Uniswap. The code, not Claude, sells it at +20% (take profit), −10% (stop loss) or after 48 hours (expiry).
@@ -21,6 +21,8 @@ The code is in `src/trading/` (`select.ts`, `trending.ts`, `pick.ts`); state is 
 
 **Filters (code, all settable).** Each condition is checked for every pool, so the record counts the drops per condition:
 - Base;
+- a Uniswap pool (`TRADING_DEXES`: `uniswap-v2-base`, `uniswap-v3-base`, `uniswap-v4-base`). The swap goes through Uniswap's Trading API, which routes only through Uniswap pools, so a token trending on Aerodrome alone could not be bought;
+- not a token that may restrict transfers: `TRADING_EXCLUDE_TOKENS` (a pattern on the token's CoinGecko id and name, default `tokenized-stock|tokenized stock|xstock`) leaves out tokenized stocks such as Coinbase's GOOGLc or SNDKc;
 - quote token USDC or WETH (and the token is not USDC or WETH itself);
 - liquidity `reserve_in_usd` ≥ $100k;
 - 24h volume ≥ $50k;
@@ -161,8 +163,8 @@ net = trade P&L (realized + unrealized) − x402 data − gas − Claude
 
 **Optional, with defaults:**
 - `TRADING_DRY_RUN=true`
-- V2: `TRADING_SELECT=true`, `TRADING_SELECT_EVERY_MIN=60`, `TRADING_EXIT_EVERY_MIN=5`
-- V2 filters: `TRADING_MIN_RESERVE_USD=100000`, `TRADING_MIN_VOLUME_24H_USD=50000`, `TRADING_MIN_POOL_AGE_H=24`, `TRADING_MAX_SUS_REPORTS=0`, `TRADING_SELL_TEST_USD=5`, `TRADING_MAX_ROUND_TRIP_LOSS_PCT=3`, `TRADING_TOKEN_INFO_TOP=3`
+- V2: `TRADING_SELECT=true`, `TRADING_SELECT_EVERY_MIN=180`, `TRADING_EXIT_EVERY_MIN=5`
+- V2 filters: `TRADING_DEXES=uniswap-v2-base,uniswap-v3-base,uniswap-v4-base`, `TRADING_EXCLUDE_TOKENS=tokenized-stock|tokenized stock|xstock`, `TRADING_MIN_RESERVE_USD=100000`, `TRADING_MIN_VOLUME_24H_USD=50000`, `TRADING_MIN_POOL_AGE_H=24`, `TRADING_MAX_SUS_REPORTS=0`, `TRADING_SELL_TEST_USD=5`, `TRADING_MAX_ROUND_TRIP_LOSS_PCT=3`, `TRADING_TOKEN_INFO_TOP=3`
 - V2 caps and exits: `TRADING_BUY_MAX_USD=5`, `TRADING_HELD_MAX_USD=20`, `TRADING_MAX_TOKENS=3`, `TRADING_DATA_PER_SELECT_USD=0.05`, `TRADING_TOKEN_SLIPPAGE_PCT=1`, `TRADING_TAKE_PROFIT_PCT=20`, `TRADING_STOP_LOSS_PCT=10`, `TRADING_MAX_HOLD_H=48`
 - V1: `TRADING_WATCH=false` (`true` turns the minute watch back on)
 - `TRADING_WATCH_POOLS=0x6c561b446416e1a00e8e93e221854d6ea4171372` (v3 USDC/WETH 0.3%)
@@ -171,4 +173,4 @@ net = trade P&L (realized + unrealized) − x402 data − gas − Claude
 - `TRADING_SWAP_MAX_USD=5`, `TRADING_SWAP_DAILY_MAX_USD=20`, `TRADING_SLIPPAGE_PCT=0.5`
 - `TRADING_QUOTE_MAX_AGE_SEC=30`, `TRADING_REVIEW_AFTER_SEC=3600`
 - `TRADING_RESERVE_USDC=10`
-- `TRADING_LLM_MODEL=claude-opus-5-5`, `TRADING_LLM_EFFORT=high`
+- `TRADING_LLM_MODEL=claude-opus-5-5`, `TRADING_LLM_EFFORT=medium`
