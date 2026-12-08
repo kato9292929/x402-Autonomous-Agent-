@@ -8,7 +8,7 @@ import * as uni from "./uniswap";
 import * as kyber from "./kyber";
 import { executeTokenSwap, type SwapDeps, type SwapRecord, type TokenSwapPlan } from "./swap";
 
-export type Venue = "uniswap" | "kyber";
+export type Venue = "uniswap" | "kyber" | "jupiter";
 export const VENUES: Venue[] = ["uniswap", "kyber"];
 
 export interface QuoteOut {

@@ -43,6 +43,16 @@
  *   TRADING_STOCK_TAKE_PROFIT_PCT 5   TRADING_STOCK_STOP_LOSS_PCT 3
  *   TRADING_STOCK_MAX_HOLD_DAYS   5   (US trading days)
  *   TRADING_MARKET_HOLIDAYS       extra closed dates, YYYY-MM-DD comma-separated
+ *
+ * Chains (2026-12-07): TRADING_CHAINS "base,solana" (default) runs the same
+ * select cycle on each. Solana: data paid from the Circle Solana wallet (7PVT…),
+ * swaps on Jupiter, its own reserve:
+ *   TRADING_SOL_DRY_RUN      "false" sends Solana swaps; unset follows TRADING_DRY_RUN
+ *   TRADING_SOL_RESERVE_USDC 10   TRADING_SOL_RESERVE_SOL 0.05
+ *   TRADING_SOL_MAX_ROUND_TRIP_LOSS_PCT 1.5   TRADING_SOL_SLIPPAGE_PCT 1
+ *   TRADING_SOL_STOCKS "true" adds Backed's xStocks (off until eligibility is confirmed)
+ *   TRADING_SOL_STOCK_TOP 10   the most liquid xStocks considered
+ *   SOLANA_RPC_URL (else the public endpoint), JUPITER_API_KEY (optional, free)
  *   TRADING_TRIGGER_TOKEN      Bearer token of POST /api/trading/trigger
  *   UNISWAP_API_KEY, ANTHROPIC_API_KEY
  *   CIRCLE_EVM_WALLET_ID / CIRCLE_EVM_WALLET_ADDRESS   the one wallet (x402 and swaps)
@@ -118,6 +128,19 @@ export interface Settings {
   stockStopLossPct: number;
   /** US trading days. */
   stockMaxHoldDays: number;
+  /** Chains that run the select cycle. */
+  chains: Array<"base" | "solana">;
+  solana: {
+    /** Solana's own dry-run switch (unset: TRADING_DRY_RUN). */
+    dryRun: boolean;
+    reserveUsdc: number;
+    reserveSol: number;
+    maxRoundTripLossPct: number;
+    slippagePct: number;
+    stocks: boolean;
+    stockTop: number;
+    rpc: string;
+  };
 }
 
 const num = (v: string | undefined, fallback: number, min = 0) => {
@@ -179,6 +202,21 @@ export function settings(env: Env = process.env): Settings {
     stockTakeProfitPct: num(env.TRADING_STOCK_TAKE_PROFIT_PCT, 5),
     stockStopLossPct: num(env.TRADING_STOCK_STOP_LOSS_PCT, 3),
     stockMaxHoldDays: Math.max(1, Math.floor(num(env.TRADING_STOCK_MAX_HOLD_DAYS, 5, 1))),
+    chains: (() => {
+      const want = (env.TRADING_CHAINS ?? "base,solana").split(",").map((s) => s.trim().toLowerCase());
+      const out = (["base", "solana"] as const).filter((c) => want.includes(c));
+      return out.length ? [...out] : ["base"];
+    })(),
+    solana: {
+      dryRun: env.TRADING_SOL_DRY_RUN === undefined ? env.TRADING_DRY_RUN !== "false" : env.TRADING_SOL_DRY_RUN !== "false",
+      reserveUsdc: num(env.TRADING_SOL_RESERVE_USDC, 10),
+      reserveSol: num(env.TRADING_SOL_RESERVE_SOL, 0.05),
+      maxRoundTripLossPct: num(env.TRADING_SOL_MAX_ROUND_TRIP_LOSS_PCT, 1.5),
+      slippagePct: Math.min(5, Math.round(num(env.TRADING_SOL_SLIPPAGE_PCT, 1) * 100) / 100),
+      stocks: env.TRADING_SOL_STOCKS === "true",
+      stockTop: Math.max(1, Math.floor(num(env.TRADING_SOL_STOCK_TOP, 10, 1))),
+      rpc: env.SOLANA_RPC_URL || "https://api.mainnet-beta.solana.com",
+    },
   };
 }
 

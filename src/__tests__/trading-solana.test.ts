@@ -1,0 +1,295 @@
+/** Solana chain: trending on Solana, Jupiter round trips, Circle-signed Jupiter orders, Token-2022, the per-chain ledger. */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "fs";
+import { join } from "path";
+
+delete process.env.UPSTASH_REDIS_REST_URL;
+delete process.env.UPSTASH_REDIS_REST_TOKEN;
+delete process.env.TRADING_DRY_RUN;
+process.env.CIRCLE_SOLANA_WALLET_ID = "sol-w-1";
+process.env.CIRCLE_SOLANA_WALLET_ADDRESS = "7PVToVBASYgo7c7BfqdditPgud1xnDrSpCgCBaQyL6tY";
+
+import { parseTrending, filterPools, trendingTarget, tokenInfoTarget, coingeckoBase } from "../trading/trending";
+import { settings } from "../trading/config";
+import { chainOps, jupRoundTrip, solanaOps, SOL_USDC, WSOL, type ChainOps } from "../trading/chains";
+import { executeJupiterSwap, setJupiterPacingForTest, signOrderTransaction } from "../trading/jupiter";
+import { SOLANA_MAINNET } from "../probe/svm-client";
+import { selectCycle, setSelectDepsForTest, positions, exitPosition } from "../trading/select";
+import { setTradingDepsForTest } from "../trading/agent";
+import { buildTokenLedger } from "../store/event-ledger";
+import * as state from "../trading/state";
+
+setJupiterPacingForTest(0);
+const W = "7PVToVBASYgo7c7BfqdditPgud1xnDrSpCgCBaQyL6tY";
+const fixture = JSON.parse(readFileSync(join(__dirname, "../../src/__tests__/fixtures-jupiter-order.json"), "utf8")) as { transaction: string; requestId: string };
+/** A stand-in for the Circle signer: a fixed 64-byte signature for the taker. */
+const fakeSigner = { address: W, signTransactions: async (txs: readonly unknown[]) => txs.map(() => ({ [W]: new Uint8Array(64).fill(9) })) } as any;
+
+const MINT = "MoRPhoTokenMint1111111111111111111111111111";
+const solTrending = {
+  data: [
+    {
+      id: `solana_PoolAddrCaseSensitive111111111111111111111`,
+      type: "pool",
+      attributes: { address: "PoolAddrCaseSensitive111111111111111111111", name: "MOR / USDC", pool_created_at: "2026-10-01T00:00:00Z", reserve_in_usd: "900000", volume_usd: { h24: "2000000" }, price_change_percentage: { h1: "1", h24: "4" }, community_sus_report: 0, base_token_price_usd: "1.2" },
+      relationships: { base_token: { data: { id: `solana_${MINT}`, type: "token" } }, quote_token: { data: { id: `solana_${SOL_USDC}`, type: "token" } }, dex: { data: { id: "raydium-clmm", type: "dex" } } },
+    },
+    {
+      id: "solana_OtherPool11111111111111111111111111111",
+      type: "pool",
+      attributes: { address: "OtherPool11111111111111111111111111111", name: "X / USDT", pool_created_at: "2026-10-01T00:00:00Z", reserve_in_usd: "900000", volume_usd: { h24: "2000000" }, community_sus_report: 0 },
+      relationships: { base_token: { data: { id: "solana_XTokenMint", type: "token" } }, quote_token: { data: { id: "solana_Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", type: "token" } }, dex: { data: { id: "orca", type: "dex" } } },
+    },
+  ],
+  included: [
+    { id: `solana_${MINT}`, type: "token", attributes: { address: MINT, symbol: "MOR", name: "Mor", decimals: 6 } },
+    { id: `solana_${SOL_USDC}`, type: "token", attributes: { address: SOL_USDC, symbol: "USDC", name: "USD Coin", decimals: 6 } },
+  ],
+};
+
+test("Solana trending: addresses keep their case; quote tokens are USDC or SOL; requests go to networks/solana", () => {
+  const ps = parseTrending(solTrending, new Date("2026-12-07T12:00:00Z"), "solana");
+  assert.equal(ps[0].base.address, MINT);
+  assert.equal(ps[0].address, "PoolAddrCaseSensitive111111111111111111111");
+  assert.equal(ps[0].network, "solana");
+  const cfg = settings({});
+  const f = filterPools(ps, cfg.filters, { network: "solana", quotes: new Set([SOL_USDC, WSOL]) });
+  assert.deepEqual(f.passed.map((p) => p.base.symbol), ["MOR"]);
+  assert.equal(f.counts.quote_token, 1, "USDT quote is not USDC or SOL");
+  assert.equal(filterPools(ps, cfg.filters).counts.network, 2, "Base filters drop Solana pools");
+  const base = coingeckoBase([{ id: "cg", operator: "CoinGecko", operator_key: "k", host: "pro-api.coingecko.com", url: "https://pro-api.coingecko.com/api/v3/x402/onchain/networks/base/tokens/0x1", category: "data", reasons: { listed_in: ["known_company"] }, last: { ts: new Date().toISOString(), date: "x", category: "C3", v1_category: "as_described", network: "eip155:8453", amount: "5000", request: { method: "GET", url: "https://pro-api.coingecko.com/api/v3/x402/onchain/networks/base/tokens/0x0000000000000000000000000000000000000001", values: [] } } }], new Map(), new Date())!;
+  const sol = solanaOps(cfg).dataTarget(base);
+  assert.equal(sol.network, SOLANA_MAINNET, "paid on Solana");
+  assert.ok(trendingTarget(sol, "solana").request.url.includes("/onchain/networks/solana/trending_pools?"));
+  assert.ok(tokenInfoTarget(sol, MINT, "solana").request.url.includes(`/onchain/networks/solana/tokens/${MINT}?include=top_pools`), "mint case kept");
+});
+
+/** Jupiter /order stand-in: buy gives 2 tokens per USDC unit; sell gives back 0.5 × (1 − loss). */
+const jupFake = (o: { lossBp?: number; noRoute?: boolean; tx?: string; executed?: any[] } = {}) => async (url: string, init?: any) => {
+  const u = String(url);
+  if (u.includes("/swap/v2/order")) {
+    if (o.noRoute) return new Response(JSON.stringify({ errorCode: 2, errorMessage: "No routes found", outAmount: "0" }));
+    const q = new URL(u).searchParams;
+    const amt = BigInt(q.get("amount")!);
+    const buy = q.get("inputMint") === SOL_USDC;
+    const out = buy ? amt * 2n : ((amt / 2n) * BigInt(10_000 - (o.lossBp ?? 20))) / 10_000n;
+    return new Response(JSON.stringify({ requestId: "req-1", inAmount: String(amt), outAmount: String(out), otherAmountThreshold: String((out * 99n) / 100n), router: "metis", routePlan: [{ swapInfo: { label: "Whirlpool" } }], transaction: q.get("taker") ? o.tx ?? fixture.transaction : null, signatureFeeLamports: 5000, prioritizationFeeLamports: 100000, rentFeeLamports: 2039280, rentFeePayer: W, gasless: false }));
+  }
+  if (u.includes("/swap/v2/execute")) {
+    const b = JSON.parse(init.body);
+    o.executed?.push(b);
+    return new Response(JSON.stringify({ status: "Success", signature: "5igSoLaNaSig", slot: "300000000", code: 0, totalInputAmount: "1000000", totalOutputAmount: "2000000" }));
+  }
+  if (u.includes("/price/v3")) return new Response(JSON.stringify({ [WSOL]: { usdPrice: 200, liquidity: 1e9 } }));
+  return null;
+};
+
+test("Jupiter round trip: quotes only; the loss limit decides; no route fails", async () => {
+  const f = (async (u: string, i: any) => (await jupFake({ lossBp: 20 })(u, i)) ?? new Response("{}", { status: 404 })) as typeof fetch;
+  const ok = await jupRoundTrip({ address: MINT, symbol: "MOR", name: null, decimals: 6 }, { testUsd: 5, maxLossPct: 1.5, slippagePct: 1, key: null, fetchImpl: f });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.venue, "jupiter");
+  assert.equal(ok.lossPct, 0.2);
+  assert.equal(ok.route.buy, "Whirlpool");
+  const lossy = await jupRoundTrip({ address: MINT, symbol: "MOR", name: null, decimals: 6 }, { testUsd: 5, maxLossPct: 1.5, slippagePct: 1, key: null, fetchImpl: (async (u: string, i: any) => (await jupFake({ lossBp: 300 })(u, i))!) as typeof fetch });
+  assert.equal(lossy.ok, false);
+  assert.match(lossy.reason, /loses 3%/);
+  const none = await jupRoundTrip({ address: MINT, symbol: "MOR", name: null, decimals: 6 }, { testUsd: 5, maxLossPct: 1.5, slippagePct: 1, key: null, fetchImpl: (async (u: string, i: any) => (await jupFake({ noRoute: true })(u, i))!) as typeof fetch });
+  assert.equal(none.ok, false);
+  assert.match(none.reason, /no buy quote/);
+});
+
+test("Jupiter swap: the order's transaction is signed by the taker (Circle) — a dry run stops there; a live one goes to /execute", async () => {
+  const executed: any[] = [];
+  const f = (async (u: string, i: any) => (await jupFake({ executed })(u, i))!) as typeof fetch;
+  const plan = { side: "buy" as const, tokenIn: SOL_USDC, tokenOut: MINT, amountIn: 1_000_000n, usd: 1 };
+  const dry = await executeJupiterSwap(plan, { wallet: W, signer: fakeSigner, key: null, slippagePct: 1, dryRun: true, solUsd: async () => 200, fetchImpl: f });
+  assert.equal(dry.error, undefined);
+  assert.equal(dry.permitSigned, true, "signed in the dry run");
+  assert.equal(dry.venue, "jupiter");
+  assert.equal(executed.length, 0, "/execute is not called in a dry run");
+  assert.ok(Math.abs(dry.quote!.gasFeeUsd! - 0.000105 * 200) < 1e-9);
+  assert.ok(dry.notes.some((n) => /rent 0\.002039 SOL/.test(n)));
+
+  const live = await executeJupiterSwap(plan, { wallet: W, signer: fakeSigner, key: null, slippagePct: 1, dryRun: false, solUsd: async () => 200, txFee: async () => ({ feeLamports: 105000, slot: 300000001 }), fetchImpl: f });
+  assert.equal(live.error, undefined);
+  assert.equal(executed.length, 1);
+  assert.equal(executed[0].requestId, "req-1");
+  const { signed } = await signOrderTransaction(fixture.transaction, fakeSigner);
+  assert.equal(executed[0].signedTransaction, signed, "the signed transaction is sent unchanged");
+  assert.equal(live.circle!.txHash, "5igSoLaNaSig");
+  assert.equal(live.receipt!.amountOut, "2000000");
+  assert.equal(live.receipt!.gasEth, 0.000105, "fee in SOL");
+});
+
+test("signing refuses a transaction that does not ask the taker to sign", async () => {
+  const other = { ...fakeSigner, address: "11111111111111111111111111111111" };
+  await assert.rejects(() => signOrderTransaction(fixture.transaction, other), /does not ask/);
+});
+
+/** Solana RPC stand-in: balances and Token-2022 facts. */
+const rpcFake = (o: { usdc: number; sol: number; paused?: boolean }) => async (url: string, init?: any) => {
+  if (!init?.body) return null;
+  let b: any;
+  try {
+    b = JSON.parse(init.body);
+  } catch {
+    return null;
+  }
+  if (b.jsonrpc !== "2.0") return null;
+  if (b.method === "getTokenAccountsByOwner") {
+    const mint = b.params[1].mint;
+    const amount = mint === SOL_USDC ? String(o.usdc * 1e6) : "0";
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { value: [{ account: { data: { parsed: { info: { tokenAmount: { amount } } } } } }] } }));
+  }
+  if (b.method === "getBalance") return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { value: o.sol * 1e9 } }));
+  if (b.method === "getAccountInfo")
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { value: { owner: "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb", data: { program: "spl-token-2022", parsed: { info: { freezeAuthority: "Frz", extensions: [{ extension: "pausableConfig", state: { paused: !!o.paused } }, { extension: "permanentDelegate", state: { delegate: "Dlg" } }, { extension: "scaledUiAmountConfig", state: { multiplier: "1.0057" } }] } } } } } }));
+  return null;
+};
+
+function solanaCycleSetup(o: { usdc: number; sol: number; paused?: boolean; claudeUsd?: number }) {
+  state.resetMemoryState();
+  process.env.ANTHROPIC_API_KEY = "test";
+  setTradingDepsForTest({
+    loadSources: async () =>
+      ({ items: [{ id: "cg", operator: "CoinGecko", operator_key: "k", host: "pro-api.coingecko.com", url: "https://pro-api.coingecko.com/api/v3/x402/onchain/networks/base/tokens/0x1", category: "data", reasons: { listed_in: ["known_company"] }, last: { ts: new Date().toISOString(), date: "x", category: "C3", v1_category: "as_described", network: "eip155:8453", amount: "5000", request: { method: "GET", url: "https://pro-api.coingecko.com/api/v3/x402/onchain/networks/base/tokens/0x0000000000000000000000000000000000000001", values: [] } } }], generatedAt: null, catalog: new Map() }) as any,
+  });
+  const asked: Array<{ url: string; network: string }> = [];
+  const prompts: string[] = [];
+  setSelectDepsForTest({
+    x402Client: () => ({}) as any,
+    research: async (list) => ({
+      bought: list.map(({ key, target }) => {
+        asked.push({ url: target.request.url, network: target.network });
+        const json = key === "trending" ? solTrending : { data: { attributes: { symbol: "MOR" } } };
+        return { key, json, body: JSON.stringify(json), record: { host: target.host, request: target.request, verdict: "as_described", verdict_reason: "ok", quoted_usd: 0.005, amount_usd: 0.005, tx: "solTx", network: SOLANA_MAINNET, checks: [] } as any };
+      }),
+      spentUsd: 0.005 * list.length,
+      pendingUsd: 0,
+      skipped: [],
+    }),
+    claude: () =>
+      ({ beta: { messages: { parse: async (p: any) => { prompts.push(p.system + "\n" + p.messages[0].content); const parsed = { action: "buy", token: MINT, amount_usd: o.claudeUsd ?? 2, reason: "r", used_data: [], unused_data: [] }; return { model: p.model, stop_reason: "end_turn", usage: { input_tokens: 4000, output_tokens: 400 }, content: [], parsed_output: parsed }; } } } }) as any,
+    market: () => ({ open: false, reason: "weekend", nyDate: "2026-12-12" }),
+    // The real Solana ops, with the Circle signer replaced by the stand-in.
+    chain: (id, cfg) => {
+      if (id !== "solana") return chainOps(id, cfg);
+      const real = solanaOps(cfg);
+      const c: ChainOps = {
+        ...real,
+        swap: async (plan, _v, dryRun) => executeJupiterSwap(plan, { wallet: W, signer: fakeSigner, key: null, slippagePct: cfg.solana.slippagePct, dryRun, solUsd: async () => 200 }),
+      };
+      return c;
+    },
+  });
+  const executed: any[] = [];
+  const jf = jupFake({ executed });
+  const rf = rpcFake(o);
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (u: string, i: any) => (await jf(u, i)) ?? (await rf(u, i)) ?? new Response("{}", { status: 404 })) as typeof fetch;
+  return { asked, prompts, executed, restore: () => { globalThis.fetch = real; delete process.env.ANTHROPIC_API_KEY; } };
+}
+
+test("Solana select cycle (dry run): data paid on Solana, Jupiter round trip, Claude told it is Solana, Circle-signed order, paper position", async () => {
+  const t = solanaCycleSetup({ usdc: 15, sol: 0.2 });
+  try {
+    const r = (await selectCycle({ chain: "solana" }))!;
+    assert.equal(r.chain, "solana");
+    assert.ok(r.id.endsWith("-select-solana"));
+    assert.ok(t.asked.every((a) => a.network === SOLANA_MAINNET), "every data purchase is set to pay on Solana");
+    assert.ok(t.asked[0].url.includes("/networks/solana/trending_pools"));
+    assert.equal(r.filters!.passed, 1);
+    assert.equal(r.sellability[0].venue, "jupiter");
+    assert.ok(r.notes.some((n) => /stocks not considered: xStocks off/.test(n)), "xStocks off by default");
+    assert.match(t.prompts[0], /autonomous agent on Solana/);
+    assert.equal(r.decision.action, "buy");
+    assert.equal(r.swap!.venue, "jupiter");
+    assert.equal(r.swap!.permitSigned, true);
+    assert.equal(t.executed.length, 0);
+    assert.equal(r.reserve.reserveNative!.symbol, "SOL");
+    assert.equal(r.reserve.nativeAtStart, 0.2);
+    assert.deepEqual(r.token2022!.extensions, ["pausableConfig", "permanentDelegate", "scaledUiAmountConfig"]);
+    assert.equal(r.token2022!.permanentDelegate, "Dlg");
+    const pos = await positions(true, "solana");
+    assert.equal(pos.length, 1);
+    assert.equal(pos[0].chain, "solana");
+    assert.equal(pos[0].token, MINT, "mint case kept");
+    assert.equal((await positions(true, "base")).length, 0, "Base positions are apart");
+    // A manual sell of the paper position goes back through Jupiter.
+    const x = (await exitPosition(MINT, "manual", { dryRun: true, chain: "solana" }))!;
+    assert.equal(x.chain, "solana");
+    assert.equal(x.swap!.venue, "jupiter");
+    assert.ok(x.realizedUsd !== null);
+    assert.equal((await positions(true, "solana")).length, 0);
+  } finally {
+    t.restore();
+  }
+});
+
+test("Solana caps: SOL below the reserve, and a paused Token-2022 mint (blocked), are not bought", async () => {
+  let t = solanaCycleSetup({ usdc: 15, sol: 0.01 });
+  try {
+    const r = (await selectCycle({ chain: "solana" }))!;
+    assert.match(r.plan!.refused!, /SOL 0\.0100 is below the 0\.05 SOL/);
+    assert.equal(r.swap, null);
+  } finally {
+    t.restore();
+  }
+  t = solanaCycleSetup({ usdc: 15, sol: 0.2, paused: true });
+  try {
+    const r = (await selectCycle({ chain: "solana" }))!;
+    assert.match(r.plan!.refused!, /paused/);
+    assert.ok(Object.keys(await state.hashGetAll("trading:sol:blocked")).includes(MINT));
+  } finally {
+    t.restore();
+  }
+  t = solanaCycleSetup({ usdc: 10.02, sol: 0.2 });
+  try {
+    const r = (await selectCycle({ chain: "solana" }))!;
+    assert.match(r.notes[0], /leaves less than \$0\.05 above the \$10 reserve/, "Solana has its own USDC reserve");
+  } finally {
+    t.restore();
+  }
+});
+
+test("a manual force of a token outside the candidates: round-trip check, then the caps; Claude is not asked", async () => {
+  const t = solanaCycleSetup({ usdc: 15, sol: 0.2 });
+  const OTHER = "OtherMint1111111111111111111111111111111111";
+  try {
+    const r = (await selectCycle({ chain: "solana", force: { token: OTHER, usd: 1, symbol: "OTH" } }))!;
+    assert.ok(r.notes.some((n) => /outside the candidates/.test(n)));
+    assert.equal(t.prompts.length, 0, "no Claude call for a forced buy");
+    assert.equal(r.decision.action, "buy");
+    assert.equal(r.decision.token, OTHER);
+    assert.equal(r.plan!.usd, 1);
+    assert.equal(r.swap!.venue, "jupiter");
+    assert.equal(r.position!.source, "manual");
+    const over = (await selectCycle({ chain: "solana", force: { token: "Another1111111111111111111111111111111111111", usd: 9 } }))!;
+    assert.match(over.plan!.refused!, /per-buy cap/);
+  } finally {
+    t.restore();
+  }
+});
+
+test("ledger per chain: records without a chain are Base", () => {
+  const sel = (chain: string | undefined, data: number) => ({ kind: "select", chain, dryRun: true, research: { spentUsd: data, pendingUsd: 0 }, decision: { llm: null }, position: null, swap: null, gasUsd: null }) as any;
+  const selects = [sel(undefined, 0.02), sel("solana", 0.015), sel("solana", 0.01)];
+  assert.equal(buildTokenLedger(selects, [], [], "base").paper.dataUsd, 0.02);
+  assert.equal(buildTokenLedger(selects, [], [], "solana").paper.dataUsd, 0.025);
+  assert.equal(buildTokenLedger(selects, [], []).paper.dataUsd, 0.045);
+});
+
+test("chains: base and solana run by default; TRADING_CHAINS picks", () => {
+  assert.deepEqual(settings({}).chains, ["base", "solana"]);
+  assert.deepEqual(settings({ TRADING_CHAINS: "base" }).chains, ["base"]);
+  assert.deepEqual(settings({ TRADING_CHAINS: "solana" }).chains, ["solana"]);
+  assert.equal(settings({}).solana.reserveSol, 0.05);
+  assert.equal(settings({}).solana.maxRoundTripLossPct, 1.5);
+  assert.equal(settings({}).solana.stocks, false);
+  assert.equal(settings({}).solana.dryRun, true);
+  assert.equal(settings({ TRADING_SOL_DRY_RUN: "false" }).solana.dryRun, false, "Solana can go live alone");
+  assert.equal(settings({ TRADING_SOL_DRY_RUN: "false" }).dryRun, true, "Base stays dry");
+  assert.equal(settings({ TRADING_DRY_RUN: "false" }).solana.dryRun, false, "unset follows TRADING_DRY_RUN");
+});
