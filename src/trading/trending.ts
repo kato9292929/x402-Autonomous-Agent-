@@ -34,21 +34,33 @@ const pathOf = (u: string) => {
 };
 
 /**
- * Seller Probe's CoinGecko onchain token endpoint, if today's selection has it
- * (as described, fresh, payable, listed). The trending and token-info requests
- * are built from it.
+ * The Seller Probe verdict the CoinGecko purchases rest on: a CoinGecko
+ * onchain x402 endpoint in today's selection (as described, fresh, payable,
+ * listed). The onchain token endpoint first; otherwise any other CoinGecko
+ * onchain endpoint (search/pools …) — the same seller, API and payment. On
+ * 2026-12-07 Seller Probe moved the token endpoint to A1 ("usage not
+ * published") while search/pools stayed as described; resting on the token
+ * endpoint alone stopped every purchase. The trending, token-info and
+ * token-price requests are built from the one returned (`Target.id` records
+ * which).
  */
 export function coingeckoBase(items: CuratedItem[], catalog: Map<string, CatalogEntry | null>, now: Date): Target | null {
   const { targets, refused } = selectTargets(items, catalog, { today: now });
   const isToken = (host: string, url: string) => host === COINGECKO && ONCHAIN_TOKEN.test(pathOf(url));
-  const t = targets.find((x) => isToken(x.host, x.url));
-  if (t) return t;
-  // The per-operator limit of the 06:00 selection does not apply here: the
-  // endpoint passed every other condition when it is refused only for that.
-  const capped = refused.find((r) => isToken(r.host, r.url) && /同じ事業者の上限/.test(r.reason));
-  if (!capped) return null;
-  const again = selectTargets(items.filter((i) => i.id === capped.id), catalog, { today: now });
-  return again.targets[0] ?? null;
+  const isOnchain = (host: string, url: string) => host === COINGECKO && /\/api\/v3\/x402\/onchain\/./.test(pathOf(url));
+  // The per-operator limit of the 06:00 selection does not apply here: an
+  // endpoint refused only for that passed every other condition.
+  const capped = (match: (h: string, u: string) => boolean): Target | null => {
+    const r = refused.find((x) => match(x.host, x.url) && /同じ事業者の上限/.test(x.reason));
+    return r ? selectTargets(items.filter((i) => i.id === r.id), catalog, { today: now }).targets[0] ?? null : null;
+  };
+  return (
+    targets.find((x) => isToken(x.host, x.url)) ??
+    capped(isToken) ??
+    targets.find((x) => isOnchain(x.host, x.url)) ??
+    capped(isOnchain) ??
+    null
+  );
 }
 
 function pointAt(base: Target, path: string, query: Record<string, string>, extra: Array<{ in: string; name: string; value: unknown }>, key: string): Target {
