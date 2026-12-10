@@ -116,6 +116,15 @@ test("the trending and token-info requests are Seller Probe's CoinGecko request 
   assert.ok(i.request.values!.some((v) => v.name === "address" && v.value === A));
   // Without Seller Probe's verdict nothing is built.
   assert.equal(coingeckoBase([{ ...item, last: { ...item.last, v1_category: "not_as_described" } }], new Map(), NOW), null);
+  // The token endpoint judged otherwise (2026-12-07: A1, usage not published), search/pools still as described:
+  // the purchases rest on search/pools, and the requests are built the same way.
+  const pools = { ...item, id: "cg-pools", url: "https://pro-api.coingecko.com/api/v3/x402/onchain/search/pools", last: { ...item.last, request: { method: "GET", url: "https://pro-api.coingecko.com/api/v3/x402/onchain/search/pools?query=weth&network=base", values: [] } } };
+  const viaPools = coingeckoBase([{ ...item, last: { ...item.last, category: "A1", v1_category: "no_usage" } }, pools], new Map(), NOW)!;
+  assert.equal(viaPools.id, "cg-pools");
+  assert.equal(trendingTarget(viaPools).request.url, t.request.url);
+  // Not another seller's endpoint, and not the bare /onchain root.
+  assert.equal(coingeckoBase([{ ...pools, host: "api.example.com", url: "https://api.example.com/api/v3/x402/onchain/search/pools", last: { ...pools.last, request: { method: "GET", url: "https://api.example.com/api/v3/x402/onchain/search/pools", values: [] } } }], new Map(), NOW), null);
+  assert.equal(coingeckoBase([{ ...pools, url: "https://pro-api.coingecko.com/api/v3/x402/onchain", last: { ...pools.last, request: { method: "GET", url: "https://pro-api.coingecko.com/api/v3/x402/onchain", values: [] } } }], new Map(), NOW), null);
 });
 
 /** Uniswap /quote stand-in: buy gives `out` tokens, sell gives `back` USDC. */

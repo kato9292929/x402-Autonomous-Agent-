@@ -19,7 +19,7 @@ The code is in `src/trading/` (`select.ts`, `trending.ts`, `stocks.ts`, `venue.t
 **Data (CoinGecko over x402, $0.005 a call on Base).**
 - `GET /api/v3/x402/onchain/networks/base/trending_pools?duration=1h&include=base_token,quote_token,dex&include_gt_community_data=true` (20 pools).
 - `GET /api/v3/x402/onchain/networks/base/tokens/{address}?include=top_pools`, for the top three candidates.
-- **Chosen through Seller Probe.** Both are built from Seller Probe's CoinGecko onchain token request, which must be judged "as described" by the same `selectTargets` as the 06:00 purchase. Only the path and query are changed, and the changed inputs are recorded. Without that verdict nothing is bought that hour.
+- **Chosen through Seller Probe.** They are built from a CoinGecko onchain x402 endpoint that Seller Probe judges "as described" through the same `selectTargets` as the 06:00 purchase: the token endpoint first, otherwise another CoinGecko onchain endpoint such as `search/pools` (same seller, API and payment; since 2026-12-07 the token endpoint is A1, "usage not published"). Only the path and query are changed, and the changed inputs are recorded; each cycle notes which verdict it rests on. Without one, nothing is bought that cycle.
 - Paid with the shared `buyTarget` and judged by Seller Probe's checks. A trending list or token info that fails a check is not used.
 
 **Filters (code, all settable).** Each condition is checked for every pool, so the record counts the drops per condition:

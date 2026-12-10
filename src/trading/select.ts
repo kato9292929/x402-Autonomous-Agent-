@@ -267,9 +267,10 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
   });
   const cg = src ? coingeckoBase(src.items, src.catalog, at) : null;
   if (!cg) {
-    r.notes.push("Seller Probe does not list CoinGecko's onchain token endpoint as described today: no trending data bought");
+    r.notes.push("Seller Probe lists no CoinGecko onchain endpoint as described today: no data bought");
     return finish();
   }
+  r.notes.push(`CoinGecko purchases rest on Seller Probe's verdict for ${new URL(cg.url).pathname.replace("/api/v3/x402", "")} (${cg.reason.probeVerdict}, ${cg.reason.probeDate})`);
   const base = chain.dataTarget(cg);
   const spent = { usd: 0 };
   const buy = async (list: Array<{ key: string; target: ReturnType<typeof trendingTarget> }>): Promise<ResearchResult> => {
