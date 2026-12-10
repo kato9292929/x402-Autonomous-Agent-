@@ -273,6 +273,20 @@ test("a manual force of a token outside the candidates: round-trip check, then t
   }
 });
 
+test("xStocks off: one reaching the Solana trending list is dropped (stocks_off), whatever the market hours", () => {
+  const xs = { ...solTrending.data[0], id: "solana_XsPool111111111111111111111111111111111", attributes: { ...solTrending.data[0].attributes, address: "XsPool111111111111111111111111111111111", name: "SPCXx / USDC" }, relationships: { ...solTrending.data[0].relationships, base_token: { data: { id: "solana_Xs3oZwbHvqis4NYcf4YKWmEia2eC84wSiVrcYcTqpH8", type: "token" } } } };
+  const json = { data: [xs], included: [...solTrending.included, { id: "solana_Xs3oZwbHvqis4NYcf4YKWmEia2eC84wSiVrcYcTqpH8", type: "token", attributes: { address: "Xs3oZwbHvqis4NYcf4YKWmEia2eC84wSiVrcYcTqpH8", symbol: "SPCXx", name: "SpaceX xStock", decimals: 8, coingecko_coin_id: null } }] };
+  const ps = parseTrending(json, new Date("2026-12-07T12:00:00Z"), "solana");
+  const ops = solanaOps(settings({}));
+  assert.equal(ops.stocksAllowed, false);
+  assert.equal(ops.isStock(ps[0].base), true, "recognised by its name");
+  const f = filterPools(ps, settings({}).filters, { network: "solana", quotes: new Set([SOL_USDC, WSOL]), isStock: (t) => ops.isStock(t), stocksAllowed: ops.stocksAllowed, marketOpen: true });
+  assert.equal(f.passed.length, 0);
+  assert.equal(f.counts.stocks_off, 1);
+  const on = solanaOps(settings({ TRADING_SOL_STOCKS: "true" }));
+  assert.equal(filterPools(ps, settings({}).filters, { network: "solana", quotes: new Set([SOL_USDC, WSOL]), isStock: (t) => on.isStock(t), stocksAllowed: on.stocksAllowed, marketOpen: true }).passed.length, 1, "allowed once xStocks are on");
+});
+
 test("ledger per chain: records without a chain are Base", () => {
   const sel = (chain: string | undefined, data: number) => ({ kind: "select", chain, dryRun: true, research: { spentUsd: data, pendingUsd: 0 }, decision: { llm: null }, position: null, swap: null, gasUsd: null }) as any;
   const selects = [sel(undefined, 0.02), sel("solana", 0.015), sel("solana", 0.01)];

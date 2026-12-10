@@ -107,6 +107,7 @@ The same select cycle runs on Solana; `TRADING_CHAINS` (default `base,solana`) p
 **xStocks.**
 - Listed from Backed's public API (`https://api.xstocks.fi/api/v2/public/assets`, Solana deployments), then kept only where Jupiter shows liquidity ≥ `TRADING_MIN_RESERVE_USD`; the `TRADING_SOL_STOCK_TOP` (10) most liquid. On 2026-12-07: 1,420 listed, 20 with ≥ $100k.
 - Bought only while the US market is open, exit on the stock rules — the same as Base.
+- While they are off, an xStock reaching the Solana trending list is dropped too (`stocks_off`); it is recognised by Backed's list (loaded daily even while off), its CoinGecko id or its name.
 - **Off by default.** Backed's pages exclude the US, US persons and the UK, and "any other jurisdiction" where the offer would be unlawful; Japan is not named, and the full restricted-country list (in the prospectus at assets.backed.fi) could not be read from here. Set `TRADING_SOL_STOCKS=true` once eligibility is confirmed.
 
 **Token-2022.**

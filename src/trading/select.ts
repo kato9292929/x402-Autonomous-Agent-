@@ -298,7 +298,8 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
   } else {
     const pools = parseTrending(trending.json, at, chain.network);
     r.trending = pools.map((p) => ({ rank: p.rank, pool: p.address, name: p.name, dex: p.dex, token: p.base.address, symbol: p.base.symbol, quote: p.quote.symbol, reserveUsd: p.reserveUsd, volume24hUsd: p.volume24hUsd, ageH: p.ageH === null ? null : Math.round(p.ageH * 10) / 10, susReports: p.susReports, h1Pct: p.priceChangePct.h1 ?? null, h24Pct: p.priceChangePct.h24 ?? null }));
-    const f = filterPools(pools, cfg.filters, { held: heldSet, blocked: blockedNow, marketOpen: market.open, isStock: (t) => chain.isStock(t), network: chain.network, quotes: chain.quotes });
+    await chain.prepare?.();
+    const f = filterPools(pools, cfg.filters, { held: heldSet, blocked: blockedNow, marketOpen: market.open, isStock: (t) => chain.isStock(t), stocksAllowed: chain.stocksAllowed, network: chain.network, quotes: chain.quotes });
     r.filters = { passed: f.passed.length, counts: f.counts, dropped: f.dropped };
     if (!f.passed.length) r.notes.push(`none of ${pools.length} trending pools passed the filters`);
     else if (!w) r.notes.push("wallet not configured: sellability not checked");
@@ -354,7 +355,9 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
   // A manual force of a token outside the candidates: the round-trip check, then the caps below.
   if (opts.force && w && !cands.some((c) => c.pool.base.address === chain.norm(opts.force!.token))) {
     const ref = { address: chain.norm(opts.force.token), symbol: opts.force.symbol ?? null, name: null, decimals: null };
-    if (chain.isStock(ref) && !market.open) r.notes.push(`forced token is a tokenized stock and ${market.reason}: not bought`);
+    await chain.prepare?.();
+    if (chain.isStock(ref) && !chain.stocksAllowed) r.notes.push("forced token is a tokenized stock, and tokenized stocks are off on this chain: not bought");
+    else if (chain.isStock(ref) && !market.open) r.notes.push(`forced token is a tokenized stock and ${market.reason}: not bought`);
     else if (blockedNow.has(ref.address) || heldSet.has(ref.address)) r.notes.push("forced token is blocked or already held: not bought");
     else {
       const sell = await chain.sellability(ref);

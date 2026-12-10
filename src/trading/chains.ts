@@ -73,6 +73,10 @@ export interface ChainOps {
   swap(plan: TokenSwapPlan, venue: Venue, dryRun: boolean): Promise<SwapRecord | string>;
   gasUsd(rec: SwapRecord): Promise<number | null>;
   isStock(t: TokenRef): boolean;
+  /** Whether tokenized stocks may be bought on this chain at all (Solana's xStocks: TRADING_SOL_STOCKS). */
+  stocksAllowed: boolean;
+  /** Load what isStock needs (Solana: Backed's xStocks list, cached a day). */
+  prepare?(): Promise<void>;
   /** The tokenized stocks this cycle may consider, or why none. */
   stocks(): Promise<{ tokens: Array<{ address: string; symbol: string }>; note: string | null }>;
   /** Token-2022 facts (Solana only). */
@@ -143,6 +147,7 @@ export function baseOps(cfg: Settings): ChainOps {
       return p ? Math.round(eth * p * 1e6) / 1e6 : null;
     },
     isStock: (t) => isTokenizedStock(t, cfg.stockTokens),
+    stocksAllowed: true,
     stocks: async () => ({ tokens: cfg.stockTokens, note: cfg.stockTokens.length ? null : "TRADING_STOCK_TOKENS=none" }),
     venues: ["uniswap", "kyber"],
   };
@@ -324,7 +329,12 @@ export function solanaOps(cfg: Settings): ChainOps {
       const p = await solUsd();
       return p ? Math.round(sol * p * 1e6) / 1e6 : null;
     },
-    isStock: (t) => stockSet().has(t.address) || /xstock/i.test(t.coingeckoId ?? "") || /xStock$/.test(t.name ?? ""),
+    isStock: (t) => stockSet().has(t.address) || /xstock/i.test(t.coingeckoId ?? "") || /xStock$/i.test(t.name ?? ""),
+    stocksAllowed: s.stocks,
+    // The xStocks list is loaded even while xStocks are off, so one reaching the trending list is recognised.
+    prepare: async () => {
+      await xstocksList().catch(() => undefined);
+    },
     stocks: async () => {
       if (!s.stocks) return { tokens: [], note: "xStocks off (TRADING_SOL_STOCKS is not true): eligibility of a Japanese company not confirmed" };
       const tokens = await liquidXstocks(cfg.filters.minReserveUsd, s.stockTop, key());

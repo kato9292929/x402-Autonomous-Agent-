@@ -191,6 +191,7 @@ export const FILTERS = [
   "already_held",
   "blocked",
   "market_closed",
+  "stocks_off",
 ] as const;
 export type FilterName = (typeof FILTERS)[number];
 
@@ -217,6 +218,8 @@ export function filterPools(
     blocked?: Set<string>;
     marketOpen?: boolean;
     isStock?: (t: TokenRef) => boolean;
+    /** false: tokenized stocks may not be bought on this chain (Solana's xStocks while their eligibility is unconfirmed). */
+    stocksAllowed?: boolean;
     /** The chain's network id and its quote tokens (default Base: USDC, WETH). */
     network?: string;
     quotes?: Set<string>;
@@ -251,7 +254,9 @@ export function filterPools(
     if (o.held?.has(t)) fail("already_held", "already held");
     if (o.blocked?.has(t)) fail("blocked", "blocked after a failed check");
     // A tokenized stock is bought only while the US market is open.
-    if (o.marketOpen === false && o.isStock?.(p.base)) fail("market_closed", "tokenized stock: the US market is closed");
+    const stock = o.isStock?.(p.base) ?? false;
+    if (stock && o.stocksAllowed === false) fail("stocks_off", "tokenized stock: not bought on this chain (TRADING_SOL_STOCKS)");
+    else if (o.marketOpen === false && stock) fail("market_closed", "tokenized stock: the US market is closed");
     if (!why.length) passedTokens.add(t);
     if (why.length) res.dropped.push({ rank: p.rank, pool: p.address, token: t, symbol: p.base.symbol, reasons: why, detail });
     else res.passed.push(p);
