@@ -59,14 +59,28 @@ export type Preflight =
   | { ok: false; status: number | null; verdict: Verdict; reason: string };
 
 /** The unpaid answer to the request: 402 and what it offers, or why not to pay. */
+/** Waits between tries of the unpaid request when the seller answers 5xx (replaced in tests). */
+export const PREFLIGHT_RETRY = { tries: 3, waitMs: 1_500 };
+
 export async function preflight(req: SpBuyRecord["request"], t: Target, fetchImpl: typeof fetch): Promise<Preflight> {
   let res: Response;
-  try {
-    res = await fetchImpl(req.url, { ...requestInit(req), signal: AbortSignal.timeout(20_000) });
-  } catch (err) {
-    return { ok: false, status: null, verdict: "not_bought", reason: `支払いなしの要求が失敗: ${String(err).slice(0, 120)}` };
+  let text = "";
+  // The unpaid request costs nothing, so a seller's transient 5xx is tried again
+  // (CoinGecko's x402 answered 502 to about one call in six on 2026-12-10).
+  for (let attempt = 1; ; attempt++) {
+    try {
+      res = await fetchImpl(req.url, { ...requestInit(req), signal: AbortSignal.timeout(20_000) });
+    } catch (err) {
+      return { ok: false, status: null, verdict: "not_bought", reason: `支払いなしの要求が失敗: ${String(err).slice(0, 120)}` };
+    }
+    text = await res.text().catch(() => "");
+    if (res.status < 500 || attempt >= PREFLIGHT_RETRY.tries) break;
+    await new Promise((r) => setTimeout(r, PREFLIGHT_RETRY.waitMs * attempt));
   }
-  const text = await res.text().catch(() => "");
+  if (res.status >= 500) {
+    // The seller failed, not our input: not bought, and not counted as a mismatch.
+    return { ok: false, status: res.status, verdict: "not_bought", reason: `seller answered HTTP ${res.status} to the unpaid request ${PREFLIGHT_RETRY.tries} times — 払わない` };
+  }
   if (res.status !== 402) {
     return { ok: false, status: res.status, verdict: "input_mismatch", reason: `HTTP ${res.status} on ${req.method}, not 402 — 払わない` };
   }
