@@ -761,7 +761,7 @@ function pnlBlock(total, v1, v2, label, headline) {
     </div>`;
 }
 
-const FILTER_LABEL = { market_closed: 'stock, US market closed', network: 'not Base', quote_token: 'quote not USDC/WETH', token_is_usdc_or_weth: 'USDC/WETH itself', liquidity: 'liquidity', volume_24h: '24h volume', pool_age: 'pool age', suspicious_reports: 'suspicious reports', duplicate_token: 'duplicate', already_held: 'held', blocked: 'blocked' };
+const FILTER_LABEL = { stocks_off: 'stock, not traded on this chain', market_closed: 'stock, US market closed', network: 'not Base', quote_token: 'quote not USDC/WETH', token_is_usdc_or_weth: 'USDC/WETH itself', liquidity: 'liquidity', volume_24h: '24h volume', pool_age: 'pool age', suspicious_reports: 'suspicious reports', duplicate_token: 'duplicate', already_held: 'held', blocked: 'blocked' };
 
 const VENUE_LABEL = { uniswap: 'Uniswap', kyber: 'KyberSwap', jupiter: 'Jupiter' };
 
