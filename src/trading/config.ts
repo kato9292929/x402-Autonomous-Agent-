@@ -26,6 +26,7 @@
  *   TRADING_MIN_RESERVE_USD    100000  pool liquidity (reserve_in_usd)
  *   TRADING_MIN_VOLUME_24H_USD 50000   TRADING_MIN_POOL_AGE_H      24
  *   TRADING_MAX_SUS_REPORTS    0       CoinGecko community "suspicious" reports
+ *   TRADING_DROP_STABLECOINS   "false" keeps USD stablecoins (price $1 ± 3%, |24h| < 1%)
  *   TRADING_SELL_TEST_USD      5       TRADING_MAX_ROUND_TRIP_LOSS_PCT 3
  *   TRADING_TOKEN_INFO_TOP     3       candidates whose token info is bought
  *   TRADING_STOCK_TOKENS       the 10 base.org/stocks tokens (comma-separated
@@ -109,6 +110,8 @@ export interface Settings {
     minReserveUsd: number;
     minVolume24hUsd: number;
     minPoolAgeH: number;
+    /** Drop USD stablecoins (price within $1 ± 3%, |24h change| < 1%): they cannot meet the exit rules. */
+    dropStablecoins: boolean;
     maxSusReports: number;
     sellTestUsd: number;
     maxRoundTripLossPct: number;
@@ -177,6 +180,7 @@ export function settings(env: Env = process.env): Settings {
       minReserveUsd: num(env.TRADING_MIN_RESERVE_USD, 100_000),
       minVolume24hUsd: num(env.TRADING_MIN_VOLUME_24H_USD, 50_000),
       minPoolAgeH: num(env.TRADING_MIN_POOL_AGE_H, 24),
+      dropStablecoins: env.TRADING_DROP_STABLECOINS !== "false",
       maxSusReports: num(env.TRADING_MAX_SUS_REPORTS, 0),
       sellTestUsd: num(env.TRADING_SELL_TEST_USD, 5, 0.5),
       maxRoundTripLossPct: num(env.TRADING_MAX_ROUND_TRIP_LOSS_PCT, 3),

@@ -12,7 +12,7 @@ import { x402HTTPClient } from "@x402/core/client";
 import { registerExactSvmScheme, ExactSvmScheme } from "@x402/svm/exact/client";
 import type { TransactionPartialSigner } from "@solana/kit";
 import type { PaymentRequirements } from "@x402/core/types";
-import { priceOf } from "../payment-guard";
+import { priceOf, withSlimPaymentHeader } from "../payment-guard";
 
 export const SOLANA_MAINNET = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
 
@@ -49,10 +49,10 @@ export function buildSvmPayingClient(o: {
   let sentHeader: string | null = null;
   const inner = o.fetchImpl ?? fetch;
   const capturing: typeof fetch = async (input, init) => {
-    const h = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
-    const ph = h.get("PAYMENT-SIGNATURE") ?? h.get("X-PAYMENT");
-    if (ph) sentHeader = ph;
-    return inner(input, init);
+    // A large header has the echoed 402 extensions dropped (slimPaymentHeader).
+    const slim = withSlimPaymentHeader(input, init);
+    if (slim.header) sentHeader = slim.header;
+    return inner(slim.input, slim.init);
   };
   const paying = wrapFetchWithPayment(capturing, http);
   return {

@@ -192,6 +192,7 @@ export const FILTERS = [
   "blocked",
   "market_closed",
   "stocks_off",
+  "stablecoin",
 ] as const;
 export type FilterName = (typeof FILTERS)[number];
 
@@ -245,6 +246,10 @@ export function filterPools(
     if (quotes.has(t)) fail("token_is_usdc_or_weth", `token ${p.base.symbol ?? t}`);
     if (!(p.reserveUsd !== null && p.reserveUsd >= f.minReserveUsd)) fail("liquidity", `liquidity $${Math.round(p.reserveUsd ?? 0)} < $${f.minReserveUsd}`);
     if (!(p.volume24hUsd !== null && p.volume24hUsd >= f.minVolume24hUsd)) fail("volume_24h", `24h volume $${Math.round(p.volume24hUsd ?? 0)} < $${f.minVolume24hUsd}`);
+    // A USD stablecoin cannot meet the exit rules; Claude would only be paid to say so.
+    const h24 = p.priceChangePct.h24;
+    if (f.dropStablecoins !== false && p.priceUsd !== null && Math.abs(p.priceUsd - 1) <= 0.03 && h24 !== null && h24 !== undefined && Math.abs(h24) < 1)
+      fail("stablecoin", `USD stablecoin (price $${p.priceUsd.toFixed(4)}, 24h ${h24}%)`);
     if (!(p.ageH !== null && p.ageH >= f.minPoolAgeH)) fail("pool_age", `pool age ${p.ageH === null ? "?" : p.ageH.toFixed(1)}h < ${f.minPoolAgeH}h`);
     // No community data is not "no reports": it fails.
     if (p.susReports === null) fail("suspicious_reports", "community data missing");

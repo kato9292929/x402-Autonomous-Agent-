@@ -78,6 +78,11 @@ test("filterPools: every condition evaluated and counted; no community data fail
   assert.equal(f.counts.volume_24h, 1);
   assert.deepEqual(f.dropped.find((d) => d.pool === "0x05")!.reasons, ["volume_24h", "pool_age"]);
   assert.match(f.dropped.find((d) => d.pool === "0x06")!.detail.join(), /community data missing/);
+  // A USD stablecoin is dropped before Claude is asked (TRADING_DROP_STABLECOINS=false keeps it).
+  const stable = { ...pool("0x30", C, USDC.toLowerCase(), { sus: 0 }), attributes: { ...pool("0x30", C, USDC.toLowerCase(), { sus: 0 }).attributes, base_token_price_usd: "1.0027", price_change_percentage: { h1: "0.2", h24: "0.04" } } };
+  const fs = filterPools(parseTrending({ data: [stable], included: trendingJson.included }, NOW), settings({}).filters);
+  assert.equal(fs.counts.stablecoin, 1);
+  assert.equal(filterPools(parseTrending({ data: [stable], included: trendingJson.included }, NOW), settings({ TRADING_DROP_STABLECOINS: "false" }).filters).passed.length, 1);
   const twin = filterPools(parseTrending({ data: [pool("0x10", C, USDC.toLowerCase(), { sus: 1 }), pool("0x11", C, WETH, { sus: 0 })], included: trendingJson.included }, NOW), settings({}).filters);
   assert.equal(twin.passed.length, 0, "a report on one pool of a token drops its other pools");
   assert.match(twin.dropped[1].detail.join(), /another pool/);

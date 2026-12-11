@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { preflight, PREFLIGHT_RETRY } from "../spbuy/buy";
+import { slimPaymentHeader, withSlimPaymentHeader } from "../payment-guard";
 
 PREFLIGHT_RETRY.waitMs = 0;
 
@@ -46,4 +47,23 @@ test("a 404 is not tried again and stays an input mismatch", async () => {
   assert.equal(s.calls(), 1);
   assert.equal(p.ok, false);
   if (!p.ok) assert.equal(p.verdict, "input_mismatch");
+});
+
+
+test("a payment header over 6 KB drops the echoed 402 extensions; what was signed is unchanged", () => {
+  const payload = { x402Version: 2, payload: { transaction: "T".repeat(664) }, accepted: { network: "solana:x", amount: "5000" }, resource: { url: "https://x" }, extensions: { bazaar: { schema: "s".repeat(5400) } } };
+  const big = Buffer.from(JSON.stringify(payload)).toString("base64");
+  assert.ok(big.length > 8000);
+  const slim = slimPaymentHeader(big);
+  assert.ok(slim.length < 2000);
+  const back = JSON.parse(Buffer.from(slim, "base64").toString("utf8"));
+  assert.equal(back.extensions, undefined);
+  assert.deepEqual(back.payload, payload.payload);
+  assert.deepEqual(back.accepted, payload.accepted);
+  assert.deepEqual(back.resource, payload.resource);
+  const small = Buffer.from(JSON.stringify({ ...payload, extensions: { a: 1 } })).toString("base64");
+  assert.equal(slimPaymentHeader(small), small, "small headers are left alone");
+  const r = withSlimPaymentHeader("https://x", { headers: { "PAYMENT-SIGNATURE": big } });
+  assert.equal(new Headers(r.init!.headers).get("PAYMENT-SIGNATURE"), slim);
+  assert.equal(r.header, slim);
 });
