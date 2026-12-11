@@ -12,7 +12,7 @@ import { wrapFetchWithPayment, x402Client } from "@x402/fetch";
 import { x402HTTPClient } from "@x402/core/client";
 import { ExactEvmScheme, type ClientEvmSigner } from "@x402/evm";
 import type { PaymentRequired, PaymentRequirements } from "@x402/core/types";
-import { isSignableLeg, priceOf } from "../payment-guard";
+import { isSignableLeg, priceOf, withSlimPaymentHeader } from "../payment-guard";
 
 export type Selector = (version: number, reqs: PaymentRequirements[]) => PaymentRequirements;
 
@@ -59,10 +59,10 @@ export function buildEvmPayingClient(o: {
   let sentHeader: string | null = null;
   const inner = o.fetchImpl ?? fetch;
   const capturing: typeof fetch = async (input, init) => {
-    const h = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
-    const ph = h.get("PAYMENT-SIGNATURE") ?? h.get("X-PAYMENT");
-    if (ph) sentHeader = ph;
-    return inner(input, init);
+    // A large header has the echoed 402 extensions dropped (slimPaymentHeader).
+    const slim = withSlimPaymentHeader(input, init);
+    if (slim.header) sentHeader = slim.header;
+    return inner(slim.input, slim.init);
   };
   const paying = wrapFetchWithPayment(capturing, http);
   return {

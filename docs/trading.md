@@ -20,7 +20,8 @@ The code is in `src/trading/` (`select.ts`, `trending.ts`, `stocks.ts`, `venue.t
 - `GET /api/v3/x402/onchain/networks/base/trending_pools?duration=1h&include=base_token,quote_token,dex&include_gt_community_data=true` (20 pools).
 - `GET /api/v3/x402/onchain/networks/base/tokens/{address}?include=top_pools`, for the top three candidates.
 - **Chosen through Seller Probe.** They are built from a CoinGecko onchain x402 endpoint that Seller Probe judges "as described" through the same `selectTargets` as the 06:00 purchase: the token endpoint first, otherwise another CoinGecko onchain endpoint such as `search/pools` (same seller, API and payment; since 2026-12-07 the token endpoint is A1, "usage not published"). Only the path and query are changed, and the changed inputs are recorded; each cycle notes which verdict it rests on. Without one, nothing is bought that cycle.
-- Paid with the shared `buyTarget` and judged by Seller Probe's checks. A trending list or token info that fails a check is not used.
+- Paid with the shared `buyTarget` and judged by Seller Probe's checks.
+- A seller's 5xx to the unpaid request is tried again (up to 3 times). A payment header over 6 KB has the 402's echoed `extensions` dropped (the Bazaar schema made a Solana payment header 8,284 bytes, and CoinGecko once answered "400 Request Header Or Cookie Too Large"); what is signed is unchanged. A trending list or token info that fails a check is not used.
 
 **Filters (code, all settable).** Each condition is checked for every pool, so the record counts the drops per condition:
 - Base;
@@ -30,6 +31,7 @@ The code is in `src/trading/` (`select.ts`, `trending.ts`, `stocks.ts`, `venue.t
 - pool age ≥ 24h;
 - community suspicious reports = 0, counted per token: a report on any pool of the token drops all its pools (missing community data counts as a fail);
 - not a token that already passed in a higher-ranked pool, not already held, not blocked.
+- not a USD stablecoin (price within $1 ± 3% and a 24h change under 1%; `TRADING_DROP_STABLECOINS=false` keeps them): it cannot meet the exit rules, and Claude would only be paid to say so.
 
 **Tokenized stocks** (`src/trading/stocks.ts`, `TRADING_STOCK_TOKENS`; `none` leaves them out).
 - One call for all ten: `GET /api/v3/x402/onchain/simple/networks/base/token_price/{addresses}?include_market_cap=true&include_24hr_vol=true&include_24hr_price_change=true&include_total_reserve_in_usd=true` ($0.005), built from Seller Probe's CoinGecko request like the trending list. (`tokens/multi` is not offered over x402.)

@@ -190,3 +190,41 @@ export function isSignableLeg(r: PaymentRequirements): boolean {
   const asset = String((r as { asset?: unknown }).asset ?? "");
   return vc.toLowerCase() === asset.toLowerCase();
 }
+
+
+/**
+ * x402 v2 clients (@x402/core) echo the 402's `extensions` (CoinGecko: the Bazaar
+ * input/output schema, ~4.9 KB) inside the PAYMENT-SIGNATURE header. With a
+ * Solana payment the header came to 8,284 bytes, just over the 8 KB a common
+ * server header limit allows, and CoinGecko answered one paid call with
+ * "400 Request Header Or Cookie Too Large" (2026-12-11). The echo is optional:
+ * the reference server accepts a payload without extensions. Above
+ * SLIM_HEADER_BYTES the echo is dropped; everything signed (payload, accepted,
+ * resource) is kept unchanged.
+ */
+export const SLIM_HEADER_BYTES = 6_000;
+
+export function slimPaymentHeader(value: string): string {
+  if (value.length <= SLIM_HEADER_BYTES) return value;
+  try {
+    const doc = JSON.parse(Buffer.from(value, "base64").toString("utf8"));
+    if (doc?.x402Version !== 2 || !doc.extensions) return value;
+    const { extensions: _dropped, ...rest } = doc;
+    return Buffer.from(JSON.stringify(rest), "utf8").toString("base64");
+  } catch {
+    return value;
+  }
+}
+
+/** The request with its PAYMENT-SIGNATURE header slimmed (see slimPaymentHeader). */
+export function withSlimPaymentHeader(input: RequestInfo | URL, init?: RequestInit): { input: RequestInfo | URL; init?: RequestInit; header: string | null } {
+  const h = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+  const v2 = h.get("PAYMENT-SIGNATURE");
+  const header = v2 ?? h.get("X-PAYMENT");
+  if (!v2) return { input, init, header };
+  const slim = slimPaymentHeader(v2);
+  if (slim === v2) return { input, init, header };
+  h.set("PAYMENT-SIGNATURE", slim);
+  if (input instanceof Request && !init?.headers) return { input: new Request(input, { headers: h }), init, header: slim };
+  return { input, init: { ...init, headers: h }, header: slim };
+}

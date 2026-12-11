@@ -761,7 +761,7 @@ function pnlBlock(total, v1, v2, label, headline) {
     </div>`;
 }
 
-const FILTER_LABEL = { stocks_off: 'stock, not traded on this chain', market_closed: 'stock, US market closed', network: 'not Base', quote_token: 'quote not USDC/WETH', token_is_usdc_or_weth: 'USDC/WETH itself', liquidity: 'liquidity', volume_24h: '24h volume', pool_age: 'pool age', suspicious_reports: 'suspicious reports', duplicate_token: 'duplicate', already_held: 'held', blocked: 'blocked' };
+const FILTER_LABEL = { stablecoin: 'stablecoin', stocks_off: 'stock, not traded on this chain', market_closed: 'stock, US market closed', network: 'not Base', quote_token: 'quote not USDC/WETH', token_is_usdc_or_weth: 'USDC/WETH itself', liquidity: 'liquidity', volume_24h: '24h volume', pool_age: 'pool age', suspicious_reports: 'suspicious reports', duplicate_token: 'duplicate', already_held: 'held', blocked: 'blocked' };
 
 const VENUE_LABEL = { uniswap: 'Uniswap', kyber: 'KyberSwap', jupiter: 'Jupiter' };
 
@@ -769,7 +769,7 @@ function positionRow(x) {
   const last = x.last || {};
   const ageH = (Date.now() - Date.parse(x.openedAt)) / 3_600_000;
   return row({
-    name: `<b>${esc(x.symbol || shortTx(x.token))}</b> held${x.stock || x.source === 'stocks' ? ' · stock' : ''}`,
+    name: `<b>${esc(x.symbol || shortTx(x.token))}</b> held${x.stock || x.source === 'stocks' ? ' · stock' : ''}${x.source === 'manual' ? ' · manual (not chosen by Claude)' : ''}`,
     badge: x.dryRun ? 'paper' : 'live', badgeOk: !x.dryRun,
     cost: last.pnlPct == null ? '—' : `${last.pnlPct >= 0 ? '+' : '−'}${Math.abs(last.pnlPct).toFixed(1)}%`,
     tx: `<a class="settle__tx" href="${x.chain === 'solana' ? 'https://solscan.io/token/' : 'https://basescan.org/token/'}${x.token}" target="_blank" rel="noopener">token</a>`,
@@ -796,7 +796,7 @@ function selectRow(r) {
   const swapTx = sw && sw.circle && sw.circle.txHash;
   const what = d.action === 'buy' ? `buy <b>${esc(d.symbol || '')}</b> $${d.sizeUsd}` : 'no buy';
   return row({
-    name: `${r.manual ? 'manual' : 'scheduled'} select → ${what}${r.plan && r.plan.refused ? ` (not sent: ${esc(r.plan.refused)})` : ''}`,
+    name: `${r.manual ? 'manual' : 'scheduled'} select → ${what}${r.plan && r.plan.forced ? ' · forced by hand, not chosen by Claude' : ''}${r.plan && r.plan.refused ? ` (not sent: ${esc(r.plan.refused)})` : ''}`,
     badge: r.dryRun ? 'dry run' : '', badgeOk: !r.dryRun,
     cost: usdPlain(data, 3),
     tx: swapTx ? txLink(swapTx, 'swap') : '',
@@ -812,7 +812,7 @@ function selectRow(r) {
 function exitRow(x) {
   const tx = x.swap && x.swap.circle && x.swap.circle.txHash;
   return row({
-    name: `sold <b>${esc(x.symbol || shortTx(x.token))}</b> · ${esc(EXIT_LABEL[x.reason] || x.reason)}`,
+    name: `sold <b>${esc(x.symbol || shortTx(x.token))}</b> · ${esc(EXIT_LABEL[x.reason] || x.reason)}${x.position && x.position.source === 'manual' ? ' · bought by hand' : ''}`,
     badge: x.dryRun ? 'paper' : '', badgeOk: !x.dryRun,
     cost: x.realizedUsd == null ? 'failed' : usdSigned(x.realizedUsd, 3),
     tx: tx ? txLink(tx, 'swap') : '',
