@@ -10,6 +10,77 @@ Every claim in this README is backed by real on-chain transactions; see **[On-ch
 
 ---
 
+## Long Tail (CoinGecko API × Superteam): an agent that buys CoinGecko data per call and trades on Solana
+
+**Built from 1 December 2026.** AA existed before December (the daily x402 purchases, Seller Probe, the Arcium runs). Autonomous Trading is a new feature that sits apart from them, and everything in it was built from 2026-12-01 onwards. [docs/since-2026-12-01.md](docs/since-2026-12-01.md) lists each pull request with the date it was merged. [docs/trading.md](docs/trading.md) explains how it works.
+
+Every 3 hours, on Solana and on Base, the agent:
+1. buys CoinGecko's trending pools for the chain (x402, $0.005);
+2. drops pools in code: liquidity, 24h volume, pool age, community "suspicious" reports, quote token, stablecoins;
+3. checks each survivor can be sold back, with a $5 round trip quoted on Jupiter (Solana) or Uniswap/KyberSwap (Base);
+4. buys CoinGecko token info for the top three (x402);
+5. gives everything bought to Claude unedited. Claude picks one token or none, and says which data it used.
+6. buys it with USDC within caps the code enforces: $5 a buy, $20 held, 3 tokens, $0.50 of data a day, and $10 USDC kept in the wallet.
+
+Every 5 minutes the code (not Claude) quotes each position back to USDC. It sells at +20%, −10% or after 48 hours. Everything is counted as one P&L: trades minus data, fees and Claude.
+
+### How CoinGecko API is used
+
+- **Per call over x402, no API key.** Every CoinGecko call is an x402 request to `pro-api.coingecko.com/api/v3/x402/…`, paid per call in USDC from the agent's own wallet. On Solana it pays in Solana USDC from the Circle wallet `7PVToVBASYgo7c7BfqdditPgud1xnDrSpCgCBaQyL6tY`; on Base, from `0xAE7C…feC8`. The repository holds no CoinGecko key.
+- **Endpoints:**
+  - `GET /onchain/networks/{solana|base}/trending_pools?duration=1h&include=base_token,quote_token,dex&include_gt_community_data=true`: the candidates, their liquidity, volume, pool age and community reports.
+  - `GET /onchain/networks/{network}/tokens/{address}?include=top_pools`: token info for the top three.
+  - `GET /onchain/simple/networks/{network}/token_price/{addresses}?include_market_cap=true&include_24hr_vol=true&include_24hr_price_change=true&include_total_reserve_in_usd=true`: tokenized stocks, one call for all of them.
+- **Core to the decision.** The filters run on CoinGecko's fields, and Claude reads the CoinGecko bodies as they came. Each run records which data Claude used and which it did not.
+- **Checked before use.** Each CoinGecko answer goes through x402 Seller Probe's content checks. CoinGecko is bought only while Seller Probe judges a CoinGecko onchain endpoint "as described".
+- **Attribution.** "Data by CoinGecko API" is shown on [aa.x402jp.com](https://aa.x402jp.com/#trading) wherever this data appears.
+
+### How Solana is used
+
+- **Payments:** every CoinGecko call on the Solana side is an x402 payment in Solana USDC. A Circle Developer-Controlled Wallet signs it (`src/probe/svm-client.ts`, `src/circle/solana-signer.ts`).
+- **Trading:** swaps use Jupiter Swap API V2, Order & Execute (`src/trading/jupiter.ts`).
+  - `GET /order` with the Circle wallet as the taker.
+  - The returned transaction is signed by Circle's sign-transaction API.
+  - `POST /execute`.
+- **Quotes:** the round trip and the valuation of positions use Jupiter quotes.
+- **On-chain reads:** USDC and SOL balances, fees from the confirmed transaction, and the Token-2022 extensions of a mint (pause, permanent delegate, transfer hook), all over Solana RPC. A paused mint is never bought.
+- **Separate wallet:** Solana keeps its own floor (USDC $10, SOL 0.05) and its own counters.
+- **Explorer:** transactions on the site link to [Solscan](https://solscan.io).
+
+### Setup
+
+```bash
+git clone https://github.com/kato9292929/x402-Autonomous-Agent-.git
+cd x402-Autonomous-Agent-
+npm ci
+cp .env.example .env    # fill in your own values; never commit .env
+npm run build
+npm start               # the server, the site on :3000, and the 3-hour / 5-minute loops
+npm test                # 390+ tests, no network or keys needed
+```
+
+What `.env` needs for Autonomous Trading ([.env.example](.env.example) lists them all, with no real values):
+- `CIRCLE_API_KEY` and `CIRCLE_ENTITY_SECRET`.
+- `CIRCLE_SOLANA_WALLET_ID` and `CIRCLE_SOLANA_WALLET_ADDRESS`: the Solana wallet, holding Solana USDC and a little SOL.
+- `CIRCLE_EVM_WALLET_ID` and `CIRCLE_EVM_WALLET_ADDRESS`: the Base wallet.
+- `ANTHROPIC_API_KEY`: Claude.
+- `UNISWAP_API_KEY`: Base only.
+- `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`: state and records; in memory if unset.
+- `SOLANA_RPC_URL`: optional.
+- `JUPITER_API_KEY`: optional, free.
+
+Everything is a dry run unless `TRADING_DRY_RUN=false` (or `TRADING_SOL_DRY_RUN=false` for Solana alone). A dry run buys the data, asks Claude, and quotes and signs the swap, but sends nothing.
+
+### Screenshots
+
+The figures below are from dry runs; no live trade had been sent yet.
+
+![Net P&L per chain and in total: trades − data − fees − Claude](docs/img/long-tail-pnl.png)
+
+![Each 3-hour selection on Solana: CoinGecko trending, filters, round trips, Claude's decision and reason (Data by CoinGecko API)](docs/img/long-tail-card.png)
+
+---
+
 ## Why this is relevant to Circle
 
 - **Circle DCW is the signer of record.** The agent's Base (EVM) x402 payments are signed by a Circle Developer-Controlled Wallet (`0xAE7C34B72D0f49605ee2448C5f0D0eCFB4fcfeC8`) — no raw private key in the hot path. Entity-secret encryption (RSA-OAEP) and Circle's signing APIs are used directly.
