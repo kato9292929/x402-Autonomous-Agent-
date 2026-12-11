@@ -67,3 +67,24 @@ test("a payment header over 6 KB drops the echoed 402 extensions; what was signe
   assert.equal(new Headers(r.init!.headers).get("PAYMENT-SIGNATURE"), slim);
   assert.equal(r.header, slim);
 });
+
+import { research, RETRY_PAID_5XX_MS } from "../trading/research";
+RETRY_PAID_5XX_MS.ms = 0;
+
+test("research: a paid call that answers 5xx with no transfer is bought once more; a 4xx is not", async () => {
+  const target = { id: "cg", operator: "CoinGecko", operatorKey: "k", host: "pro-api.coingecko.com", url: req.url, description: null, category: "data", priceUsd: 0.005, network: "eip155:8453", request: req, reason: { probeDate: "x", probeVerdict: "C3", probeTx: null, listed: "x" } } as any;
+  const run = async (paid: number[]) => {
+    let n = 0;
+    const client = { fetch: async () => { const st = paid[Math.min(n++, paid.length - 1)]; return new Response(st === 200 ? '{"data":{"id":"x"}}' : "err", { status: st, headers: { "content-type": "application/json" } }); }, lastPaymentHeader: () => null, takeChallenge: () => undefined, walletAddress: "0x1", networks: ["eip155:8453"] } as any;
+    const res = await research([{ key: "token_info:ZEC", target }], { client, fetchImpl: (async () => paid402()) as any, perTriggerUsd: 0.05, dailyLeftUsd: 0.5, find: (async () => null) as any });
+    return { res, calls: n };
+  };
+  const a = await run([502, 200]);
+  assert.equal(a.calls, 2, "bought once more after the 502");
+  assert.match(a.res.bought[0].record.verdict_reason, /second try; the first answered HTTP 502/);
+  assert.ok(a.res.bought[0].body);
+  const b = await run([404]);
+  assert.equal(b.calls, 1, "a 4xx is not bought again");
+  const c = await run([502, 502]);
+  assert.equal(c.calls, 2, "only once more");
+});

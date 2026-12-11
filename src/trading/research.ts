@@ -112,6 +112,9 @@ export function researchTargets(
   return { targets: out, considered: targets.length };
 }
 
+/** Wait before buying again after a 5xx with no transfer (replaced in tests). */
+export const RETRY_PAID_5XX_MS = { ms: 2_000 };
+
 export interface Bought {
   key: string;
   record: SpBuyRecord;
@@ -159,13 +162,27 @@ export async function research(
       res.skipped.push({ key, host: target.host, reason: `daily data budget (left $${o.dailyLeftUsd.toFixed(3)})` });
       continue;
     }
-    const r = await buyTarget(target, rebuildRequest(target), {
-      client: o.client,
-      fetchImpl,
-      dryRun: o.dryRun,
-      path: o.path ?? "event-research",
-      findSettlement: o.find ?? findSettlement,
-    });
+    const buyOnce = () =>
+      buyTarget(target, rebuildRequest(target), {
+        client: o.client,
+        fetchImpl,
+        dryRun: o.dryRun,
+        path: o.path ?? "event-research",
+        findSettlement: o.find ?? findSettlement,
+      });
+    let r = await buyOnce();
+    // The paid request answered 5xx and no transfer was found on chain ("not
+    // settled", no body): it is bought once more. CoinGecko answered token info
+    // this way several times on 2026-12-10/11. A delivered or paid answer is
+    // never retried. If the first signed payment still settled later, the most
+    // this could pay twice is one call's price (CoinGecko: $0.005).
+    const s = r.record.http_status ?? 0;
+    if (r.record.verdict === "not_settled" && !r.record.tx && r.paidUsd === 0 && r.pendingUsd === 0 && !r.body && s >= 500 && s < 600) {
+      await new Promise((z) => setTimeout(z, RETRY_PAID_5XX_MS.ms));
+      const again = await buyOnce();
+      again.record.verdict_reason = `${again.record.verdict_reason} (second try; the first answered HTTP ${s} with no transfer)`;
+      r = again;
+    }
     res.spentUsd += r.paidUsd;
     res.pendingUsd += r.pendingUsd;
     const body = r.body ? r.body.toString("utf8") : null;
