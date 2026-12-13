@@ -41,6 +41,24 @@ test("a 5xx three times: not bought, and not counted as an input mismatch", asyn
   }
 });
 
+test("a 200 then a 402: the unpaid request is tried again, and the 402 is read", async () => {
+  const s = seq(() => new Response('{"data":[]}', { status: 200, headers: { "content-type": "application/json" } }), paid402);
+  const p = await preflight(req as any, target, s.f);
+  assert.equal(s.calls(), 2);
+  assert.equal(p.ok, true);
+});
+
+test("a 200 three times: not paid, still an input mismatch, with what came back", async () => {
+  const s = seq(() => new Response('{"data":[]}', { status: 200, headers: { "content-type": "application/json" } }));
+  const p = await preflight(req as any, target, s.f);
+  assert.equal(s.calls(), 3);
+  assert.equal(p.ok, false);
+  if (!p.ok) {
+    assert.equal(p.verdict, "input_mismatch");
+    assert.match(p.reason, /HTTP 200 on GET, not 402, 3 times \(last: 11 bytes, application\/json\)/);
+  }
+});
+
 test("a 404 is not tried again and stays an input mismatch", async () => {
   const s = seq(() => new Response("not found", { status: 404 }));
   const p = await preflight(req as any, target, s.f);

@@ -66,7 +66,10 @@ export async function preflight(req: SpBuyRecord["request"], t: Target, fetchImp
   let res: Response;
   let text = "";
   // The unpaid request costs nothing, so a seller's transient 5xx is tried again
-  // (CoinGecko's x402 answered 502 to about one call in six on 2026-12-10).
+  // (CoinGecko's x402 answered 502 to about one call in six on 2026-12-10), and so is
+  // a 2xx: CoinGecko's x402 answered 200 instead of 402 to the scheduled Solana select
+  // twice on 2026-12-12 while every other unpaid call that night got 402.
+  const again = (st: number) => st >= 500 || (st >= 200 && st < 300);
   for (let attempt = 1; ; attempt++) {
     try {
       res = await fetchImpl(req.url, { ...requestInit(req), signal: AbortSignal.timeout(20_000) });
@@ -74,12 +77,17 @@ export async function preflight(req: SpBuyRecord["request"], t: Target, fetchImp
       return { ok: false, status: null, verdict: "not_bought", reason: `支払いなしの要求が失敗: ${String(err).slice(0, 120)}` };
     }
     text = await res.text().catch(() => "");
-    if (res.status < 500 || attempt >= PREFLIGHT_RETRY.tries) break;
+    if (!again(res.status) || attempt >= PREFLIGHT_RETRY.tries) break;
     await new Promise((r) => setTimeout(r, PREFLIGHT_RETRY.waitMs * attempt));
   }
   if (res.status >= 500) {
     // The seller failed, not our input: not bought, and not counted as a mismatch.
     return { ok: false, status: res.status, verdict: "not_bought", reason: `seller answered HTTP ${res.status} to the unpaid request ${PREFLIGHT_RETRY.tries} times — 払わない` };
+  }
+  if (res.status >= 200 && res.status < 300) {
+    // Still no 402 after the tries: not paid, and kept as a mismatch, with what came back.
+    const ct = res.headers.get("content-type") ?? "no content-type";
+    return { ok: false, status: res.status, verdict: "input_mismatch", reason: `HTTP ${res.status} on ${req.method}, not 402, ${PREFLIGHT_RETRY.tries} times (last: ${text.length} bytes, ${ct}) — 払わない` };
   }
   if (res.status !== 402) {
     return { ok: false, status: res.status, verdict: "input_mismatch", reason: `HTTP ${res.status} on ${req.method}, not 402 — 払わない` };
