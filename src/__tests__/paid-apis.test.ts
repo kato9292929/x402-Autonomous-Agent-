@@ -39,3 +39,19 @@ test("our own hosts are marked ours and listed after third parties", () => {
   const { apis } = buildPaidApis({ ...base, spbuyRuns } as never);
   assert.deepEqual(apis.map((a) => [a.host, a.ours, a.chain]), [["api.exa.ai", false, "base"], ["jin.x402jp.com", true, "solana"]]);
 });
+
+test("trading research: Solana token addresses fold into one row per route, under the CoinGecko name", () => {
+  const b = (path: string, key: string, tx: string) => ({ key, host: "pro-api.coingecko.com", path, method: "GET", verdict: "as_described", quotedUsd: 0.005, amountUsd: 0.005, tx, network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp" });
+  const T = "/api/v3/x402/onchain/networks/solana/tokens/";
+  const eventRuns = [
+    { at: "2026-11-26T05:24:00Z", research: { bought: [b("/api/v3/x402/onchain/networks/solana/trending_pools", "trending", "s1"), b(T + "3yEaiiDXzAsvSkEpoksMH6UPMhoMym1bwDTfqyd4pump", "token_info:BEAT", "s2")] } },
+    { at: "2026-11-27T05:24:00Z", research: { bought: [b("/api/v3/x402/onchain/networks/solana/trending_pools", "trending", "s3"), b(T + "pSo1f9nQXWgXibFtKf7NWYxb5enAM4qfP6UJSiXRQfL", "token_info:PSOL", "s4"), b("/api/v3/x402/onchain/simple/networks/solana/token_price/JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN,EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "token_price", "s5")] } },
+  ];
+  const { apis } = buildPaidApis({ ...base, spbuyRuns: [], eventRuns } as never);
+  assert.deepEqual(apis.map((a) => [a.operator, a.path, a.paidCount, a.spentUsd, a.chain]), [
+    ["CoinGecko", "/api/v3/x402/onchain/networks/solana/tokens/{address}", 2, 0.01, "solana"],
+    ["CoinGecko", "/api/v3/x402/onchain/networks/solana/trending_pools", 2, 0.01, "solana"],
+    ["CoinGecko", "/api/v3/x402/onchain/simple/networks/solana/token_price/{address}", 1, 0.005, "solana"],
+  ]);
+  assert.match(apis[0].label ?? "", /Autonomous Trading/);
+});
