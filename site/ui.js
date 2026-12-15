@@ -632,7 +632,7 @@ const addrUrl = (chain, a) => (chain === 'solana' ? 'https://solscan.io/account/
 function freqOf(a, days) {
   if (a.via === 'weekly-sweep') return L(`毎週 · ${a.sweepCount}社`, `weekly · ${a.sweepCount} companies`);
   if (a.via === 'weekly-probe') return L('毎週', 'weekly');
-  if (a.via === 'event-research') return L(`イベント時 ${a.paidCount}日`, `on events · ${a.paidCount} days`);
+  if (a.via === 'event-research') return L(`取引の調査 ${a.paidCount}/${days}日`, `trading · ${a.paidCount}/${days} days`);
   return L(`毎朝 ${a.paidCount}/${days}日`, `daily · ${a.paidCount}/${days} days`);
 }
 
@@ -640,7 +640,9 @@ function freqOf(a, days) {
 function opCard(op, xs, days) {
   const chains = [...new Set(xs.map((a) => (a.chain === 'solana' ? 'Solana' : 'Base')))];
   const hosts = [...new Set(xs.map((a) => a.host))];
-  const cat = [...new Set(xs.map((a) => a.category).filter(Boolean))][0];
+  // A category in the head only when every endpoint of the card shares it.
+  const cats = [...new Set(xs.map((a) => a.category || ''))];
+  const cat = cats.length === 1 ? cats[0] : '';
   const spent = xs.reduce((s, a) => s + (a.spentUsd || 0), 0);
   const eps = xs.map((a) => {
     const meta = [trimUsd(a.priceUsd), freqOf(a, days), L(`7日 ${money(a.spentUsd)}`, `7d ${money(a.spentUsd)}`)];

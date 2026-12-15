@@ -84,6 +84,28 @@ const parse = (url: string) => {
 
 const isOurs = (host: string) => OWN_HOST.test(host);
 
+/** Operator names for hosts the trading research buys from (its records carry the host only). */
+const HOST_OPERATOR: Record<string, string> = { "pro-api.coingecko.com": "CoinGecko", "api.coingecko.com": "CoinGecko" };
+
+/** What a trading research key buys, in a few words. */
+const RESEARCH_LABEL: Record<string, string> = {
+  trending: "Trending pools — Autonomous Trading",
+  token_info: "Token info and top pools, one call per candidate token — Autonomous Trading",
+  token_price: "Token prices — Autonomous Trading",
+  stocks: "Tokenized stock prices — Autonomous Trading",
+};
+
+const B58 = "[1-9A-HJ-NP-Za-km-z]{32,44}";
+const HEX = "0x[0-9a-fA-F]{40}";
+const ADDR_SEGMENT = new RegExp(`^(?:${B58}|${HEX})(?:(?:,|%2C)(?:${B58}|${HEX}))*$`, "i");
+
+/** One row per route: path segments that are token addresses (Base or Solana, or a comma list) become {address}. */
+export const foldAddresses = (path: string) =>
+  path
+    .split("/")
+    .map((seg) => (ADDR_SEGMENT.test(seg) ? "{address}" : seg))
+    .join("/");
+
 export function buildPaidApis(input: {
   runs: RunLog[];
   spbuyRuns: SpBuyRun[];
@@ -201,13 +223,13 @@ export function buildPaidApis(input: {
     for (const b of run.research?.bought ?? []) {
       if (!b.tx) continue;
       add({
-        operator: shortName(b.host.replace(/^(api|pro-api|www)\./, "")),
+        operator: HOST_OPERATOR[b.host] ?? shortName(b.host.replace(/^(api|pro-api|www)\./, "")),
         host: b.host,
         method: b.method,
         // One row per route: token addresses in the path and the token in the key are folded.
-        path: b.path.replace(/0x[0-9a-fA-F]{40}/g, "{address}"),
+        path: foldAddresses(b.path),
         category: b.key.split(":")[0],
-        label: null,
+        label: RESEARCH_LABEL[b.key.split(":")[0]] ?? null,
         chain: chainOf(b.network, b.tx),
         priceUsd: b.amountUsd ?? b.quotedUsd ?? 0,
         via: "event-research",
