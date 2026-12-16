@@ -26,6 +26,8 @@ import type { ExitRunRecord, PositionRecord, SelectRunRecord } from "./event-sto
 
 export type TradeKind = "base_stock" | "xstock" | "trending";
 export type Chain = "base" | "solana";
+/** Where the candidate came from: the trending list, the tokenized stocks, the tracked traders (Nansen), Smart Money netflow (Nansen), a manual request. */
+export type TradeSource = "trending" | "stocks" | "tracked" | "netflow" | "manual";
 
 export interface Trade {
   id: string;
@@ -33,6 +35,9 @@ export interface Trade {
   kind: TradeKind;
   /** Chosen by Claude (false: forced by a manual request). */
   autonomous: boolean;
+  source: TradeSource;
+  /** Claude listed Nansen data among what its decision rested on. */
+  usedNansen: boolean;
   symbol: string | null;
   token: string;
   boughtAt: string;
@@ -73,6 +78,8 @@ export interface Costs {
   dataUsd: number;
   claudeUsd: number;
   gasUsd: number;
+  /** The data per seller (CoinGecko, Nansen, …). */
+  dataBySellerUsd: Record<string, number>;
 }
 
 export interface Performance {
@@ -84,6 +91,7 @@ export interface Performance {
   autonomous: Tally;
   manual: Tally;
   byChainKind: Array<{ chain: Chain; kind: TradeKind } & Tally>;
+  bySource: Array<{ source: TradeSource } & Tally>;
   costsByChain: Record<Chain, Costs>;
   trades: Trade[];
   /** Live trades before the start, summed apart (dry runs are not counted anywhere here). */
@@ -94,7 +102,10 @@ const r6 = (n: number) => Math.round(n * 1e6) / 1e6;
 const chainOf = (c: string | undefined): Chain => (c === "solana" ? "solana" : "base");
 const txUrl = (chain: Chain, tx: string | null | undefined) => (!tx ? null : chain === "solana" ? `https://solscan.io/tx/${tx}` : `https://basescan.org/tx/${tx}`);
 const emptyTally = (): Tally => ({ trades: 0, closed: 0, open: 0, wins: 0, losses: 0, boughtUsd: 0, realizedUsd: 0, unrealizedUsd: 0, unquoted: 0 });
-const emptyCosts = (): Costs => ({ cycles: 0, decisions: 0, dataUsd: 0, claudeUsd: 0, gasUsd: 0 });
+const emptyCosts = (): Costs => ({ cycles: 0, decisions: 0, dataUsd: 0, claudeUsd: 0, gasUsd: 0, dataBySellerUsd: {} });
+const addSellers = (to: Record<string, number>, from: Record<string, number>) => {
+  for (const [k, v] of Object.entries(from)) to[k] = r6((to[k] ?? 0) + v);
+};
 
 function shorten(s: string, n = 220): string {
   const t = s.replace(/\s+/g, " ").trim();
@@ -150,7 +161,10 @@ export function buildPerformance(input: {
       const c = costsByChain[chain];
       c.cycles++;
       if (r.decision?.llm) c.decisions++;
-      c.dataUsd += (r.research?.spentUsd ?? 0) + (r.research?.pendingUsd ?? 0);
+      const data = (r.research?.spentUsd ?? 0) + (r.research?.pendingUsd ?? 0);
+      c.dataUsd += data;
+      // Cycles before the split was recorded bought from CoinGecko only.
+      addSellers(c.dataBySellerUsd, r.research?.bySellerUsd ?? (data ? { CoinGecko: data } : {}));
       c.claudeUsd += claudeCostUsd(r.decision?.llm) ?? 0;
       if (r.position || r.swap) c.gasUsd += r.gasUsd ?? 0; // a failed live buy still paid its gas
     }
@@ -166,6 +180,7 @@ export function buildPerformance(input: {
     const open = x ? null : openByRun.get(r.id) ?? p;
     const autonomous = !(r.plan?.forced || p.source === "manual" || (p as { forced?: boolean }).forced || r.manual);
     const kind: TradeKind = p.stock ? (chain === "solana" ? "xstock" : "base_stock") : "trending";
+    const source: TradeSource = !autonomous ? "manual" : p.source === "stocks" || p.stock ? "stocks" : p.source === "tracked" || p.source === "netflow" ? p.source : "trending";
     const value = open?.last?.valueUsd ?? null;
     const pnlUsd = x ? x.realizedUsd : value === null || value === undefined ? null : value - p.costUsd;
     trades.push({
@@ -173,6 +188,8 @@ export function buildPerformance(input: {
       chain,
       kind,
       autonomous,
+      source,
+      usedNansen: !!(r.decision as { usedNansen?: boolean } | undefined)?.usedNansen,
       symbol: p.symbol,
       token: p.token,
       boughtAt: p.openedAt ?? r.at,
@@ -197,7 +214,10 @@ export function buildPerformance(input: {
   const autonomous = emptyTally();
   const manual = emptyTally();
   const groups = new Map<string, { chain: Chain; kind: TradeKind } & Tally>();
+  const sources = new Map<TradeSource, { source: TradeSource } & Tally>();
   for (const t of trades) {
+    if (!sources.has(t.source)) sources.set(t.source, { source: t.source, ...emptyTally() });
+    add(sources.get(t.source)!, t);
     add(totals, t);
     add(t.autonomous ? autonomous : manual, t);
     const k = `${t.chain}|${t.kind}`;
@@ -206,7 +226,12 @@ export function buildPerformance(input: {
   }
   const costs = emptyCosts();
   for (const c of Object.values(costsByChain)) {
-    for (const k of Object.keys(costs) as Array<keyof Costs>) costs[k] += c[k];
+    costs.cycles += c.cycles;
+    costs.decisions += c.decisions;
+    costs.dataUsd += c.dataUsd;
+    costs.claudeUsd += c.claudeUsd;
+    costs.gasUsd += c.gasUsd;
+    addSellers(costs.dataBySellerUsd, c.dataBySellerUsd);
     round(c);
   }
   const netUsd = totals.realizedUsd + totals.unrealizedUsd - costs.dataUsd - costs.claudeUsd - costs.gasUsd;
@@ -226,6 +251,7 @@ export function buildPerformance(input: {
     autonomous: round(autonomous),
     manual: round(manual),
     byChainKind: [...groups.values()].map(round).sort((a, b) => (order[`${a.chain}|${a.kind}`] ?? 9) - (order[`${b.chain}|${b.kind}`] ?? 9)),
+    bySource: (["trending", "stocks", "tracked", "netflow", "manual"] as TradeSource[]).filter((s) => sources.has(s)).map((s) => round(sources.get(s)!)),
     costsByChain,
     trades,
     earlier: {

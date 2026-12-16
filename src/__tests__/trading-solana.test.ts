@@ -1,4 +1,5 @@
 /** Solana chain: trending on Solana, Jupiter round trips, Circle-signed Jupiter orders, Token-2022, the per-chain ledger. */
+process.env.TRADING_NANSEN = "false";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "fs";
@@ -359,6 +360,78 @@ test("caps across chains: Base positions count against the one $100 total and th
     assert.match(r.plan!.refused!, /over the per-buy cap \$50/);
     assert.equal(r.swap, null);
   } finally {
+    t.restore();
+  }
+});
+
+test("select cycle with Nansen (dry run): the tracking list, a tracked trader's buy becomes a candidate, Nansen beside CoinGecko for Claude, data per seller", async () => {
+  const TRK = "TrackedMint1111111111111111111111111111111111";
+  const NET = "NetflowMint111111111111111111111111111111111";
+  const A = "WalletA1111111111111111111111111111111111111";
+  const tokenInfo = (mint: string, sym: string, reserve: string) => ({
+    data: { id: `solana_${mint}`, type: "token", attributes: { address: mint, symbol: sym, name: sym, decimals: 6, price_usd: "2" } },
+    included: [{ id: `solana_Pool${sym}`, type: "pool", attributes: { address: `Pool${sym}`, name: `${sym} / USDC`, pool_created_at: "2026-10-01T00:00:00Z", reserve_in_usd: reserve, volume_usd: { h24: "900000" }, base_token_price_usd: "2", price_change_percentage: { h1: "1", h24: "3" } }, relationships: { base_token: { data: { id: `solana_${mint}`, type: "token" } }, quote_token: { data: { id: `solana_${SOL_USDC}`, type: "token" } }, dex: { data: { id: "orca", type: "dex" } } } }],
+  });
+  const lbRows = (rows: Array<[string, number, number]>) => ({ data: rows.map(([address, realized_pnl_usd, n_trades]) => ({ address, address_label: "Smart Trader", realized_pnl_usd, total_pnl_usd: realized_pnl_usd, win_rate: 0.6, n_trades })) });
+  const recent = new Date(Date.now() - 3_600_000).toISOString().replace("Z", "");
+  const answers: Record<string, unknown> = {
+    nansen_pnl_leaderboard_30d: lbRows([[A, 9000, 40], ["WalletB", 8000, 30]]),
+    nansen_pnl_leaderboard_90d: lbRows([[A, 30000, 120], ["WalletC", 20000, 90]]),
+    nansen_dex_trades: { data: [{ chain: "solana", block_timestamp: recent, transaction_hash: "sig1", trader_address: A, trader_address_label: "Smart Trader", token_bought_address: TRK, token_bought_symbol: "TRK", token_sold_address: SOL_USDC, trade_value_usd: 25000 }] },
+    nansen_netflow: { data: [{ token_address: NET, token_symbol: "NET", net_flow_24h_usd: 400000 }, { token_address: MINT, token_symbol: "MOR", net_flow_24h_usd: 900000 }] },
+    "token_info:TRK": tokenInfo(TRK, "TRK", "500000"),
+    "token_info:NET": tokenInfo(NET, "NET", "40000"),
+  };
+  const t = solanaCycleSetup({ usdc: 200, sol: 0.2 });
+  process.env.TRADING_NANSEN = "true";
+  const asked: any[] = [];
+  setSelectDepsForTest({
+    research: async (list) => ({
+      bought: list.map(({ key, target }) => {
+        asked.push({ key, target });
+        const json = key === "trending" ? solTrending : answers[key] ?? (key.startsWith("nansen_") ? { data: [{ address: "x", net_volume_usd: 1000 }] } : { data: { attributes: { symbol: "MOR" } } });
+        return { key, json, body: JSON.stringify(json), record: { host: target.host, request: target.request, verdict: "as_described", verdict_reason: "ok", quoted_usd: target.priceUsd, amount_usd: target.priceUsd, tx: "solTx", network: SOLANA_MAINNET, http_status: 200, checks: [] } as any };
+      }),
+      spentUsd: list.reduce((a, x) => a + x.target.priceUsd, 0),
+      pendingUsd: 0,
+      skipped: [],
+    }),
+  });
+  try {
+    const r = (await selectCycle({ chain: "solana" }))!;
+    assert.match(r.notes[0], /CoinGecko purchases: 判定の根拠：許可リスト/);
+    const sm = r.smartMoney!;
+    assert.deepEqual(sm.tracked, { date: r.day, counts: { "30d": 2, "90d": 2, both: 1 }, wallets: 1, fresh: true });
+    assert.deepEqual(sm.trackedBuys.map((b) => b.token), [TRK]);
+    assert.deepEqual(sm.netflow.map((x) => x.token), [NET], "MOR is already a trending candidate");
+    assert.deepEqual(sm.added.map((a) => [a.symbol, a.source, a.result.split(":")[0]]), [["TRK", "tracked", "candidate"], ["NET", "netflow", "filtered out"]]);
+    assert.deepEqual(r.candidates.map((c) => [c.symbol, c.source]), [["MOR", "trending"], ["TRK", "tracked"]]);
+    // Nansen: paid on Solana from 7PVT…, X-Payer-Address set, POST.
+    const nansen = asked.filter((x) => x.target.host === "api.nansen.ai");
+    assert.ok(nansen.length >= 5);
+    for (const x of nansen) {
+      assert.equal(x.target.network, SOLANA_MAINNET);
+      assert.equal(x.target.request.method, "POST");
+      assert.equal(x.target.request.headers["X-Payer-Address"], W);
+      assert.equal(x.target.reason.probeVerdict, "判定の根拠：許可リスト");
+    }
+    assert.deepEqual(JSON.parse(JSON.stringify(nansen.find((x) => x.key === "nansen_pnl_leaderboard_30d").target.request.body)), { chains: ["solana"], timeframe: 30, filters: { n_trades: { min: 10 } }, pagination: { page: 1, per_page: 20 }, order_by: [{ field: "realized_pnl_usd", direction: "DESC" }] });
+    // Claude sees Nansen beside CoinGecko, with the tracked trader's buy and record.
+    const prompt = t.prompts[0];
+    assert.match(prompt, /nansen_tracked_buys:TRK/);
+    assert.match(prompt, /"30d":\{"realized_pnl_usd":9000/);
+    assert.match(prompt, /nansen_who_bought_sold:MOR/);
+    assert.match(prompt, /TRK — token TrackedMint1+ \(bought by tracked traders \(Nansen\)/);
+    // Data per seller; the day's budget kept for CoinGecko stopped the lowest-priority Nansen buys.
+    assert.ok(r.research.bySellerUsd!.CoinGecko > 0);
+    assert.ok(r.research.bySellerUsd!.Nansen > 0.2);
+    assert.ok(sm.notes.some((n) => /flow_intelligence not bought: .* kept \(CoinGecko first\)/.test(n)));
+    // The next cycle the same day reuses the tracking list.
+    const again = (await selectCycle({ chain: "solana" }))!;
+    assert.equal(asked.filter((x) => x.key.startsWith("nansen_pnl_leaderboard")).length, 2, "leaderboards bought once a day");
+    assert.equal(again.smartMoney!.tracked!.wallets, 1);
+  } finally {
+    process.env.TRADING_NANSEN = "false";
     t.restore();
   }
 });

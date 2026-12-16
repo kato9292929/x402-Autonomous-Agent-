@@ -31,7 +31,7 @@
  *   TRADING_TOKEN_INFO_TOP     3       candidates whose token info is bought
  *   TRADING_STOCK_TOKENS       the 10 base.org/stocks tokens (comma-separated
  *                              addresses; "none" leaves stocks out)
- *   TRADING_DATA_PER_SELECT_USD 0.05
+ *   TRADING_DATA_PER_SELECT_USD 0.30  (CoinGecko and Nansen in one cycle; 0.05 before Nansen)
  *   TRADING_BUY_MAX_USD        50      per buy
  *   TRADING_HELD_MAX_USD       100     cost of all open positions together, Base and
  *                                      Solana counted as one (2026-12-16)
@@ -200,7 +200,7 @@ export function settings(env: Env = process.env): Settings {
               .map((s) => s.trim().toLowerCase())
               .filter((s) => /^0x[0-9a-f]{40}$/.test(s))
               .map((address) => ({ address, symbol: STOCK_TOKENS.find((t) => t.address === address)?.symbol ?? address.slice(0, 10) })),
-    dataPerSelectUsd: num(env.TRADING_DATA_PER_SELECT_USD, 0.05),
+    dataPerSelectUsd: num(env.TRADING_DATA_PER_SELECT_USD, 0.3),
     buyMaxUsd: num(env.TRADING_BUY_MAX_USD, 50),
     heldMaxUsd: num(env.TRADING_HELD_MAX_USD, 100),
     maxTokens: Math.floor(num(env.TRADING_MAX_TOKENS, 4)),

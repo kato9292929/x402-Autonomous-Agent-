@@ -1,4 +1,5 @@
 /** V2: trending pools → filters → sellability → Claude's pick → positions and exits, and the token ledger. */
+process.env.TRADING_NANSEN = "false";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
@@ -375,13 +376,13 @@ test("select cycle (dry run): trending → filters → sellability → token inf
     assert.equal(r.dryRun, true);
     assert.equal(r.trending!.length, 6);
     assert.equal(r.filters!.passed, 1);
-    assert.equal(r.room!.maxBuyNowUsd, 4.95, "per buy $50, room $100, USDC 15 − reserve 10 − data 0.05");
-    assert.equal(r.sellability[0].testUsd, 4.95, "candidates quoted at the most this cycle could buy");
+    assert.equal(r.room!.maxBuyNowUsd, 4.7, "per buy $50, room $100, USDC 15 − reserve 10 − this cycle's data budget 0.30");
+    assert.equal(r.sellability[0].testUsd, 4.7, "candidates quoted at the most this cycle could buy");
     assert.equal(r.sellability[0].lossPct, 1);
     assert.equal(r.sellability.length, 2, "quoted again at the $3 Claude chose");
     assert.equal(r.sellability[1].testUsd, 3);
     assert.equal(r.plan!.quotedUsd, 3);
-    assert.match(calls[0].messages[0].content, /"max_buy_now_usd":4\.95/);
+    assert.match(calls[0].messages[0].content, /"max_buy_now_usd":4\.7/);
     assert.match(calls[0].messages[0].content, /"held_total_covers":"Base and Solana together"/);
     assert.deepEqual(r.candidates.map((c) => c.symbol), ["AAA"]);
     assert.ok(asked[0].includes("/trending_pools?"));

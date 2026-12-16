@@ -13,6 +13,7 @@
  *      route; the round trip may lose at most 3% and the route may report no
  *      transfer fee.
  */
+import { trustedSeller, trustedTarget } from "./trusted";
 import type { CatalogEntry, CuratedItem, Target } from "../spbuy/select";
 import { selectTargets } from "../spbuy/select";
 import { USDC, WETH, type Settings } from "./config";
@@ -61,6 +62,19 @@ export function coingeckoBase(items: CuratedItem[], catalog: Map<string, Catalog
     capped(isOnchain) ??
     null
   );
+}
+
+/**
+ * CoinGecko as a trusted seller (config/trusted-sellers.json, 2026-12-16): the
+ * request every CoinGecko purchase is built from, without Seller Probe's
+ * verdict. Paid on Base unless the chain's dataTarget says otherwise; at most
+ * the seller's maxUsdPerCall. Null when CoinGecko is not on the list (then
+ * coingeckoBase, Seller Probe's verdict, is used).
+ */
+export function coingeckoTrusted(): Target | null {
+  const s = trustedSeller(COINGECKO);
+  if (!s) return null;
+  return trustedTarget(s, { key: "coingecko", method: "GET", url: `https://${COINGECKO}${API_ROOT}/search/pools`, network: "eip155:8453", priceUsd: 0.005 });
 }
 
 function pointAt(base: Target, path: string, query: Record<string, string>, extra: Array<{ in: string; name: string; value: unknown }>, key: string): Target {
@@ -178,6 +192,25 @@ export function parseTrending(json: unknown, now: Date = new Date(), network = "
   });
 }
 
+/**
+ * A token-info answer (tokens/{address}?include=top_pools) read as a pool, so a
+ * token found by Nansen goes through the same filters as a trending one: the
+ * most liquid top pool where the token is the base token. CoinGecko's token
+ * info carries no community data, so its suspicious-report count is unknown.
+ */
+export function poolFromTokenInfo(json: unknown, token: string, network: string, now: Date = new Date()): TrendingPool | null {
+  const j = json as { data?: any; included?: any[] } | null;
+  const t = j?.data;
+  if (!t) return null;
+  const norm = normAddr(network);
+  const pools = (j?.included ?? []).filter((x: any) => x?.type === "pool" && norm(idAddr(x?.relationships?.base_token?.data?.id).address) === norm(token));
+  if (!pools.length) return null;
+  pools.sort((a: any, b: any) => (num(b?.attributes?.reserve_in_usd) ?? 0) - (num(a?.attributes?.reserve_in_usd) ?? 0));
+  const tokenId = String(t.id ?? `${network}_${token}`);
+  const parsed = parseTrending({ data: [pools[0]], included: [{ id: tokenId, type: "token", attributes: t.attributes ?? {} }] }, now, network)[0];
+  return parsed ? { ...parsed, rank: 0, susReports: null } : null;
+}
+
 /** The conditions, in the order they are reported. */
 export const FILTERS = [
   "network",
@@ -224,6 +257,8 @@ export function filterPools(
     /** The chain's network id and its quote tokens (default Base: USDC, WETH). */
     network?: string;
     quotes?: Set<string>;
+    /** Pools read from token info (Nansen's tokens): no community data is offered there, so none is not a failure. */
+    communityOptional?: boolean;
   } = {}
 ): FilterResult {
   const network = o.network ?? "base";
@@ -252,7 +287,9 @@ export function filterPools(
       fail("stablecoin", `USD stablecoin (price $${p.priceUsd.toFixed(4)}, 24h ${h24}%)`);
     if (!(p.ageH !== null && p.ageH >= f.minPoolAgeH)) fail("pool_age", `pool age ${p.ageH === null ? "?" : p.ageH.toFixed(1)}h < ${f.minPoolAgeH}h`);
     // No community data is not "no reports": it fails.
-    if (p.susReports === null) fail("suspicious_reports", "community data missing");
+    if (p.susReports === null) {
+      if (!o.communityOptional) fail("suspicious_reports", "community data missing");
+    }
     else if (p.susReports > f.maxSusReports) fail("suspicious_reports", `${p.susReports} suspicious report(s)`);
     else if (reported.has(t)) fail("suspicious_reports", "suspicious report(s) on another pool of this token");
     if (passedTokens.has(t)) fail("duplicate_token", "token already passed in a higher-ranked pool");

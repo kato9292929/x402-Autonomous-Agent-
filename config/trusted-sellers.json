@@ -1,0 +1,18 @@
+{
+  "_about": "Sellers AA buys from over x402 without Seller Probe's verdict (the owner's decision, 2026-12-16). Every other seller still needs Seller Probe's verdict. The payee (payTo) is still read from each 402, and a 402 asking more than maxUsdPerCall is never paid. Records say: 判定の根拠：許可リスト.",
+  "sellers": [
+    {
+      "name": "CoinGecko",
+      "host": "pro-api.coingecko.com",
+      "maxUsdPerCall": 0.01,
+      "description": "CoinGecko onchain market data (trending pools, token info, token prices) over x402."
+    },
+    {
+      "name": "Nansen",
+      "host": "api.nansen.ai",
+      "maxUsdPerCall": 0.05,
+      "description": "Nansen onchain analytics over x402 v2 (Smart Money, Token God Mode, Profiler). No API key is ever sent: with a key Nansen skips the payment.",
+      "minIntervalMs": 2200
+    }
+  ]
+}

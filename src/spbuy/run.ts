@@ -80,7 +80,7 @@ export interface SpBuyRecord {
   price_usd: number;
   /** Why it was chosen. */
   selection: Target["reason"];
-  request: { method: string; url: string; body: unknown; values: Array<{ in: string; name: string; value: unknown; from: string }> };
+  request: { method: string; url: string; body: unknown; values: Array<{ in: string; name: string; value: unknown; from: string }>; headers?: Record<string, string> };
   http_status: number | null;
   /** The cheapest leg the unpaid 402 offered that the agent can pay. */
   quoted_usd: number | null;

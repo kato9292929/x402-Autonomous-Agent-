@@ -42,15 +42,22 @@ export function rebuildRequest(t: Target): SpBuyRecord["request"] {
       }
     body = b;
   }
-  return { method: t.request.method.toUpperCase(), url: url.toString(), body, values };
+  return { method: t.request.method.toUpperCase(), url: url.toString(), body, values, ...(t.request.headers ? { headers: { ...t.request.headers } } : {}) };
 }
 
-export const requestInit = (req: SpBuyRecord["request"]): RequestInit => ({
-  method: req.method,
-  ...(req.body !== null && req.body !== undefined && req.method !== "GET" && req.method !== "HEAD"
-    ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(req.body) }
-    : {}),
-});
+/** Headers a request may carry: only these, so no key can ride along whatever a target says. */
+const SENDABLE_HEADERS = /^(x-payer-address)$/i;
+
+export const requestInit = (req: SpBuyRecord["request"]): RequestInit => {
+  const extra = Object.fromEntries(Object.entries(req.headers ?? {}).filter(([k]) => SENDABLE_HEADERS.test(k)));
+  const hasBody = req.body !== null && req.body !== undefined && req.method !== "GET" && req.method !== "HEAD";
+  const headers = { ...(hasBody ? { "Content-Type": "application/json" } : {}), ...extra };
+  return {
+    method: req.method,
+    ...(Object.keys(headers).length ? { headers } : {}),
+    ...(hasBody ? { body: JSON.stringify(req.body) } : {}),
+  };
+};
 
 const reader = new x402HTTPClient(new x402Client());
 
@@ -113,8 +120,9 @@ export async function preflight(req: SpBuyRecord["request"], t: Target, fetchImp
   // Prefer the network Seller Probe settled on; else the cheapest.
   const same = legs.filter((l) => l.network === t.network);
   const leg = (same.length ? same : legs).sort((a, b) => a.price - b.price)[0];
-  if (leg.price > PER_CALL_CAP_USD) {
-    return { ok: false, status: 402, verdict: "not_bought", reason: `提示額 $${leg.price} が上限 $${PER_CALL_CAP_USD} を超える` };
+  const cap = t.maxPriceUsd ?? PER_CALL_CAP_USD;
+  if (leg.price > cap + 1e-9) {
+    return { ok: false, status: 402, verdict: "not_bought", reason: `提示額 $${leg.price} が上限 $${cap} を超える` };
   }
   return { ok: true, quoted: leg.price, network: leg.network, output: outputFromPaymentRequired(doc) };
 }

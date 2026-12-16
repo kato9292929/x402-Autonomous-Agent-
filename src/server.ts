@@ -760,9 +760,14 @@ export function startHttpServer(): void {
           const tokens = buildTokenLedger(selects, exits, positions, "base");
           const sol = buildTokenLedger(selects, exits, positions, "solana");
           // One P&L per chain and in total. Base: V1 (USDC ⇄ WETH on a large swap) + V2; Solana: V2.
-          type Part = { dataUsd: number; gasUsd: number; claudeUsd: number; tradeUsd: number | null; netUsd: number | null };
+          type Part = { dataUsd: number; gasUsd: number; claudeUsd: number; tradeUsd: number | null; netUsd: number | null; dataBySellerUsd?: Record<string, number> };
           const add = (...xs: Part[]) => ({
             dataUsd: xs.reduce((a, x) => a + x.dataUsd, 0),
+            // V2's data per seller (CoinGecko, Nansen); V1's research is not split.
+            dataBySellerUsd: xs.reduce((a: Record<string, number>, x) => {
+              for (const [k, v] of Object.entries(x.dataBySellerUsd ?? {})) a[k] = Math.round(((a[k] ?? 0) + v) * 1e6) / 1e6;
+              return a;
+            }, {}),
             gasUsd: xs.reduce((a, x) => a + x.gasUsd, 0),
             claudeUsd: xs.reduce((a, x) => a + x.claudeUsd, 0),
             tradeUsd: xs.some((x) => x.tradeUsd === null) ? null : xs.reduce((a, x) => a + (x.tradeUsd ?? 0), 0),
@@ -786,7 +791,7 @@ export function startHttpServer(): void {
               positions,
               selects: selects.slice(0, 40),
               exits: exits.slice(0, 50),
-              attribution: "Data by CoinGecko API",
+              attribution: "Data by CoinGecko API and Nansen",
             },
             wallets: wallets ? { ...wallets, solana: process.env.CIRCLE_SOLANA_WALLET_ADDRESS ?? selects.find((r) => r.chain === "solana")?.wallets?.x402 ?? null, holdings: eventsMarket.holdings } : null,
             runs: runs.slice(0, 50).map((r) => ({ ...r, review: byRun.get(r.id) ?? null, accounting: byAcc.get(r.id) ?? null })),

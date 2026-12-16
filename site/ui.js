@@ -847,6 +847,11 @@ function v1Row(r) {
 }
 
 const CG_ATTR = '<a class="cg-attr" href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">Data by CoinGecko API</a>';
+/** "CoinGecko $0.120 · Nansen $0.480": the data cost per seller. */
+const sellerSplit = (m) => {
+  const xs = Object.entries(m || {}).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+  return xs.length ? xs.map(([k, v]) => `${esc(k)} $${Number(v).toFixed(3)}`).join(' · ') : '';
+};
 
 /** One chain's net: the same formula; Base adds V1 (USDC ⇄ WETH on a large swap). */
 function chainBlock(label, total, v1, v2, live) {
@@ -897,7 +902,7 @@ async function loadTrading() {
       <div class="pnl__side pnl__side--main">
         <div class="pnl__label">${live ? 'Net, live trading, all chains' : 'Net, dry run, all chains (paper trades — nothing sent yet)'}</div>
         <div class="pnl__net${tone}">${usdSigned(all[k].netUsd, 2)}</div>
-        <div class="pnl__eq mono"><span>trades ${usdSigned(all[k].tradeUsd, 3)}</span><span>− data ${usdPlain(all[k].dataUsd)}</span><span>− gas ${usdPlain(all[k].gasUsd, 4)}</span><span>− Claude ${usdPlain(all[k].claudeUsd)}</span></div>
+        <div class="pnl__eq mono"><span>trades ${usdSigned(all[k].tradeUsd, 3)}</span><span>− data ${usdPlain(all[k].dataUsd)}${sellerSplit(all[k].dataBySellerUsd) ? ` (${sellerSplit(all[k].dataBySellerUsd)})` : ''}</span><span>− gas ${usdPlain(all[k].gasUsd, 4)}</span><span>− Claude ${usdPlain(all[k].claudeUsd)}</span></div>
       </div>
       <div class="pnl__chains">
         ${chainBlock('Base', chains.base.total[k], v1[k], chains.base.pnl[k], live)}
@@ -937,6 +942,7 @@ loadTrading();
    From the moment the $50 / $100 caps went live; earlier live trades and dry
    runs are not mixed in. Autonomous (Claude's pick) and manual apart. */
 const KIND_LABEL = { base_stock: () => L('株式トークン', 'Tokenized stocks'), xstock: () => 'xStocks', trending: () => L('トレンド銘柄', 'Trending tokens') };
+const SOURCE_LABEL = { trending: () => L('トレンド', 'Trending'), stocks: () => L('株式トークン', 'Tokenized stocks'), tracked: () => L('追跡トレーダー', 'Tracked traders'), netflow: () => L('Smart Money 流入', 'Smart Money inflow'), manual: () => L('手動指定', 'Manual') };
 const REASON_LABEL = { take_profit: () => L('利確', 'take profit'), stop_loss: () => L('損切り', 'stop loss'), expiry: () => L('期限', 'expiry'), manual: () => L('手動', 'manual'), transfer_fee: () => L('送金手数料', 'transfer fee'), paused: () => L('一時停止', 'paused') };
 const sgn = (v, d = 2) => (v == null ? '—' : (v > 0 ? '+' : v < 0 ? '−' : '') + '$' + Math.abs(v).toFixed(d));
 const tone = (v) => (v == null || v === 0 ? '' : v > 0 ? ' perf--up' : ' perf--down');
@@ -965,7 +971,7 @@ async function loadPerf() {
       stat(sgn(t.netUsd), L('差し引き', 'Net'), tone(t.netUsd)),
       stat(sgn(t.realizedUsd), L('実現損益', 'Realized'), tone(t.realizedUsd)),
       stat(sgn(t.unrealizedUsd), L('含み損益', 'Unrealized'), tone(t.unrealizedUsd)),
-      stat('$' + t.dataUsd.toFixed(3), L('データ代', 'Data')),
+      stat('$' + t.dataUsd.toFixed(3), L('データ代', 'Data') + (sellerSplit(t.dataBySellerUsd) ? ` (${sellerSplit(t.dataBySellerUsd)})` : '')),
       stat('$' + t.claudeUsd.toFixed(3), L('Claude 代', 'Claude')),
       stat('$' + t.gasUsd.toFixed(3), L('ガス代', 'Gas')),
       stat(t.costPerDecisionUsd == null ? '—' : '$' + t.costPerDecisionUsd.toFixed(3), L('判断 1 回の費用', 'Cost per decision')),
@@ -975,12 +981,16 @@ async function loadPerf() {
     const group = rows
       ? `<table class="perf__table"><thead><tr><th>${L('チェーン', 'Chain')}</th><th>${L('対象', 'Kind')}</th><th class="num">${L('件数', 'Trades')}</th><th class="num">${L('勝ち / 負け', 'Won / lost')}</th><th class="num">${L('実現', 'Realized')}</th><th class="num">${L('含み', 'Unrealized')}</th></tr></thead><tbody>${rows}</tbody></table>`
       : `<p class="empty">${esc(L('まだ売買はありません。', 'No trades yet.'))}</p>`;
+    const srcRows = (p.bySource || []).map((g) => `<tr><td>${esc((SOURCE_LABEL[g.source] || (() => g.source))())}</td><td class="num">${g.trades}</td><td class="num">${g.wins} / ${g.losses}</td><td class="num${tone(g.realizedUsd)}">${sgn(g.realizedUsd)}</td><td class="num${tone(g.unrealizedUsd)}">${sgn(g.unrealizedUsd)}</td></tr>`).join('');
+    const bySource = srcRows
+      ? `<table class="perf__table"><thead><tr><th>${L('候補の出どころ', 'Source')}</th><th class="num">${L('件数', 'Trades')}</th><th class="num">${L('勝ち / 負け', 'Won / lost')}</th><th class="num">${L('実現', 'Realized')}</th><th class="num">${L('含み', 'Unrealized')}</th></tr></thead><tbody>${srcRows}</tbody></table>`
+      : '';
     const link = (u, label) => (u ? `<a class="settle__tx" href="${esc(u)}" target="_blank" rel="noopener">${esc(label)} ↗</a>` : '');
     const trades = p.trades.map((x) => `
       <tr>
         <td class="mono">${esc(when(x.boughtAt))}</td>
         <td>${chainName(x.chain)}</td>
-        <td><b>${esc(x.symbol || x.token.slice(0, 8))}</b><div class="perf__sub">${esc(KIND_LABEL[x.kind]())}${x.autonomous ? '' : ` · <span class="tag">${esc(L('手動指定', 'manual'))}</span>`}</div></td>
+        <td><b>${esc(x.symbol || x.token.slice(0, 8))}</b><div class="perf__sub">${esc((SOURCE_LABEL[x.source] || KIND_LABEL[x.kind])())}${x.autonomous ? '' : ` · <span class="tag">${esc(L('手動指定', 'manual'))}</span>`}${x.usedNansen ? ` · <span class="tag">Nansen</span>` : ''}</div></td>
         <td class="num">$${x.buyUsd.toFixed(2)}</td>
         <td class="num">${x.sellUsd == null ? `<span class="perf__sub">${esc(L('保有中', 'open'))}</span>` : '$' + x.sellUsd.toFixed(2)}</td>
         <td class="num${tone(x.pnlUsd)}">${sgn(x.pnlUsd)}${x.pnlPct == null ? '' : `<div class="perf__sub">${x.pnlPct > 0 ? '+' : ''}${x.pnlPct}%</div>`}</td>
@@ -997,6 +1007,7 @@ async function loadPerf() {
       ${esc(L('手動指定', 'Manual'))}: ${esc(tally(p.manual))} · ${esc(L('実現', 'realized'))} ${sgn(p.manual.realizedUsd)} · ${esc(L('含み', 'unrealized'))} ${sgn(p.manual.unrealizedUsd)}<br>
       ${esc(L(`判断 ${t.decisions} 回（選定 ${t.cycles} 回）`, `${t.decisions} decisions (${t.cycles} cycles)`))}</p>
       ${group}
+      ${bySource}
       ${list}
       <p class="settle__note">${esc(L(
         `差し引き = 実現損益 + 含み損益（保有中の銘柄を売るときの見積りで評価、5 分ごとに更新）− データ代 − Claude 代 − ガス代。起点より前の本番の売買（${p.earlier.trades} 件、実現 ${sgn(p.earlier.realizedUsd, 4)}）と dry-run は含めません。`,

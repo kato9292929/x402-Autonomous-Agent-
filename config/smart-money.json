@@ -1,0 +1,43 @@
+{
+  "_about": "How AA V2 uses Nansen (src/trading/nansen.ts). The owner sets these values; the first ones are from the instructions of 2026-12-16.",
+  "enabled": true,
+  "trackedTraders": {
+    "_about": "Once a day per chain: Smart Money PnL leaderboard (spot, not Hyperliquid perps) for 30 and 90 days; wallets in the top `top` of both, sorted by realized spot PnL, become the tracking list.",
+    "timeframes": [30, 90],
+    "top": 20,
+    "minTrades": 10,
+    "minWinRate": null,
+    "orderBy": "realized_pnl_usd"
+  },
+  "trackedBuys": {
+    "_about": "Every select cycle per chain: Smart Money DEX trades of the tracked wallets since the last cycle; tokens they bought become candidates. When the tracked wallets are not in the result, Profiler DEX trades of up to `profilerFallbackMax` wallets fill in.",
+    "perPage": 100,
+    "minTradeUsd": 1000,
+    "profilerFallbackMax": 3
+  },
+  "netflow": {
+    "_about": "Every select cycle per chain: Smart Money netflow; tokens outside the trending candidates with a 24h smart-money inflow of at least `minNetflow24hUsd` become candidates (at most `maxAdded`).",
+    "perPage": 10,
+    "minNetflow24hUsd": 25000,
+    "maxAdded": 3
+  },
+  "perCandidate": {
+    "_about": "For each candidate that passed the filters and the round trip (at most `max`): who-bought-sold and flow-intelligence.",
+    "max": 4,
+    "flowTimeframe": "1d",
+    "whoBoughtSoldPerPage": 10
+  },
+  "maxAddedCandidates": 4,
+  "budget": {
+    "_about": "When the chain's daily data budget runs low, Nansen buys stop in this order (first listed stops first): each kind is bought only while the day's data budget left after it stays at or above keepForCoinGeckoUsd + its floor. CoinGecko stops last.",
+    "keepForCoinGeckoUsd": 0.1,
+    "floorUsd": {
+      "profiler_dex_trades": 0.25,
+      "flow_intelligence": 0.2,
+      "netflow": 0.15,
+      "who_bought_sold": 0.1,
+      "dex_trades": 0.05,
+      "pnl_leaderboard": 0
+    }
+  }
+}

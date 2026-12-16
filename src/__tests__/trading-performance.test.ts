@@ -1,4 +1,5 @@
 /** The track record (運用成績): counted from its start, autonomous and manual apart, by chain and kind. */
+process.env.TRADING_NANSEN = "false";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildPerformance } from "../store/performance";
@@ -120,4 +121,16 @@ test("the long-kept live record keeps what the track record reads, without Claud
   assert.equal(c.position.costUsd, 5);
   assert.equal(c.swap.circle.txHash, "0xbuy");
   assert.equal(c.trending, undefined);
+});
+
+test("track record: data per seller and trades per candidate source (tracked traders apart)", () => {
+  const p1 = { ...pos("t1", { token: "Trk", symbol: "TRK", cost: 20, chain: "solana" }), source: "tracked", openedAt: "2026-12-16T05:00:00.000Z" };
+  const s1 = { ...sel({ id: "t1", at: "2026-12-16T05:00:00.000Z", chain: "solana", position: p1 }), research: { considered: 1, bought: [], spentUsd: 0.2, pendingUsd: 0, skipped: [], bySellerUsd: { CoinGecko: 0.02, Nansen: 0.18 } } };
+  s1.decision.usedNansen = true;
+  const s2 = sel({ id: "old", at: "2026-12-16T02:00:00.000Z", data: 0.01 });
+  const p = buildPerformance({ selects: [s1, s2], exits: [exit(p1, "2026-12-16T09:00:00.000Z", 21, "take_profit")], positions: [], since: SINCE });
+  assert.deepEqual(p.totals.dataBySellerUsd, { CoinGecko: 0.03, Nansen: 0.18 }, "a cycle without the split counts as CoinGecko");
+  assert.deepEqual(p.bySource.map((g) => [g.source, g.trades, g.wins]), [["tracked", 1, 1]]);
+  assert.equal(p.trades[0].source, "tracked");
+  assert.equal(p.trades[0].usedNansen, true);
 });

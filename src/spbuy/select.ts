@@ -53,6 +53,8 @@ export interface CuratedRequest {
   query?: Record<string, unknown>;
   body?: unknown;
   values?: Array<{ in: string; name: string; value: unknown; from: string }>;
+  /** Request headers the seller asks for (e.g. Nansen's X-Payer-Address); never a key. */
+  headers?: Record<string, string>;
 }
 
 /** One item of curated.json, as far as this path reads it. */
@@ -103,6 +105,8 @@ export interface Target {
   request: CuratedRequest;
   /** Why it was chosen: Seller Probe's verdict and its date, and how x402 Endpoint lists it. */
   reason: { probeDate: string; probeVerdict: string; probeTx: string | null; listed: string };
+  /** The most a 402 may ask for this call (a trusted seller's maxUsdPerCall); unset: PER_CALL_CAP_USD. */
+  maxPriceUsd?: number;
 }
 
 export interface Refusal {

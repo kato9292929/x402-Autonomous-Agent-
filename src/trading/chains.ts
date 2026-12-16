@@ -23,6 +23,7 @@ import { DEFAULT_POOL, STOCK_TOKENS, USDC, WETH, type Settings } from "./config"
 import { creds, usdcBalance as baseUsdcBalance, wallet as baseWallet, x402Client as baseX402Client } from "./agent";
 import { erc20Balance, poolPriceUsd } from "./chain";
 import { sellability as evmSellability, type Sellability, type TokenRef } from "./trending";
+import { maxTrustedPerCallUsd } from "./trusted";
 import { firstQuote, orderFrom, swapVia, type Venue } from "./venue";
 import { isTokenizedStock } from "./market";
 import { toUnits, type SwapRecord, type TokenSwapPlan } from "./swap";
@@ -303,8 +304,19 @@ export function solanaOps(cfg: Settings): ChainOps {
     x402Client: (cap) => {
       const si = signerInfo();
       if (!si) return null;
-      const paying = buildSvmPayingClient({ signer: si.signer, allow: (price) => price <= PER_CALL_DATA_CAP_USD && price <= cap + 1e-9, rpcUrl: env().SOLANA_RPC_URL || undefined });
-      return { fetch: paying.fetch, lastPaymentHeader: paying.lastPaymentHeader, takeChallenge: () => undefined, walletAddress: si.address, solanaAddress: si.address, networks: [SOLANA_MAINNET] };
+      let callCap = PER_CALL_DATA_CAP_USD;
+      const paying = buildSvmPayingClient({ signer: si.signer, allow: (price) => price <= callCap + 1e-9 && price <= cap + 1e-9, rpcUrl: env().SOLANA_RPC_URL || undefined });
+      return {
+        fetch: paying.fetch,
+        lastPaymentHeader: paying.lastPaymentHeader,
+        takeChallenge: () => undefined,
+        walletAddress: si.address,
+        solanaAddress: si.address,
+        networks: [SOLANA_MAINNET],
+        setCallCap: (usd: number) => {
+          callCap = Math.min(usd, maxTrustedPerCallUsd(PER_CALL_DATA_CAP_USD));
+        },
+      };
     },
     // Pay on Solana: buyTarget prefers the target's network when the 402 offers it.
     dataTarget: (t) => ({ ...t, network: SOLANA_MAINNET }),
