@@ -20,7 +20,8 @@ import { EDINET_SURFACE, osdBase } from "./paycall/surface";
 import { loadSweepItems } from "./store/sweep-items";
 import { loadProbeRuns } from "./store/probe-store";
 import { buildPaidApis } from "./paid-apis";
-import { loadEventReviews, loadEventRuns, loadExitRuns, loadPositions, loadSelectRuns, poolPriceUsd, summarizeEvents, walletHoldings } from "./store/event-store";
+import { loadEventReviews, loadEventRuns, loadExitRuns, loadPerformanceRuns, loadPositions, loadSelectRuns, poolPriceUsd, summarizeEvents, walletHoldings } from "./store/event-store";
+import { buildPerformance } from "./store/performance";
 import { buildLedger, buildTokenLedger } from "./store/event-ledger";
 import * as trading from "./trading/agent";
 import * as tradingSelect from "./trading/select";
@@ -701,6 +702,21 @@ export function startHttpServer(): void {
           sendJson(res, 200, s);
         })
         .catch((err: unknown) => sendJson(res, 500, { error: String(err) }));
+      return;
+    }
+
+    // The track record since the $50 / $100 caps went live (store/performance.ts): public facts only.
+    if (urlPath === "/api/trading/performance" && req.method === "GET") {
+      Promise.all([loadPerformanceRuns(), loadPositions(), tradingSelect.ensurePerformanceSince()])
+        .then(([{ selects, exits }, positions, since]) => {
+          const cfg = tradingSettings();
+          res.setHeader("Access-Control-Allow-Origin", "*");
+          sendJson(res, 200, buildPerformance({ selects, exits, positions, since, caps: { buyMaxUsd: cfg.buyMaxUsd, heldMaxUsd: cfg.heldMaxUsd, maxTokens: cfg.maxTokens } }));
+        })
+        .catch((err: unknown) => {
+          console.error("[SERVER] /api/trading/performance error:", err);
+          if (!res.headersSent) sendJson(res, 500, { error: "could not build the track record" });
+        });
       return;
     }
 

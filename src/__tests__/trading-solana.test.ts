@@ -232,7 +232,8 @@ test("Solana caps: SOL below the reserve, and a paused Token-2022 mint (blocked)
   let t = solanaCycleSetup({ usdc: 15, sol: 0.01 });
   try {
     const r = (await selectCycle({ chain: "solana" }))!;
-    assert.match(r.plan!.refused!, /SOL 0\.0100 is below the 0\.05 SOL/);
+    assert.ok(r.notes.some((n) => /SOL 0\.010000 is below the 0\.05 SOL kept for fees: nothing could be bought, no data bought/.test(n)), "stops before buying data");
+    assert.equal(r.research.bought.length, 0);
     assert.equal(r.swap, null);
   } finally {
     t.restore();
@@ -266,8 +267,10 @@ test("a manual force of a token outside the candidates: round-trip check, then t
     assert.equal(r.plan!.usd, 1);
     assert.equal(r.swap!.venue, "jupiter");
     assert.equal(r.position!.source, "manual");
-    const over = (await selectCycle({ chain: "solana", force: { token: "Another1111111111111111111111111111111111111", usd: 9 } }))!;
-    assert.match(over.plan!.refused!, /per-buy cap/);
+    const over = (await selectCycle({ chain: "solana", force: { token: "Another1111111111111111111111111111111111111", usd: 60 } }))!;
+    assert.match(over.plan!.refused!, /per-buy cap \$50/);
+    const reserve = (await selectCycle({ chain: "solana", force: { token: "Another1111111111111111111111111111111111111", usd: 9 } }))!;
+    assert.match(reserve.plan!.refused!, /below the \$10 reserve/);
   } finally {
     t.restore();
   }
@@ -306,4 +309,56 @@ test("chains: base and solana run by default; TRADING_CHAINS picks", () => {
   assert.equal(settings({ TRADING_SOL_DRY_RUN: "false" }).solana.dryRun, false, "Solana can go live alone");
   assert.equal(settings({ TRADING_SOL_DRY_RUN: "false" }).dryRun, true, "Base stays dry");
   assert.equal(settings({ TRADING_DRY_RUN: "false" }).solana.dryRun, false, "unset follows TRADING_DRY_RUN");
+});
+
+test("caps across chains: Base positions count against the one $100 total and the 4-token limit; a smaller amount is quoted again", async () => {
+  const basePos = (token: string, costUsd: number) => ({ token, symbol: token.slice(2, 6), decimals: 18, pool: "", dryRun: true, amount: "1", costUsd, gasUsd: 0, openedAt: new Date().toISOString(), runId: "x", last: null });
+  // $90 held on Base: Solana may buy at most $10, so Claude's $20 is refused, not cut down.
+  let t = solanaCycleSetup({ usdc: 100, sol: 0.2, claudeUsd: 20 });
+  try {
+    await state.hashSet("trading:positions:paper", "0xb1", basePos("0xb1", 90));
+    const r = (await selectCycle({ chain: "solana" }))!;
+    assert.equal(r.room!.heldCostUsd, 90);
+    assert.equal(r.room!.maxBuyNowUsd, 10);
+    assert.equal(r.sellability[0].testUsd, 10, "round trips quoted at the $10 left");
+    assert.match(t.prompts[0], /"held_total_cost_usd":90/);
+    assert.match(t.prompts[0], /"max_buy_now_usd":10/);
+    assert.match(r.plan!.refused!, /would take positions on all chains to \$110\.00 at cost \(max \$100\)/);
+    assert.equal(r.swap, null);
+  } finally {
+    t.restore();
+  }
+  // Within the room: $5 of the $10 is quoted again at $5, then bought.
+  t = solanaCycleSetup({ usdc: 100, sol: 0.2, claudeUsd: 5 });
+  try {
+    await state.hashSet("trading:positions:paper", "0xb1", basePos("0xb1", 90));
+    const r = (await selectCycle({ chain: "solana" }))!;
+    assert.equal(r.plan!.refused, null);
+    assert.equal(r.plan!.quotedUsd, 5);
+    assert.deepEqual(r.sellability.map((s) => s.testUsd), [10, 5]);
+    assert.equal(r.position!.costUsd, 5);
+  } finally {
+    t.restore();
+  }
+  // Four tokens held across the chains: nothing bought, no data bought.
+  t = solanaCycleSetup({ usdc: 100, sol: 0.2 });
+  try {
+    for (const k of ["0xb1", "0xb2", "0xb3"]) await state.hashSet("trading:positions:paper", k, basePos(k, 5));
+    await state.hashSet("trading:sol:positions:paper", "SolHeld", { ...basePos("SolHeld", 5), chain: "solana" });
+    const r = (await selectCycle({ chain: "solana" }))!;
+    assert.match(r.notes[0], /4 tokens held across chains \(max 4\)/);
+    assert.equal(r.research.bought.length, 0);
+  } finally {
+    t.restore();
+  }
+  // The per-buy cap: never more than $50 whatever Claude proposes.
+  t = solanaCycleSetup({ usdc: 200, sol: 0.2, claudeUsd: 51 });
+  try {
+    const r = (await selectCycle({ chain: "solana" }))!;
+    assert.equal(r.room!.maxBuyNowUsd, 50);
+    assert.match(r.plan!.refused!, /over the per-buy cap \$50/);
+    assert.equal(r.swap, null);
+  } finally {
+    t.restore();
+  }
 });

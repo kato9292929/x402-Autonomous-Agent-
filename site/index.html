@@ -165,7 +165,7 @@
       <div class="wrap">
         <p class="eyebrow">AUTONOMOUS TRADING · BASE + SOLANA</p>
         <h2 class="h2 holo" id="trading-title">Can its trades pay for its data?</h2>
-        <p class="sec__lead">Every three hours, on Base and on Solana, the agent buys CoinGecko's trending pools and the market data of tokenized US stocks over x402, drops what fails its filters or cannot be sold back, buys token info for the top three trending tokens, and Claude picks one to buy, or none. It buys with USDC — on Uniswap or KyberSwap on Base, on Jupiter on Solana — within caps the code enforces, and sells back to USDC by fixed rules: +20%, −10% or 48 hours. On each chain one wallet pays for the data and trades, and keeps $10 of USDC. Everything is counted as one P&amp;L: what the trades made, less the data, the gas and Claude.</p>
+        <p class="sec__lead">Every three hours, on Base and on Solana, the agent buys CoinGecko's trending pools and the market data of tokenized US stocks over x402, drops what fails its filters or cannot be sold back, buys token info for the top three trending tokens, and Claude picks one to buy, or none. It buys with USDC — on Uniswap or KyberSwap on Base, on Jupiter on Solana — within caps the code enforces — $50 a buy, $100 held across both chains — and sells back to USDC by fixed rules: +20%, −10% or 48 hours; tokenized stocks +5%, −3% or 5 US trading days. On each chain one wallet pays for the data and trades, and keeps $10 of USDC. Everything is counted as one P&amp;L: what the trades made, less the data, the gas and Claude.</p>
         <article class="panel" id="panel-trading">
           <div class="pnl" id="trading-pnl"><p class="empty">Loading…</p></div>
           <div class="panel__head">
@@ -173,6 +173,13 @@
             <span class="panel__when mono" id="trading-when">—</span>
           </div>
           <ul class="settle" id="trading-list"><li class="settle__empty">Loading…</li></ul>
+        </article>
+        <article class="panel perf" id="panel-perf" aria-labelledby="perf-title">
+          <div class="perf__head">
+            <h3 class="perf__title" id="perf-title">Track record</h3>
+            <span class="panel__when mono" id="perf-since">—</span>
+          </div>
+          <div id="perf-body"><p class="empty">Loading…</p></div>
         </article>
       </div>
     </section>

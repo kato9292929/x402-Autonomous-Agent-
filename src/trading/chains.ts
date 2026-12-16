@@ -66,7 +66,8 @@ export interface ChainOps {
   x402Client(capUsd: number): ProbeClient | null;
   /** Seller Probe's CoinGecko request, set to pay on this chain. */
   dataTarget(base: Target): Target;
-  sellability(token: TokenRef): Promise<Sellability>;
+  /** Round trip in quotes at `testUsd` (default TRADING_SELL_TEST_USD): buy that much, sell what it buys. */
+  sellability(token: TokenRef, testUsd?: number): Promise<Sellability>;
   /** The USDC a position would sell for now, on its venue (then the other). */
   quoteBack(token: string, amount: string, venue?: Venue): Promise<{ valueUsd: number | null; venue: Venue | null; error: string | null }>;
   /** One swap; a string when it cannot be attempted (not configured). */
@@ -100,22 +101,25 @@ export function baseOps(cfg: Settings): ChainOps {
     prefix: "trading",
     explorerTx: (tx) => `https://basescan.org/tx/${tx}`,
     reserveUsdc: cfg.reserveUsdc,
-    reserveNative: null,
+    reserveNative: cfg.reserveEth > 0 ? { symbol: "ETH", amount: cfg.reserveEth } : null,
     wallet: baseWallet,
     usdcBalance: async () => {
       const w = baseWallet();
       return w ? baseUsdcBalance(cfg, w.address) : null;
     },
-    nativeBalance: async () => null,
+    nativeBalance: async () => {
+      const w = baseWallet();
+      return w ? ethBalance(cfg.baseRpc, w.address).catch(() => null) : null;
+    },
     tokenBalance: async (token) => {
       const w = baseWallet();
       return w ? erc20Balance(cfg.baseRpc, token, w.address).catch(() => null) : null;
     },
     x402Client: (cap) => baseX402Client(cap),
     dataTarget: (t) => t,
-    sellability: (token) => {
+    sellability: (token, testUsd) => {
       const w = baseWallet();
-      return evmSellability(token, { testUsd: cfg.filters.sellTestUsd, maxLossPct: cfg.filters.maxRoundTripLossPct, slippagePct: cfg.tokenSlippagePct, wallet: w?.address ?? "", uniswapKey: env().UNISWAP_API_KEY ?? null });
+      return evmSellability(token, { testUsd: testUsd ?? cfg.filters.sellTestUsd, maxLossPct: cfg.filters.maxRoundTripLossPct, slippagePct: cfg.tokenSlippagePct, wallet: w?.address ?? "", uniswapKey: env().UNISWAP_API_KEY ?? null });
     },
     quoteBack: async (token, amount, venue) => {
       const w = baseWallet();
@@ -151,6 +155,14 @@ export function baseOps(cfg: Settings): ChainOps {
     stocks: async () => ({ tokens: cfg.stockTokens, note: cfg.stockTokens.length ? null : "TRADING_STOCK_TOKENS=none" }),
     venues: ["uniswap", "kyber"],
   };
+}
+
+/** ETH held by `owner` on Base. */
+async function ethBalance(rpcUrl: string, owner: string): Promise<number> {
+  const r = await fetch(rpcUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getBalance", params: [owner, "latest"] }), signal: AbortSignal.timeout(15_000) });
+  const j = (await r.json()) as { result?: string; error?: { message?: string } };
+  if (!j.result) throw new Error(`eth_getBalance: ${j.error?.message ?? "no result"}`);
+  return Number(BigInt(j.result)) / 1e18;
 }
 
 /* ── Solana ───────────────────────────────────────────────────────────────── */
@@ -296,7 +308,7 @@ export function solanaOps(cfg: Settings): ChainOps {
     },
     // Pay on Solana: buyTarget prefers the target's network when the 402 offers it.
     dataTarget: (t) => ({ ...t, network: SOLANA_MAINNET }),
-    sellability: (token) => jupRoundTrip(token, { testUsd: cfg.filters.sellTestUsd, maxLossPct: s.maxRoundTripLossPct, slippagePct: s.slippagePct, key: key() }),
+    sellability: (token, testUsd) => jupRoundTrip(token, { testUsd: testUsd ?? cfg.filters.sellTestUsd, maxLossPct: s.maxRoundTripLossPct, slippagePct: s.slippagePct, key: key() }),
     quoteBack: async (token, amount) => {
       try {
         const o = await jup.order({ inputMint: token, outputMint: SOL_USDC, amount }, key());

@@ -316,9 +316,10 @@ test("TRADING_WATCH is off unless set to true; the select runs unless TRADING_SE
   assert.equal(settings({}).select, true);
   assert.equal(settings({ TRADING_SELECT: "false" }).select, false);
   const s = settings({});
-  assert.equal(s.buyMaxUsd, 5);
-  assert.equal(s.heldMaxUsd, 20);
-  assert.equal(s.maxTokens, 3);
+  assert.equal(s.buyMaxUsd, 50);
+  assert.equal(s.heldMaxUsd, 100);
+  assert.equal(s.maxTokens, 4);
+  assert.equal(s.reserveEth, 0.0003);
   assert.equal(s.selectEveryMs, 3 * 3_600_000);
   assert.equal(s.llmEffort, "medium");
   assert.equal(s.exitEveryMs, 300_000);
@@ -374,8 +375,14 @@ test("select cycle (dry run): trending → filters → sellability → token inf
     assert.equal(r.dryRun, true);
     assert.equal(r.trending!.length, 6);
     assert.equal(r.filters!.passed, 1);
-    assert.equal(r.sellability.length, 1);
+    assert.equal(r.room!.maxBuyNowUsd, 4.95, "per buy $50, room $100, USDC 15 − reserve 10 − data 0.05");
+    assert.equal(r.sellability[0].testUsd, 4.95, "candidates quoted at the most this cycle could buy");
     assert.equal(r.sellability[0].lossPct, 1);
+    assert.equal(r.sellability.length, 2, "quoted again at the $3 Claude chose");
+    assert.equal(r.sellability[1].testUsd, 3);
+    assert.equal(r.plan!.quotedUsd, 3);
+    assert.match(calls[0].messages[0].content, /"max_buy_now_usd":4\.95/);
+    assert.match(calls[0].messages[0].content, /"held_total_covers":"Base and Solana together"/);
     assert.deepEqual(r.candidates.map((c) => c.symbol), ["AAA"]);
     assert.ok(asked[0].includes("/trending_pools?"));
     assert.ok(asked[1].includes(`/tokens/${A}?include=top_pools`));
@@ -395,10 +402,10 @@ test("select cycle (dry run): trending → filters → sellability → token inf
     assert.equal(again.position, null);
 
     state.resetMemoryState();
-    setSelectDepsForTest({ claude: () => ({ beta: { messages: { parse: async (p: any) => { const parsed = { action: "buy", token: A, amount_usd: 8, reason: "r", used_data: [], unused_data: [] }; return { model: p.model, stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 }, content: [], parsed_output: parsed }; } } } }) as any });
+    setSelectDepsForTest({ claude: () => ({ beta: { messages: { parse: async (p: any) => { const parsed = { action: "buy", token: A, amount_usd: 60, reason: "r", used_data: [], unused_data: [] }; return { model: p.model, stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 }, content: [], parsed_output: parsed }; } } } }) as any });
     const over = (await selectCycle({}))!;
-    assert.equal(over.plan!.usd, 8);
-    assert.match(over.plan!.refused!, /per-buy cap \$5/);
+    assert.equal(over.plan!.usd, 60);
+    assert.match(over.plan!.refused!, /per-buy cap \$50/);
     assert.equal(over.swap, null);
     assert.equal((await positions(true)).length, 0);
   } finally {

@@ -98,11 +98,11 @@ export async function setUnusedStreak(key: string, streak: number): Promise<void
 }
 
 /** Append to a list aa.x402jp.com reads (newest first, last 1000). */
-export async function publish(list: string, value: unknown): Promise<void> {
+export async function publish(list: string, value: unknown, keep = 1000): Promise<void> {
   if (!up()) return;
   try {
     await upstashCommand(["LPUSH", list, JSON.stringify(value)]);
-    await upstashCommand(["LTRIM", list, 0, 999]);
+    await upstashCommand(["LTRIM", list, 0, keep - 1]);
   } catch (err) {
     console.warn(`[TRADING] upstash ${list}: ${String(err)}`);
   }

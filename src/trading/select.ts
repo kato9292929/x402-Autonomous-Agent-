@@ -12,10 +12,13 @@
  *                   to USDC and sold, in code (no Claude), by the exit rules
  *   exitPosition()  a manual sell (POST /api/trading/sell)
  *
- * Caps the code enforces per chain, whatever Claude proposes: $5 a buy, $20 of
- * open positions at cost, 3 tokens, $0.50 of data a day, and the chain's USDC
- * reserve (Solana also keeps SOL for fees and rent). An over-cap proposal is
- * recorded with the reason and not sent.
+ * Caps the code enforces, whatever Claude proposes: $50 a buy; $100 of open
+ * positions at cost and 4 tokens, Base and Solana counted together; $0.50 of
+ * data a day per chain; and each chain's USDC reserve (Base also keeps ETH for
+ * gas, Solana SOL for fees and rent). An over-cap proposal is recorded with the
+ * reason and not sent. Candidates are quoted round trip at the most this cycle
+ * could buy; a smaller amount is quoted again at that amount, and a buy whose
+ * round trip was not quoted at the amount sent is not sent.
  *
  * A dry run (the default) buys the data, asks Claude, quotes, signs and builds
  * the swap; nothing is sent. Its positions are paper positions, kept apart and
@@ -41,6 +44,42 @@ import * as state from "./state";
 
 export const SELECT_RUNS_KEY = "select_runs";
 export const EXIT_RUNS_KEY = "exit_runs";
+/**
+ * Live runs only, cut to what the track record reads, kept far longer than the
+ * 1000-entry lists above (aa.x402jp.com 運用成績 counts from its start, with no end).
+ */
+export const PERF_SELECTS_KEY = "perf_selects";
+export const PERF_EXITS_KEY = "perf_exits";
+const PERF_KEEP = 20_000;
+
+/** A live select run, cut to the fields the track record reads. */
+export function perfSelect(r: SelectRun): Partial<SelectRun> {
+  const llm = r.decision.llm;
+  return {
+    kind: "select",
+    ...(r.chain ? { chain: r.chain } : {}),
+    id: r.id,
+    at: r.at,
+    day: r.day,
+    dryRun: r.dryRun,
+    manual: r.manual,
+    research: { ...r.research, bought: [], skipped: [] },
+    decision: { ...r.decision, usedData: [], unusedData: [], llm: llm ? ({ ...llm, output: null } as typeof llm) : null },
+    plan: r.plan,
+    swap: r.swap ? ({ side: r.swap.side, venue: r.swap.venue, usd: r.swap.usd, dryRun: r.swap.dryRun, circle: r.swap.circle ?? null, receipt: r.swap.receipt ?? null, error: r.swap.error } as SwapRecord) : null,
+    gasUsd: r.gasUsd,
+    position: r.position,
+  };
+}
+
+/** A live exit run, cut to the fields the track record reads. */
+export function perfExit(x: ExitRun): Partial<ExitRun> {
+  return {
+    ...x,
+    swap: x.swap ? ({ side: x.swap.side, venue: x.swap.venue, usd: x.swap.usd, dryRun: x.swap.dryRun, circle: x.swap.circle ?? null, receipt: x.swap.receipt ?? null, error: x.swap.error } as SwapRecord) : null,
+    notes: [],
+  };
+}
 const posKey = (c: Pick<ChainOps, "prefix">, dryRun: boolean) => `${c.prefix}:positions:${dryRun ? "paper" : "live"}`;
 const blockedKey = (c: Pick<ChainOps, "prefix">) => `${c.prefix}:blocked`;
 const lastKey = (c: Pick<ChainOps, "prefix">) => `${c.prefix}:select:last`;
@@ -56,6 +95,8 @@ export interface Position {
   /** The trending pool it was picked from ("" for a tokenized stock). */
   pool: string;
   source?: "trending" | "stocks" | "manual";
+  /** Bought by a manual request (force), not chosen by Claude. */
+  forced?: boolean;
   /** A tokenized stock (exits on the stock rules, by US trading days). */
   stock?: boolean;
   /** Where it was bought, and where it is quoted and sold first. */
@@ -100,7 +141,9 @@ export interface SelectRun {
   /** The US market when the cycle ran (stocks are bought only while it is open). */
   market?: MarketState;
   decision: Omit<PickDecision, "llm"> & { llm: Awaited<ReturnType<typeof keepLlm>> };
-  plan: { token: string; symbol: string | null; usd: number; refused: string | null; forced: boolean } | null;
+  plan: { token: string; symbol: string | null; usd: number; refused: string | null; forced: boolean; quotedUsd?: number | null } | null;
+  /** Room under the caps when the cycle started (both chains' positions counted). */
+  room?: { heldCostUsd: number; heldCount: number; heldMaxUsd: number; buyMaxUsd: number; maxTokens: number; maxBuyNowUsd: number | null } | null;
   wallets: { x402: string | null; swap: string | null };
   reserve: { usdcAtStart: number | null; reserveUsdc: number; nativeAtStart?: number | null; reserveNative?: { symbol: string; amount: number } | null };
   /** Token-2022 facts of the token bought (Solana). */
@@ -162,6 +205,24 @@ export async function positions(dryRun: boolean, chain: ChainId = "base"): Promi
     .map((p) => ({ ...p, chain: p.chain ?? chain }))
     .sort((a, b) => (a.openedAt < b.openedAt ? -1 : 1));
 }
+/** Open positions on every chain that runs (and `also`), the caps' one pool. */
+export async function positionsAll(dryRun: boolean, also?: ChainId): Promise<Position[]> {
+  const ids = new Set<ChainId>([...settings().chains, ...(also ? [also] : [])]);
+  const out: Position[] = [];
+  for (const id of ids) out.push(...(await positions(dryRun, id)));
+  return out;
+}
+
+/** One buy at a time across chains, so two cycles cannot both spend the same room. */
+let buyQueue: Promise<unknown> = Promise.resolve();
+function withBuyLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = buyQueue.then(fn, fn);
+  buyQueue = run.catch(() => undefined);
+  return run;
+}
+
+const floorCents = (n: number) => Math.floor(n * 100 + 1e-6) / 100;
+
 export const blocked = (chain: ChainId = "base") => state.hashGetAll<{ at: string; reason: string }>(blockedKey(ops(chain)));
 
 export interface SelectOptions {
@@ -228,20 +289,23 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
   const finish = async () => {
     await state.setString(`trading:run:${r.id}`, JSON.stringify(r), KEEP_S);
     await state.publish(SELECT_RUNS_KEY, r);
+    if (!r.dryRun) await state.publish(PERF_SELECTS_KEY, perfSelect(r), PERF_KEEP);
     console.log(`[TRADING] ${chain.label} select ${r.id}${r.dryRun ? " (dry)" : ""}: ${r.decision.action}${r.decision.symbol ? ` ${r.decision.symbol} $${r.decision.sizeUsd}` : ""}${r.swap ? ` swap ${r.swap.error ?? r.swap.circle?.txHash ?? "built"}` : ""} — ${r.notes.at(-1) ?? ""}`);
     return r;
   };
   await state.addDay(day, { selects: 1 }, chain.prefix);
 
-  // 0. Room to buy: otherwise no data is bought this cycle.
+  // 0. Room to buy (positions on every chain count against one total): otherwise no data is bought this cycle.
   const held = await positions(dryRun, chain.id);
-  const heldCost = held.reduce((a, p) => a + p.costUsd, 0);
-  if (held.length >= cfg.maxTokens) {
-    r.notes.push(`${held.length} tokens held (max ${cfg.maxTokens}): nothing bought this cycle, no data bought`);
+  const heldAll = await positionsAll(dryRun, chain.id);
+  const heldCost = heldAll.reduce((a, p) => a + p.costUsd, 0);
+  r.room = { heldCostUsd: r6(heldCost), heldCount: heldAll.length, heldMaxUsd: cfg.heldMaxUsd, buyMaxUsd: buyMax, maxTokens: cfg.maxTokens, maxBuyNowUsd: null };
+  if (heldAll.length >= cfg.maxTokens) {
+    r.notes.push(`${heldAll.length} tokens held across chains (max ${cfg.maxTokens}): nothing bought this cycle, no data bought`);
     return finish();
   }
   if (heldCost > cfg.heldMaxUsd - 0.5 + 1e-9) {
-    r.notes.push(`$${heldCost.toFixed(2)} held at cost (max $${cfg.heldMaxUsd}): nothing bought this cycle, no data bought`);
+    r.notes.push(`$${heldCost.toFixed(2)} held at cost across chains (max $${cfg.heldMaxUsd}): nothing bought this cycle, no data bought`);
     return finish();
   }
   r.reserve.usdcAtStart = w ? await chain.usdcBalance() : null;
@@ -252,6 +316,17 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
   const budget = Math.min(cfg.dataPerSelectUsd, dailyLeft);
   if (r.reserve.usdcAtStart !== null && aboveReserve < cfg.dataPerSelectUsd) {
     r.notes.push(`data not bought: USDC ${r.reserve.usdcAtStart.toFixed(2)} leaves less than $${cfg.dataPerSelectUsd} above the $${chain.reserveUsdc} reserve`);
+    return finish();
+  }
+  // The most this cycle could buy: the per-buy cap, the room under the total, the USDC above the reserve after the data.
+  const maxBuyNow = floorCents(Math.min(buyMax, cfg.heldMaxUsd - heldCost, r.reserve.usdcAtStart === null ? buyMax : aboveReserve - budget));
+  r.room.maxBuyNowUsd = maxBuyNow;
+  if (!opts.force && maxBuyNow < 0.5) {
+    r.notes.push(`at most $${Math.max(0, maxBuyNow).toFixed(2)} could be bought (per buy $${buyMax}, room $${(cfg.heldMaxUsd - heldCost).toFixed(2)}, USDC above the reserve $${aboveReserve.toFixed(2)}): no data bought`);
+    return finish();
+  }
+  if (chain.reserveNative && r.reserve.nativeAtStart != null && r.reserve.nativeAtStart < chain.reserveNative.amount - 1e-12) {
+    r.notes.push(`${chain.reserveNative.symbol} ${r.reserve.nativeAtStart.toFixed(6)} is below the ${chain.reserveNative.amount} ${chain.reserveNative.symbol} kept for fees: nothing could be bought, no data bought`);
     return finish();
   }
   const client = outside.x402Client(budget, chain);
@@ -310,7 +385,7 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
           r.notChecked.push({ token: p.base.address, symbol: p.base.symbol });
           continue;
         }
-        const s = await chain.sellability(p.base);
+        const s = await chain.sellability(p.base, maxBuyNow);
         r.sellability.push(s);
         if (s.ok) ok.push({ pool: p, sell: s });
       }
@@ -344,7 +419,7 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
       r.stocks = { seen: reads, passed: sf.passed.length, dropped: sf.dropped };
       for (const s of w ? sf.passed : []) {
         const p = asCandidatePool(s, chain.usdc, isBase ? STOCK_DECIMALS : null, isBase ? "base.org/stocks" : "xStocks");
-        const sell = await chain.sellability(p.base);
+        const sell = await chain.sellability(p.base, maxBuyNow);
         r.sellability.push(sell);
         if (!sell.ok) continue;
         r.candidates.push({ token: s.address, symbol: s.symbol, rank: 0, info: "stocks", source: "stocks", venue: sell.venue });
@@ -360,7 +435,7 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
     else if (chain.isStock(ref) && !market.open) r.notes.push(`forced token is a tokenized stock and ${market.reason}: not bought`);
     else if (blockedNow.has(ref.address) || heldSet.has(ref.address)) r.notes.push("forced token is blocked or already held: not bought");
     else {
-      const sell = await chain.sellability(ref);
+      const sell = await chain.sellability(ref, opts.force.usd);
       r.sellability.push(sell);
       if (sell.ok) {
         const pool = asCandidatePool({ address: ref.address, symbol: ref.symbol ?? ref.address.slice(0, 6), priceUsd: null, marketCapUsd: null, volume24hUsd: null, change24hPct: null, reserveUsd: null }, chain.usdc, null, "manual");
@@ -388,8 +463,8 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
   } else {
     d = await pick(
       cands,
-      { buyMaxUsd: buyMax, heldMaxUsd: cfg.heldMaxUsd, heldCostUsd: heldCost, maxTokens: cfg.maxTokens, heldCount: held.length, usdcAvailable: usdcAvail, takeProfitPct: cfg.takeProfitPct, stopLossPct: cfg.stopLossPct, maxHoldH: cfg.maxHoldMs / 3_600_000, stock: { takeProfitPct: cfg.stockTakeProfitPct, stopLossPct: cfg.stockStopLossPct, maxHoldTradingDays: cfg.stockMaxHoldDays }, usMarket: market.reason },
-      held.map((p) => ({ token: p.token, symbol: p.symbol, costUsd: p.costUsd, valueUsd: p.last?.valueUsd ?? null, openedAt: p.openedAt })),
+      { buyMaxUsd: buyMax, heldMaxUsd: cfg.heldMaxUsd, heldCostUsd: heldCost, maxTokens: cfg.maxTokens, heldCount: heldAll.length, usdcAvailable: usdcAvail, maxBuyNowUsd: maxBuyNow, heldScope: cfg.chains.length > 1 ? "Base and Solana together" : chain.label, takeProfitPct: cfg.takeProfitPct, stopLossPct: cfg.stopLossPct, maxHoldH: cfg.maxHoldMs / 3_600_000, stock: { takeProfitPct: cfg.stockTakeProfitPct, stopLossPct: cfg.stockStopLossPct, maxHoldTradingDays: cfg.stockMaxHoldDays }, usMarket: market.reason },
+      heldAll.map((p) => ({ chain: p.chain ?? "base", token: p.token, symbol: p.symbol, costUsd: p.costUsd, valueUsd: p.last?.valueUsd ?? null, openedAt: p.openedAt })),
       { client: outside.claude(env().ANTHROPIC_API_KEY!), model: cfg.llmModel, effort: cfg.llmEffort },
       stocksData,
       isBase ? BASE_PICK : SOLANA_PICK
@@ -402,7 +477,22 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
     return finish();
   }
 
+  // 6–7 run one at a time across chains: the caps are read again inside, then the buy.
+  return withBuyLock(() => buyStep(chain, r, d, cands, { cfg, buyMax, dryRun, isBase, day, forced: !!opts.force, finish }));
+}
+
+async function buyStep(
+  chain: ChainOps,
+  r: SelectRun,
+  d: PickDecision,
+  cands: Candidate[],
+  o: { cfg: Settings; buyMax: number; dryRun: boolean; isBase: boolean; day: string; forced: boolean; finish: () => Promise<SelectRun> }
+): Promise<SelectRun> {
+  const { cfg, buyMax, dryRun, isBase, day, finish } = o;
+  if (!d.token) return finish();
   // 6. Caps. Over a cap → recorded and not sent (never cut down).
+  const heldNow = await positionsAll(dryRun, chain.id);
+  const heldCost = heldNow.reduce((a, p) => a + p.costUsd, 0);
   const usdcNow = await chain.usdcBalance();
   const nativeNow = chain.reserveNative ? await chain.nativeBalance() : null;
   const usd = d.sizeUsd;
@@ -410,13 +500,13 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
     usd > buyMax + 1e-9
       ? `over the per-buy cap $${buyMax}`
       : heldCost + usd > cfg.heldMaxUsd + 1e-9
-        ? `would take positions to $${(heldCost + usd).toFixed(2)} at cost (max $${cfg.heldMaxUsd})`
-        : held.length + 1 > cfg.maxTokens
-          ? `over ${cfg.maxTokens} tokens`
+        ? `would take positions on all chains to $${(heldCost + usd).toFixed(2)} at cost (max $${cfg.heldMaxUsd})`
+        : heldNow.length + 1 > cfg.maxTokens
+          ? `over ${cfg.maxTokens} tokens across chains`
           : usdcNow !== null && usdcNow - usd < chain.reserveUsdc - 1e-9
             ? `would take USDC ${usdcNow.toFixed(2)} below the $${chain.reserveUsdc} reserve`
             : chain.reserveNative && nativeNow !== null && nativeNow < chain.reserveNative.amount - 1e-12
-              ? `${chain.reserveNative.symbol} ${nativeNow.toFixed(4)} is below the ${chain.reserveNative.amount} ${chain.reserveNative.symbol} kept for fees and rent`
+              ? `${chain.reserveNative.symbol} ${nativeNow.toFixed(6)} is below the ${chain.reserveNative.amount} ${chain.reserveNative.symbol} kept for fees`
               : usd < 0.5
                 ? "below $0.50"
                 : null;
@@ -428,15 +518,23 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
       await state.hashSet(blockedKey(chain), d.token, { at: new Date().toISOString(), reason: `paused by the issuer (${r.id})` });
     }
   }
-  r.plan = { token: d.token, symbol: d.symbol, usd, refused, forced: !!opts.force };
+  // The round trip must have been quoted at the amount sent: quoted again when Claude chose less.
+  const c = cands.find((x) => x.pool.base.address === d.token)!;
+  let rt: Sellability = c.sell;
+  if (!refused && Math.abs(rt.testUsd - usd) > 0.005) {
+    rt = await chain.sellability(c.pool.base, usd);
+    r.sellability.push(rt);
+    if (!rt.ok) refused = `the round trip at $${usd.toFixed(2)} does not pass: ${rt.reason.slice(0, 160)}`;
+  }
+  if (!refused && Math.abs(rt.testUsd - usd) > 0.005) refused = `the round trip was quoted at $${rt.testUsd.toFixed(2)}, not at the $${usd.toFixed(2)} to send`;
+  r.plan = { token: d.token, symbol: d.symbol, usd, refused, forced: o.forced, quotedUsd: rt.testUsd };
   if (refused) {
     r.notes.push(`buy not sent: $${usd.toFixed(2)} of ${d.symbol} is ${refused}`);
     return finish();
   }
 
-  // 7. USDC → token, on the venue whose round trip passed.
-  const c = cands.find((x) => x.pool.base.address === d.token)!;
-  const venue: Venue = c.sell.venue ?? chain.venues[0];
+  // 7. USDC → token, on the venue whose round trip at this amount passed.
+  const venue: Venue = rt.venue ?? c.sell.venue ?? chain.venues[0];
   const sw = await chain.swap({ side: "buy", tokenIn: chain.usdc, tokenOut: d.token, amountIn: toUnits(usd, 6), usd }, venue, dryRun);
   if (typeof sw === "string") {
     r.notes.push(`${sw}: buy not attempted`);
@@ -456,6 +554,7 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
     decimals: c.pool.base.decimals,
     pool: c.pool.address,
     source: c.source ?? "trending",
+    ...(o.forced ? { forced: true } : {}),
     stock: c.source === "stocks" || chain.isStock(c.pool.base),
     venue,
     dryRun,
@@ -633,14 +732,35 @@ export async function exitPosition(
     await state.hashSet(posKey(chain, p.dryRun), p.token, { ...p, sellFailedAt: at.toISOString() });
   }
   await state.publish(EXIT_RUNS_KEY, x);
+  if (!x.dryRun) await state.publish(PERF_EXITS_KEY, perfExit(x), PERF_KEEP);
   console.log(`[TRADING] ${chain.label} exit ${x.symbol}${x.dryRun ? " (paper)" : ""} ${reason}: ${x.realizedUsd !== null ? `realized $${x.realizedUsd}` : x.errors.join("; ")}`);
   return x;
 }
 
 /** Loops (index.ts calls this every minute). Each chain's last select is in Upstash, so a restart does not run it early. */
 let lastExit = 0;
+/** Upstash key of the track record's start (aa.x402jp.com 運用成績). */
+export const PERFORMANCE_SINCE_KEY = "trading:performance:since";
+
+/**
+ * The track record starts the first time both chains run live with this
+ * version (the $50 / $100 caps), unless TRADING_PERFORMANCE_SINCE says when.
+ */
+export async function ensurePerformanceSince(nowMs = Date.now(), cfg = settings()): Promise<string | null> {
+  if (process.env.TRADING_PERFORMANCE_SINCE) return process.env.TRADING_PERFORMANCE_SINCE;
+  const have = await state.getString(PERFORMANCE_SINCE_KEY);
+  if (have) return have;
+  const allLive = cfg.chains.every((c) => (c === "solana" ? !cfg.solana.dryRun : !cfg.dryRun));
+  if (!allLive) return null;
+  const at = new Date(nowMs).toISOString();
+  await state.setString(PERFORMANCE_SINCE_KEY, at);
+  console.log(`[TRADING] track record starts ${at} (both chains live, caps $${cfg.buyMaxUsd} a buy / $${cfg.heldMaxUsd} held)`);
+  return at;
+}
+
 export async function tick(nowMs = Date.now()): Promise<void> {
   const cfg = settings();
+  await ensurePerformanceSince(nowMs, cfg).catch((e) => console.warn(`[TRADING] performance start: ${err(e)}`));
   if (nowMs - lastExit >= cfg.exitEveryMs - 5_000) {
     lastExit = nowMs;
     await exitReview(nowMs).catch((e) => console.warn(`[TRADING] exit review: ${err(e)}`));

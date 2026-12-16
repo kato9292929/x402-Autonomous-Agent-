@@ -62,9 +62,13 @@ Nothing is signed or sent for this check. The venue that passed is recorded, and
 - **Transfer-fee check after the buy.** The quotes do not always show a transfer fee. When the wallet receives clearly less than quoted (below the quote less slippage and 0.5%), the token is blocked and sold at once (reason `transfer_fee`).
 
 **Caps (code).** A proposal over any cap is recorded with the reason and not sent; it is never cut down.
-- $5 a buy (`TRADING_BUY_MAX_USD`).
-- $20 of open positions at cost (`TRADING_HELD_MAX_USD`).
-- 3 tokens (`TRADING_MAX_TOKENS`).
+- $50 a buy (`TRADING_BUY_MAX_USD`).
+- $100 of open positions at cost, Base and Solana counted as one total (`TRADING_HELD_MAX_USD`).
+- 4 tokens held at once, both chains together (`TRADING_MAX_TOKENS`).
+- Claude is told these caps, what is held on both chains and the most it may buy now (the least of the per-buy cap, the room under the total and the USDC above the reserve); it chooses the amount within that. The code decides what is sent: a proposal over a cap is recorded and not sent, never cut down.
+- The round trip (buy, then sell what it buys) is quoted at the most this cycle could buy; when Claude chooses less, it is quoted again at that amount. A buy whose round trip was not quoted at the amount sent is not sent. The loss limit stays (`TRADING_MAX_ROUND_TRIP_LOSS_PCT` on Base, `TRADING_SOL_MAX_ROUND_TRIP_LOSS_PCT` on Solana).
+- One buy at a time across chains, so two cycles cannot spend the same room.
+- Base keeps ETH for gas (`TRADING_RESERVE_ETH`, 0.0003); below it nothing is bought.
 - $0.50 of data a day (`TRADING_DATA_DAILY_USD`; $0.05 a cycle).
 - The $10 USDC reserve.
 
@@ -211,7 +215,7 @@ net = trade P&L (realized + unrealized) − x402 data − gas − Claude
 - Solana: `TRADING_SOL_DRY_RUN` (`false` sends Solana swaps while Base stays dry; unset follows `TRADING_DRY_RUN`), `TRADING_SOL_RESERVE_USDC=10`, `TRADING_SOL_RESERVE_SOL=0.05`, `TRADING_SOL_MAX_ROUND_TRIP_LOSS_PCT=1.5`, `TRADING_SOL_SLIPPAGE_PCT=1`, `TRADING_SOL_STOCKS=false`, `TRADING_SOL_STOCK_TOP=10`; `JUPITER_API_KEY` (optional); `SOLANA_RPC_URL` and `CIRCLE_SOLANA_WALLET_ID` / `_ADDRESS` (already set for the x402 Solana payments)
 - V2 stocks: `TRADING_STOCK_TOKENS` (the 10 base.org/stocks addresses; `none` to leave them out), `TRADING_STOCK_TAKE_PROFIT_PCT=5`, `TRADING_STOCK_STOP_LOSS_PCT=3`, `TRADING_STOCK_MAX_HOLD_DAYS=5`, `TRADING_MARKET_HOLIDAYS`
 - V2 filters: `TRADING_MIN_RESERVE_USD=100000`, `TRADING_MIN_VOLUME_24H_USD=50000`, `TRADING_MIN_POOL_AGE_H=24`, `TRADING_MAX_SUS_REPORTS=0`, `TRADING_SELL_TEST_USD=5`, `TRADING_MAX_ROUND_TRIP_LOSS_PCT=3`, `TRADING_TOKEN_INFO_TOP=3`
-- V2 caps and exits: `TRADING_BUY_MAX_USD=5`, `TRADING_HELD_MAX_USD=20`, `TRADING_MAX_TOKENS=3`, `TRADING_DATA_PER_SELECT_USD=0.05`, `TRADING_TOKEN_SLIPPAGE_PCT=1`, `TRADING_TAKE_PROFIT_PCT=20`, `TRADING_STOP_LOSS_PCT=10`, `TRADING_MAX_HOLD_H=48`
+- V2 caps and exits: `TRADING_BUY_MAX_USD=50`, `TRADING_HELD_MAX_USD=100`, `TRADING_MAX_TOKENS=4`, `TRADING_RESERVE_ETH=0.0003`, `TRADING_DATA_PER_SELECT_USD=0.05`, `TRADING_TOKEN_SLIPPAGE_PCT=1`, `TRADING_TAKE_PROFIT_PCT=20`, `TRADING_STOP_LOSS_PCT=10`, `TRADING_MAX_HOLD_H=48`
 - V1: `TRADING_WATCH=false` (`true` turns the minute watch back on)
 - `TRADING_WATCH_POOLS=0x6c561b446416e1a00e8e93e221854d6ea4171372` (v3 USDC/WETH 0.3%)
 - `TRADING_MIN_EVENT_USD=50000`, `TRADING_COOLDOWN_MIN=30`
@@ -220,3 +224,16 @@ net = trade P&L (realized + unrealized) − x402 data − gas − Claude
 - `TRADING_QUOTE_MAX_AGE_SEC=30`, `TRADING_REVIEW_AFTER_SEC=3600`
 - `TRADING_RESERVE_USDC=10`
 - `TRADING_LLM_MODEL=claude-opus-5-5`, `TRADING_LLM_EFFORT=medium`
+
+## Track record (運用成績)
+
+aa.x402jp.com → Trading → 運用成績, and the same as JSON at `GET /api/trading/performance` (`src/store/performance.ts`).
+
+- **Start.** The first time both chains run live with the $50 / $100 caps (stored in Upstash `trading:performance:since`), or `TRADING_PERFORMANCE_SINCE`. No end: it accumulates. Live trades before the start (the $1 tests, the manual JUP round trip) are summed apart; dry runs are not counted.
+- **Per chain and kind.** Base tokenized stocks, Solana xStocks, trending tokens: trades, won and lost.
+- **P&L.** Realized (proceeds − cost of each sale) and unrealized (each open position at its sell quote, refreshed every 5 minutes).
+- **Costs.** The x402 data and the Claude call of every live select cycle since the start, the gas of every live buy and sell. Net = realized + unrealized − data − Claude − gas. Also the cost per decision ((data + Claude) ÷ the cycles in which Claude was asked) and the P&L per trade.
+- **Autonomous and manual apart.** A trade Claude chose and a trade forced by a request are counted separately, in numbers and in P&L.
+- **Each trade.** When, chain, token, buy and sell amounts, P&L, why it was sold (take profit, stop loss, expiry, manual), the BaseScan / Solscan transactions, Claude's reason (shortened).
+- **Kept.** Live runs are also written, cut to what the track record reads, to `perf_selects` and `perf_exits` (20,000 entries each), so the record outlives the 1,000-entry run lists.
+- Only public facts: no key, token or internal URL.

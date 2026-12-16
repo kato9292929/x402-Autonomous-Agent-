@@ -54,6 +54,10 @@ export interface PickLimits {
   heldCount: number;
   /** USDC the wallet may use: the balance less the reserve. */
   usdcAvailable: number | null;
+  /** The most this buy may be: the per-buy cap, the room under the total, the USDC available; the round trips were quoted at it. */
+  maxBuyNowUsd?: number | null;
+  /** Which positions the total and the token count cover (e.g. "Base and Solana together"). */
+  heldScope?: string;
   takeProfitPct: number;
   stopLossPct: number;
   maxHoldH: number;
@@ -78,7 +82,7 @@ export const pickSystemPrompt = (c: PickChain) => [
   "The code sells every position by fixed rules you do not control: take profit, stop loss, or the maximum holding time (given in the limits; tokenized stocks have their own, tighter rules). Choose a token whose move over that horizon the data supports.",
   "Tokenized stocks are offered only while the US market is open.",
   "Choosing nothing is a normal outcome. Choose none when the data does not support a buy.",
-  "The amount is in USD and must not exceed the per-buy cap, the room left under the total held, or the USDC available. Anything over a cap is not bought. Use 0 for none.",
+  "The amount is in USD and must not exceed max_buy_now_usd (the per-buy cap, the room left under the total held, and the USDC available, whichever is least). Choose the amount yourself within it; anything over a cap is not bought. The round trips were quoted at max_buy_now_usd; a smaller amount is quoted again before it is sent. Use 0 for none.",
   "In used_data list the keys of the data your decision rests on; in unused_data list every other key you were given, with why you did not use it.",
 ].join("\n");
 export const PICK_SYSTEM_PROMPT = pickSystemPrompt(BASE_PICK);
@@ -92,7 +96,7 @@ export const dataKey = {
 export function buildPickPrompt(
   cands: Candidate[],
   limits: PickLimits,
-  positions: Array<{ token: string; symbol: string | null; costUsd: number; valueUsd: number | null; openedAt: string }>,
+  positions: Array<{ chain?: string; token: string; symbol: string | null; costUsd: number; valueUsd: number | null; openedAt: string }>,
   stocks: Bought | null = null
 ): string {
   const parts: string[] = [];
@@ -103,9 +107,11 @@ export function buildPickPrompt(
       held_total_cap_usd: limits.heldMaxUsd,
       held_total_cost_usd: Number(limits.heldCostUsd.toFixed(2)),
       room_left_usd: Number(Math.max(0, limits.heldMaxUsd - limits.heldCostUsd).toFixed(2)),
+      ...(limits.heldScope ? { held_total_covers: limits.heldScope } : {}),
       max_tokens: limits.maxTokens,
       tokens_held: limits.heldCount,
       usdc_available: limits.usdcAvailable === null ? "unknown" : Number(limits.usdcAvailable.toFixed(2)),
+      ...(limits.maxBuyNowUsd != null ? { max_buy_now_usd: Number(limits.maxBuyNowUsd.toFixed(2)) } : {}),
       exit_rules: { take_profit_pct: limits.takeProfitPct, stop_loss_pct: -limits.stopLossPct, max_hold_hours: limits.maxHoldH },
       ...(limits.stock
         ? { exit_rules_tokenized_stocks: { take_profit_pct: limits.stock.takeProfitPct, stop_loss_pct: -limits.stock.stopLossPct, max_hold_us_trading_days: limits.stock.maxHoldTradingDays, while_us_market_closed: "stop loss only" } }

@@ -499,3 +499,22 @@ html[lang="ja"] .h2 { letter-spacing: -0.01em; max-width: 24em; }
   .rise, .reveal { opacity: 1; transform: none; }
   html { scroll-behavior: auto; }
 }
+
+/* ── Track record (運用成績) ─────────────────────────────────────────────── */
+.perf { margin-top: 1.25rem; padding: 1.25rem; }
+@media (min-width: 768px) { .perf { padding: 1.6rem 1.75rem; } }
+.perf__head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.5rem 1rem; margin-bottom: 1rem; }
+.perf__title { margin: 0; font-size: 1.15rem; font-weight: 600; color: var(--text); }
+.perf__stats { margin-bottom: 1rem; }
+.perf__line { font-size: 0.8rem; line-height: 1.8; color: var(--muted); margin: 0 0 1rem; }
+.perf--up { color: var(--ok); }
+.perf--down { color: var(--bad); }
+.perf__table { width: 100%; border-collapse: collapse; font-size: 0.8rem; margin-bottom: 1rem; }
+.perf__table th { text-align: left; font-weight: 500; font-size: 0.66rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); padding: 0.4rem 0.5rem; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.perf__table td { padding: 0.5rem; border-bottom: 1px solid var(--line); vertical-align: top; color: var(--text); }
+.perf__table .num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.perf__sub { font-size: 0.7rem; color: var(--dim); margin-top: 0.1rem; }
+.perf__scroll { overflow-x: auto; max-height: 560px; overflow-y: auto; }
+.perf__trades { min-width: 860px; }
+.perf__tx { white-space: nowrap; }
+.perf__why { min-width: 240px; max-width: 360px; font-size: 0.74rem; line-height: 1.55; color: var(--muted); }
