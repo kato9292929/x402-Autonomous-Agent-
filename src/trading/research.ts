@@ -18,6 +18,7 @@ import type { SpBuyRecord } from "../spbuy/run";
 import { findSettlement } from "../spbuy/settle-search";
 import type { ProbeClient } from "../probe/types";
 import { WETH } from "./config";
+import { trustedSeller } from "./trusted";
 
 export type ResearchKey = "pools" | "token" | "price" | "funding" | "news";
 
@@ -115,6 +116,28 @@ export function researchTargets(
 /** Wait before buying again after a 5xx with no transfer (replaced in tests). */
 export const RETRY_PAID_5XX_MS = { ms: 2_000 };
 
+/** Last purchase start per host, for a trusted seller's minIntervalMs (Nansen's per-IP rate limit). */
+const lastAt = new Map<string, number>();
+export const SELLER_PACING = { enabled: true };
+async function pace(host: string): Promise<void> {
+  const s = trustedSeller(host);
+  if (!SELLER_PACING.enabled || !s?.minIntervalMs) return;
+  const wait = (lastAt.get(host) ?? 0) + s.minIntervalMs - Date.now();
+  if (wait > 0) await new Promise((z) => setTimeout(z, wait));
+  lastAt.set(host, Date.now());
+}
+
+/**
+ * Whether a purchase's answer can be used. Seller Probe's checks must pass;
+ * for a trusted seller a delivered JSON answer is used even when a check
+ * fails (its schema is the seller's own, and the checks are recorded either way).
+ */
+export function usable(b: Pick<Bought, "record" | "json">): boolean {
+  if (b.json === undefined || b.json === null) return false;
+  if (b.record.verdict === "as_described") return true;
+  return !!trustedSeller(b.record.host) && b.record.http_status === 200 && ["not_as_described", "delivered_unconfirmed"].includes(b.record.verdict);
+}
+
 export interface Bought {
   key: string;
   record: SpBuyRecord;
@@ -162,14 +185,17 @@ export async function research(
       res.skipped.push({ key, host: target.host, reason: `daily data budget (left $${o.dailyLeftUsd.toFixed(3)})` });
       continue;
     }
-    const buyOnce = () =>
-      buyTarget(target, rebuildRequest(target), {
+    const buyOnce = async () => {
+      await pace(target.host);
+      o.client?.setCallCap?.(target.maxPriceUsd ?? 0.01);
+      return buyTarget(target, rebuildRequest(target), {
         client: o.client,
         fetchImpl,
         dryRun: o.dryRun,
         path: o.path ?? "event-research",
         findSettlement: o.find ?? findSettlement,
       });
+    };
     let r = await buyOnce();
     // The paid request answered 5xx and no transfer was found on chain ("not
     // settled", no body): it is bought once more. CoinGecko answered token info

@@ -1,4 +1,5 @@
 /** Solana chain: trending on Solana, Jupiter round trips, Circle-signed Jupiter orders, Token-2022, the per-chain ledger. */
+process.env.TRADING_NANSEN = "false";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "fs";
@@ -232,7 +233,8 @@ test("Solana caps: SOL below the reserve, and a paused Token-2022 mint (blocked)
   let t = solanaCycleSetup({ usdc: 15, sol: 0.01 });
   try {
     const r = (await selectCycle({ chain: "solana" }))!;
-    assert.match(r.plan!.refused!, /SOL 0\.0100 is below the 0\.05 SOL/);
+    assert.ok(r.notes.some((n) => /SOL 0\.010000 is below the 0\.05 SOL kept for fees: nothing could be bought, no data bought/.test(n)), "stops before buying data");
+    assert.equal(r.research.bought.length, 0);
     assert.equal(r.swap, null);
   } finally {
     t.restore();
@@ -266,8 +268,10 @@ test("a manual force of a token outside the candidates: round-trip check, then t
     assert.equal(r.plan!.usd, 1);
     assert.equal(r.swap!.venue, "jupiter");
     assert.equal(r.position!.source, "manual");
-    const over = (await selectCycle({ chain: "solana", force: { token: "Another1111111111111111111111111111111111111", usd: 9 } }))!;
-    assert.match(over.plan!.refused!, /per-buy cap/);
+    const over = (await selectCycle({ chain: "solana", force: { token: "Another1111111111111111111111111111111111111", usd: 60 } }))!;
+    assert.match(over.plan!.refused!, /per-buy cap \$50/);
+    const reserve = (await selectCycle({ chain: "solana", force: { token: "Another1111111111111111111111111111111111111", usd: 9 } }))!;
+    assert.match(reserve.plan!.refused!, /below the \$10 reserve/);
   } finally {
     t.restore();
   }
@@ -306,4 +310,128 @@ test("chains: base and solana run by default; TRADING_CHAINS picks", () => {
   assert.equal(settings({ TRADING_SOL_DRY_RUN: "false" }).solana.dryRun, false, "Solana can go live alone");
   assert.equal(settings({ TRADING_SOL_DRY_RUN: "false" }).dryRun, true, "Base stays dry");
   assert.equal(settings({ TRADING_DRY_RUN: "false" }).solana.dryRun, false, "unset follows TRADING_DRY_RUN");
+});
+
+test("caps across chains: Base positions count against the one $100 total and the 4-token limit; a smaller amount is quoted again", async () => {
+  const basePos = (token: string, costUsd: number) => ({ token, symbol: token.slice(2, 6), decimals: 18, pool: "", dryRun: true, amount: "1", costUsd, gasUsd: 0, openedAt: new Date().toISOString(), runId: "x", last: null });
+  // $90 held on Base: Solana may buy at most $10, so Claude's $20 is refused, not cut down.
+  let t = solanaCycleSetup({ usdc: 100, sol: 0.2, claudeUsd: 20 });
+  try {
+    await state.hashSet("trading:positions:paper", "0xb1", basePos("0xb1", 90));
+    const r = (await selectCycle({ chain: "solana" }))!;
+    assert.equal(r.room!.heldCostUsd, 90);
+    assert.equal(r.room!.maxBuyNowUsd, 10);
+    assert.equal(r.sellability[0].testUsd, 10, "round trips quoted at the $10 left");
+    assert.match(t.prompts[0], /"held_total_cost_usd":90/);
+    assert.match(t.prompts[0], /"max_buy_now_usd":10/);
+    assert.match(r.plan!.refused!, /would take positions on all chains to \$110\.00 at cost \(max \$100\)/);
+    assert.equal(r.swap, null);
+  } finally {
+    t.restore();
+  }
+  // Within the room: $5 of the $10 is quoted again at $5, then bought.
+  t = solanaCycleSetup({ usdc: 100, sol: 0.2, claudeUsd: 5 });
+  try {
+    await state.hashSet("trading:positions:paper", "0xb1", basePos("0xb1", 90));
+    const r = (await selectCycle({ chain: "solana" }))!;
+    assert.equal(r.plan!.refused, null);
+    assert.equal(r.plan!.quotedUsd, 5);
+    assert.deepEqual(r.sellability.map((s) => s.testUsd), [10, 5]);
+    assert.equal(r.position!.costUsd, 5);
+  } finally {
+    t.restore();
+  }
+  // Four tokens held across the chains: nothing bought, no data bought.
+  t = solanaCycleSetup({ usdc: 100, sol: 0.2 });
+  try {
+    for (const k of ["0xb1", "0xb2", "0xb3"]) await state.hashSet("trading:positions:paper", k, basePos(k, 5));
+    await state.hashSet("trading:sol:positions:paper", "SolHeld", { ...basePos("SolHeld", 5), chain: "solana" });
+    const r = (await selectCycle({ chain: "solana" }))!;
+    assert.match(r.notes[0], /4 tokens held across chains \(max 4\)/);
+    assert.equal(r.research.bought.length, 0);
+  } finally {
+    t.restore();
+  }
+  // The per-buy cap: never more than $50 whatever Claude proposes.
+  t = solanaCycleSetup({ usdc: 200, sol: 0.2, claudeUsd: 51 });
+  try {
+    const r = (await selectCycle({ chain: "solana" }))!;
+    assert.equal(r.room!.maxBuyNowUsd, 50);
+    assert.match(r.plan!.refused!, /over the per-buy cap \$50/);
+    assert.equal(r.swap, null);
+  } finally {
+    t.restore();
+  }
+});
+
+test("select cycle with Nansen (dry run): the tracking list, a tracked trader's buy becomes a candidate, Nansen beside CoinGecko for Claude, data per seller", async () => {
+  const TRK = "TrackedMint1111111111111111111111111111111111";
+  const NET = "NetflowMint111111111111111111111111111111111";
+  const A = "WalletA1111111111111111111111111111111111111";
+  const tokenInfo = (mint: string, sym: string, reserve: string) => ({
+    data: { id: `solana_${mint}`, type: "token", attributes: { address: mint, symbol: sym, name: sym, decimals: 6, price_usd: "2" } },
+    included: [{ id: `solana_Pool${sym}`, type: "pool", attributes: { address: `Pool${sym}`, name: `${sym} / USDC`, pool_created_at: "2026-10-01T00:00:00Z", reserve_in_usd: reserve, volume_usd: { h24: "900000" }, base_token_price_usd: "2", price_change_percentage: { h1: "1", h24: "3" } }, relationships: { base_token: { data: { id: `solana_${mint}`, type: "token" } }, quote_token: { data: { id: `solana_${SOL_USDC}`, type: "token" } }, dex: { data: { id: "orca", type: "dex" } } } }],
+  });
+  const lbRows = (rows: Array<[string, number, number]>) => ({ data: rows.map(([address, realized_pnl_usd, n_trades]) => ({ address, address_label: "Smart Trader", realized_pnl_usd, total_pnl_usd: realized_pnl_usd, win_rate: 0.6, n_trades })) });
+  const recent = new Date(Date.now() - 3_600_000).toISOString().replace("Z", "");
+  const answers: Record<string, unknown> = {
+    nansen_pnl_leaderboard_30d: lbRows([[A, 9000, 40], ["WalletB", 8000, 30]]),
+    nansen_pnl_leaderboard_90d: lbRows([[A, 30000, 120], ["WalletC", 20000, 90]]),
+    nansen_dex_trades: { data: [{ chain: "solana", block_timestamp: recent, transaction_hash: "sig1", trader_address: A, trader_address_label: "Smart Trader", token_bought_address: TRK, token_bought_symbol: "TRK", token_sold_address: SOL_USDC, trade_value_usd: 25000 }] },
+    nansen_netflow: { data: [{ token_address: NET, token_symbol: "NET", net_flow_24h_usd: 400000 }, { token_address: MINT, token_symbol: "MOR", net_flow_24h_usd: 900000 }] },
+    "token_info:TRK": tokenInfo(TRK, "TRK", "500000"),
+    "token_info:NET": tokenInfo(NET, "NET", "40000"),
+  };
+  const t = solanaCycleSetup({ usdc: 200, sol: 0.2 });
+  process.env.TRADING_NANSEN = "true";
+  const asked: any[] = [];
+  setSelectDepsForTest({
+    research: async (list) => ({
+      bought: list.map(({ key, target }) => {
+        asked.push({ key, target });
+        const json = key === "trending" ? solTrending : answers[key] ?? (key.startsWith("nansen_") ? { data: [{ address: "x", net_volume_usd: 1000 }] } : { data: { attributes: { symbol: "MOR" } } });
+        return { key, json, body: JSON.stringify(json), record: { host: target.host, request: target.request, verdict: "as_described", verdict_reason: "ok", quoted_usd: target.priceUsd, amount_usd: target.priceUsd, tx: "solTx", network: SOLANA_MAINNET, http_status: 200, checks: [] } as any };
+      }),
+      spentUsd: list.reduce((a, x) => a + x.target.priceUsd, 0),
+      pendingUsd: 0,
+      skipped: [],
+    }),
+  });
+  try {
+    const r = (await selectCycle({ chain: "solana" }))!;
+    assert.match(r.notes[0], /CoinGecko purchases: 判定の根拠：許可リスト/);
+    const sm = r.smartMoney!;
+    assert.deepEqual(sm.tracked, { date: r.day, counts: { "30d": 2, "90d": 2, both: 1 }, wallets: 1, fresh: true });
+    assert.deepEqual(sm.trackedBuys.map((b) => b.token), [TRK]);
+    assert.deepEqual(sm.netflow.map((x) => x.token), [NET], "MOR is already a trending candidate");
+    assert.deepEqual(sm.added.map((a) => [a.symbol, a.source, a.result.split(":")[0]]), [["TRK", "tracked", "candidate"], ["NET", "netflow", "filtered out"]]);
+    assert.deepEqual(r.candidates.map((c) => [c.symbol, c.source]), [["MOR", "trending"], ["TRK", "tracked"]]);
+    // Nansen: paid on Solana from 7PVT…, X-Payer-Address set, POST.
+    const nansen = asked.filter((x) => x.target.host === "api.nansen.ai");
+    assert.ok(nansen.length >= 5);
+    for (const x of nansen) {
+      assert.equal(x.target.network, SOLANA_MAINNET);
+      assert.equal(x.target.request.method, "POST");
+      assert.equal(x.target.request.headers["X-Payer-Address"], W);
+      assert.equal(x.target.reason.probeVerdict, "判定の根拠：許可リスト");
+    }
+    assert.deepEqual(JSON.parse(JSON.stringify(nansen.find((x) => x.key === "nansen_pnl_leaderboard_30d").target.request.body)), { chains: ["solana"], timeframe: 30, filters: { n_trades: { min: 10 } }, pagination: { page: 1, per_page: 20 }, order_by: [{ field: "realized_pnl_usd", direction: "DESC" }] });
+    // Claude sees Nansen beside CoinGecko, with the tracked trader's buy and record.
+    const prompt = t.prompts[0];
+    assert.match(prompt, /nansen_tracked_buys:TRK/);
+    assert.match(prompt, /"30d":\{"realized_pnl_usd":9000/);
+    assert.match(prompt, /nansen_who_bought_sold:MOR/);
+    assert.match(prompt, /TRK — token TrackedMint1+ \(bought by tracked traders \(Nansen\)/);
+    // Data per seller; the day's budget kept for CoinGecko stopped the lowest-priority Nansen buys.
+    assert.ok(r.research.bySellerUsd!.CoinGecko > 0);
+    assert.ok(r.research.bySellerUsd!.Nansen > 0.2);
+    assert.ok(sm.notes.some((n) => /flow_intelligence not bought: .* kept \(CoinGecko first\)/.test(n)));
+    // The next cycle the same day reuses the tracking list.
+    const again = (await selectCycle({ chain: "solana" }))!;
+    assert.equal(asked.filter((x) => x.key.startsWith("nansen_pnl_leaderboard")).length, 2, "leaderboards bought once a day");
+    assert.equal(again.smartMoney!.tracked!.wallets, 1);
+  } finally {
+    process.env.TRADING_NANSEN = "false";
+    t.restore();
+  }
 });

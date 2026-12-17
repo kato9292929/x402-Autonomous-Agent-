@@ -25,4 +25,6 @@ export interface ProbeClient {
    * answers without a settlement header.
    */
   lastPaymentHeader?: () => string | null;
+  /** The most the next payment may be (a trusted seller's per-call cap); the client refuses to sign above it. */
+  setCallCap?: (usd: number) => void;
 }

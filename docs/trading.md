@@ -62,9 +62,13 @@ Nothing is signed or sent for this check. The venue that passed is recorded, and
 - **Transfer-fee check after the buy.** The quotes do not always show a transfer fee. When the wallet receives clearly less than quoted (below the quote less slippage and 0.5%), the token is blocked and sold at once (reason `transfer_fee`).
 
 **Caps (code).** A proposal over any cap is recorded with the reason and not sent; it is never cut down.
-- $5 a buy (`TRADING_BUY_MAX_USD`).
-- $20 of open positions at cost (`TRADING_HELD_MAX_USD`).
-- 3 tokens (`TRADING_MAX_TOKENS`).
+- $50 a buy (`TRADING_BUY_MAX_USD`).
+- $100 of open positions at cost, Base and Solana counted as one total (`TRADING_HELD_MAX_USD`).
+- 4 tokens held at once, both chains together (`TRADING_MAX_TOKENS`).
+- Claude is told these caps, what is held on both chains and the most it may buy now (the least of the per-buy cap, the room under the total and the USDC above the reserve); it chooses the amount within that. The code decides what is sent: a proposal over a cap is recorded and not sent, never cut down.
+- The round trip (buy, then sell what it buys) is quoted at the most this cycle could buy; when Claude chooses less, it is quoted again at that amount. A buy whose round trip was not quoted at the amount sent is not sent. The loss limit stays (`TRADING_MAX_ROUND_TRIP_LOSS_PCT` on Base, `TRADING_SOL_MAX_ROUND_TRIP_LOSS_PCT` on Solana).
+- One buy at a time across chains, so two cycles cannot spend the same room.
+- Base keeps ETH for gas (`TRADING_RESERVE_ETH`, 0.0003); below it nothing is bought.
 - $0.50 of data a day (`TRADING_DATA_DAILY_USD`; $0.05 a cycle).
 - The $10 USDC reserve.
 
@@ -211,7 +215,7 @@ net = trade P&L (realized + unrealized) − x402 data − gas − Claude
 - Solana: `TRADING_SOL_DRY_RUN` (`false` sends Solana swaps while Base stays dry; unset follows `TRADING_DRY_RUN`), `TRADING_SOL_RESERVE_USDC=10`, `TRADING_SOL_RESERVE_SOL=0.05`, `TRADING_SOL_MAX_ROUND_TRIP_LOSS_PCT=1.5`, `TRADING_SOL_SLIPPAGE_PCT=1`, `TRADING_SOL_STOCKS=false`, `TRADING_SOL_STOCK_TOP=10`; `JUPITER_API_KEY` (optional); `SOLANA_RPC_URL` and `CIRCLE_SOLANA_WALLET_ID` / `_ADDRESS` (already set for the x402 Solana payments)
 - V2 stocks: `TRADING_STOCK_TOKENS` (the 10 base.org/stocks addresses; `none` to leave them out), `TRADING_STOCK_TAKE_PROFIT_PCT=5`, `TRADING_STOCK_STOP_LOSS_PCT=3`, `TRADING_STOCK_MAX_HOLD_DAYS=5`, `TRADING_MARKET_HOLIDAYS`
 - V2 filters: `TRADING_MIN_RESERVE_USD=100000`, `TRADING_MIN_VOLUME_24H_USD=50000`, `TRADING_MIN_POOL_AGE_H=24`, `TRADING_MAX_SUS_REPORTS=0`, `TRADING_SELL_TEST_USD=5`, `TRADING_MAX_ROUND_TRIP_LOSS_PCT=3`, `TRADING_TOKEN_INFO_TOP=3`
-- V2 caps and exits: `TRADING_BUY_MAX_USD=5`, `TRADING_HELD_MAX_USD=20`, `TRADING_MAX_TOKENS=3`, `TRADING_DATA_PER_SELECT_USD=0.05`, `TRADING_TOKEN_SLIPPAGE_PCT=1`, `TRADING_TAKE_PROFIT_PCT=20`, `TRADING_STOP_LOSS_PCT=10`, `TRADING_MAX_HOLD_H=48`
+- V2 caps and exits: `TRADING_BUY_MAX_USD=50`, `TRADING_HELD_MAX_USD=100`, `TRADING_MAX_TOKENS=4`, `TRADING_RESERVE_ETH=0.0003`, `TRADING_DATA_PER_SELECT_USD=0.05`, `TRADING_TOKEN_SLIPPAGE_PCT=1`, `TRADING_TAKE_PROFIT_PCT=20`, `TRADING_STOP_LOSS_PCT=10`, `TRADING_MAX_HOLD_H=48`
 - V1: `TRADING_WATCH=false` (`true` turns the minute watch back on)
 - `TRADING_WATCH_POOLS=0x6c561b446416e1a00e8e93e221854d6ea4171372` (v3 USDC/WETH 0.3%)
 - `TRADING_MIN_EVENT_USD=50000`, `TRADING_COOLDOWN_MIN=30`
@@ -220,3 +224,38 @@ net = trade P&L (realized + unrealized) − x402 data − gas − Claude
 - `TRADING_QUOTE_MAX_AGE_SEC=30`, `TRADING_REVIEW_AFTER_SEC=3600`
 - `TRADING_RESERVE_USDC=10`
 - `TRADING_LLM_MODEL=claude-opus-5-5`, `TRADING_LLM_EFFORT=medium`
+
+## Track record (運用成績)
+
+aa.x402jp.com → Trading → 運用成績, and the same as JSON at `GET /api/trading/performance` (`src/store/performance.ts`).
+
+- **Start.** The first time both chains run live with the $50 / $100 caps (stored in Upstash `trading:performance:since`), or `TRADING_PERFORMANCE_SINCE`. No end: it accumulates. Live trades before the start (the $1 tests, the manual JUP round trip) are summed apart; dry runs are not counted.
+- **Per chain and kind.** Base tokenized stocks, Solana xStocks, trending tokens: trades, won and lost.
+- **P&L.** Realized (proceeds − cost of each sale) and unrealized (each open position at its sell quote, refreshed every 5 minutes).
+- **Costs.** The x402 data and the Claude call of every live select cycle since the start, the gas of every live buy and sell. Net = realized + unrealized − data − Claude − gas. Also the cost per decision ((data + Claude) ÷ the cycles in which Claude was asked) and the P&L per trade.
+- **Autonomous and manual apart.** A trade Claude chose and a trade forced by a request are counted separately, in numbers and in P&L.
+- **Each trade.** When, chain, token, buy and sell amounts, P&L, why it was sold (take profit, stop loss, expiry, manual), the BaseScan / Solscan transactions, Claude's reason (shortened).
+- **Kept.** Live runs are also written, cut to what the track record reads, to `perf_selects` and `perf_exits` (20,000 entries each), so the record outlives the 1,000-entry run lists.
+- Only public facts: no key, token or internal URL.
+
+## Trusted sellers and Nansen (2026-12-16)
+
+**Trusted sellers** (`config/trusted-sellers.json`, read by `src/trading/trusted.ts`): large sellers bought without Seller Probe's verdict — CoinGecko (`pro-api.coingecko.com`, at most $0.01 a call) and Nansen (`api.nansen.ai`, at most $0.05 a call). The record's selection says 判定の根拠：許可リスト. Every other seller still needs Seller Probe's "as described". The payee (payTo) and the price are still read from each 402; a 402 above the seller's cap is not paid, and the paying client refuses to sign above it. The previous rule for CoinGecko (any as-described CoinGecko onchain endpoint) is only used if CoinGecko is taken off the list. A trusted seller's delivered JSON is used even when one of Seller Probe's content checks fails (the checks are still recorded).
+
+**Nansen over x402** (`src/trading/nansen.ts`). x402 v2 only (PAYMENT-SIGNATURE), every call a POST with a JSON body. **No API key is ever sent** — with a key Nansen skips the payment — and a request can carry no header but Content-Type and `X-Payer-Address` (the paying wallet, for the campaign's half price on a wallet's first 100 calls). Paid from the wallet of the token's chain: Base USDC from the Base wallet, Solana USDC from 7PVT…. Purchases from Nansen start at least 2.2 seconds apart (its limit is 5 requests a second and 60 a minute per IP; a purchase is two requests). The retries are CoinGecko's: the unpaid request up to 3 times on 5xx or 2xx, the paid one once when it answered 5xx and no transfer happened.
+
+What is bought (`config/smart-money.json` holds the numbers):
+
+| When | Endpoint | Price | For |
+|---|---|---|---|
+| once a JST day, per chain | `/api/v1/smart-money/pnl-leaderboard` × 30 and 90 days | $0.05 each | the **tracking list**: wallets in the top 20 of both boards, at least 10 trades, sorted by realized spot PnL (not the 7-day board, not Hyperliquid perps) |
+| every cycle, per chain | `/api/v1/smart-money/dex-trades` (the tracked wallets) | $0.05 | tokens they bought since the last cycle (trades of $1,000 or more) become candidates |
+| when the tracked wallets are not in it | `/api/v1/profiler/dex-trades` per wallet (up to 3) | $0.01 each | the same, from each wallet's own trades |
+| every cycle, per chain | `/api/v1/smart-money/netflow` | $0.05 | tokens outside the candidates with a 24h smart-money inflow of $25,000 or more (up to 3) become candidates |
+| per candidate (up to 4) | `/api/v1/tgm/who-bought-sold`, `/api/v1/tgm/flow-intelligence` | $0.01 each | given to Claude beside CoinGecko's data |
+
+A token Nansen puts forward gets CoinGecko's token info ($0.005), and its most liquid pool goes through the same filters as a trending pool (CoinGecko's token info carries no community data, so the suspicious-report check is not applied to these) and the same round trip. At most 4 are added a cycle. A tokenized stock Nansen does not cover is decided without Nansen.
+
+Claude gets Nansen's answers unedited, with Nansen's field names, under keys starting with `nansen_`, and for a tracked trader's buy: which wallet, when, how much, and the wallet's 30- and 90-day realized PnL, win rate and trades. A buy by a tracked trader is not copied: Claude and the code's conditions still decide. The record says whether Claude's decision rested on Nansen (`decision.usedNansen`, from its used_data). Records keep each candidate's source (`trending`, `stocks`, `tracked`, `netflow`, `manual`); the track record counts trades and P&L per source, and the card and the track record split the data cost per seller.
+
+**Budget.** The data a cycle may buy is `TRADING_DATA_PER_SELECT_USD` (0.30 since Nansen; 0.05 before), the data a day per chain `TRADING_DATA_DAILY_USD` (0.50, unchanged). When the day's budget runs low Nansen stops first, in this order: Profiler trades, flow-intelligence, netflow, who-bought-sold, the tracked wallets' trades, the leaderboards; each is bought only while the day's data left after it stays at least $0.10 (kept for CoinGecko) plus its floor in `config/smart-money.json`. `TRADING_NANSEN=false` turns Nansen off.

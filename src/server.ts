@@ -20,7 +20,8 @@ import { EDINET_SURFACE, osdBase } from "./paycall/surface";
 import { loadSweepItems } from "./store/sweep-items";
 import { loadProbeRuns } from "./store/probe-store";
 import { buildPaidApis } from "./paid-apis";
-import { loadEventReviews, loadEventRuns, loadExitRuns, loadPositions, loadSelectRuns, poolPriceUsd, summarizeEvents, walletHoldings } from "./store/event-store";
+import { loadEventReviews, loadEventRuns, loadExitRuns, loadPerformanceRuns, loadPositions, loadSelectRuns, poolPriceUsd, summarizeEvents, walletHoldings } from "./store/event-store";
+import { buildPerformance } from "./store/performance";
 import { buildLedger, buildTokenLedger } from "./store/event-ledger";
 import * as trading from "./trading/agent";
 import * as tradingSelect from "./trading/select";
@@ -704,6 +705,21 @@ export function startHttpServer(): void {
       return;
     }
 
+    // The track record since the $50 / $100 caps went live (store/performance.ts): public facts only.
+    if (urlPath === "/api/trading/performance" && req.method === "GET") {
+      Promise.all([loadPerformanceRuns(), loadPositions(), tradingSelect.ensurePerformanceSince()])
+        .then(([{ selects, exits }, positions, since]) => {
+          const cfg = tradingSettings();
+          res.setHeader("Access-Control-Allow-Origin", "*");
+          sendJson(res, 200, buildPerformance({ selects, exits, positions, since, caps: { buyMaxUsd: cfg.buyMaxUsd, heldMaxUsd: cfg.heldMaxUsd, maxTokens: cfg.maxTokens } }));
+        })
+        .catch((err: unknown) => {
+          console.error("[SERVER] /api/trading/performance error:", err);
+          if (!res.headersSent) sendJson(res, 500, { error: "could not build the track record" });
+        });
+      return;
+    }
+
     {
       const m = urlPath.match(/^\/api\/trading\/runs\/(.+)\/llm$/);
       if (m && req.method === "GET") {
@@ -744,9 +760,14 @@ export function startHttpServer(): void {
           const tokens = buildTokenLedger(selects, exits, positions, "base");
           const sol = buildTokenLedger(selects, exits, positions, "solana");
           // One P&L per chain and in total. Base: V1 (USDC ⇄ WETH on a large swap) + V2; Solana: V2.
-          type Part = { dataUsd: number; gasUsd: number; claudeUsd: number; tradeUsd: number | null; netUsd: number | null };
+          type Part = { dataUsd: number; gasUsd: number; claudeUsd: number; tradeUsd: number | null; netUsd: number | null; dataBySellerUsd?: Record<string, number> };
           const add = (...xs: Part[]) => ({
             dataUsd: xs.reduce((a, x) => a + x.dataUsd, 0),
+            // V2's data per seller (CoinGecko, Nansen); V1's research is not split.
+            dataBySellerUsd: xs.reduce((a: Record<string, number>, x) => {
+              for (const [k, v] of Object.entries(x.dataBySellerUsd ?? {})) a[k] = Math.round(((a[k] ?? 0) + v) * 1e6) / 1e6;
+              return a;
+            }, {}),
             gasUsd: xs.reduce((a, x) => a + x.gasUsd, 0),
             claudeUsd: xs.reduce((a, x) => a + x.claudeUsd, 0),
             tradeUsd: xs.some((x) => x.tradeUsd === null) ? null : xs.reduce((a, x) => a + (x.tradeUsd ?? 0), 0),
@@ -770,7 +791,7 @@ export function startHttpServer(): void {
               positions,
               selects: selects.slice(0, 40),
               exits: exits.slice(0, 50),
-              attribution: "Data by CoinGecko API",
+              attribution: "Data by CoinGecko API and Nansen",
             },
             wallets: wallets ? { ...wallets, solana: process.env.CIRCLE_SOLANA_WALLET_ADDRESS ?? selects.find((r) => r.chain === "solana")?.wallets?.x402 ?? null, holdings: eventsMarket.holdings } : null,
             runs: runs.slice(0, 50).map((r) => ({ ...r, review: byRun.get(r.id) ?? null, accounting: byAcc.get(r.id) ?? null })),

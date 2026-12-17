@@ -151,6 +151,27 @@ export async function loadExitRuns(limit = 1000): Promise<ExitRunRecord[]> {
   return parse<ExitRunRecord>(await upstashCommand<string[]>(["LRANGE", "exit_runs", 0, limit - 1]));
 }
 
+/**
+ * The track record's runs: the long-kept live lists (perf_selects, perf_exits)
+ * joined with the regular lists (which hold the live runs from before those
+ * existed), one record per id.
+ */
+export async function loadPerformanceRuns(): Promise<{ selects: SelectRunRecord[]; exits: ExitRunRecord[] }> {
+  if (!upstashConfigured()) return { selects: [], exits: [] };
+  const [ps, pe, s, e] = await Promise.all([
+    upstashCommand<string[]>(["LRANGE", "perf_selects", 0, -1]),
+    upstashCommand<string[]>(["LRANGE", "perf_exits", 0, -1]),
+    upstashCommand<string[]>(["LRANGE", "select_runs", 0, -1]),
+    upstashCommand<string[]>(["LRANGE", "exit_runs", 0, -1]),
+  ]);
+  const join = <T extends { id: string; dryRun: boolean }>(a: T[], b: T[]) => {
+    const m = new Map<string, T>();
+    for (const r of [...b, ...a]) if (!r.dryRun) m.set(r.id, r);
+    return [...m.values()];
+  };
+  return { selects: join(parse<SelectRunRecord>(ps), parse<SelectRunRecord>(s)), exits: join(parse<ExitRunRecord>(pe), parse<ExitRunRecord>(e)) };
+}
+
 export async function loadPositions(): Promise<PositionRecord[]> {
   if (!upstashConfigured()) return [];
   const out: PositionRecord[] = [];

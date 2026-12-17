@@ -31,10 +31,12 @@
  *   TRADING_TOKEN_INFO_TOP     3       candidates whose token info is bought
  *   TRADING_STOCK_TOKENS       the 10 base.org/stocks tokens (comma-separated
  *                              addresses; "none" leaves stocks out)
- *   TRADING_DATA_PER_SELECT_USD 0.05
- *   TRADING_BUY_MAX_USD        5       per buy
- *   TRADING_HELD_MAX_USD       20      cost of all open positions together
- *   TRADING_MAX_TOKENS         3       open positions at once
+ *   TRADING_DATA_PER_SELECT_USD 0.30  (CoinGecko and Nansen in one cycle; 0.05 before Nansen)
+ *   TRADING_BUY_MAX_USD        50      per buy
+ *   TRADING_HELD_MAX_USD       100     cost of all open positions together, Base and
+ *                                      Solana counted as one (2026-12-16)
+ *   TRADING_MAX_TOKENS         4       open positions at once, both chains together
+ *   TRADING_RESERVE_ETH        0.0003  ETH kept on Base for gas: no buy below it
  *   TRADING_TOKEN_SLIPPAGE_PCT 1
  *   TRADING_TAKE_PROFIT_PCT    20      TRADING_STOP_LOSS_PCT       10
  *   TRADING_MAX_HOLD_H         48
@@ -99,6 +101,8 @@ export interface Settings {
   llmEffort: "low" | "medium" | "high" | "xhigh" | "max";
   /** USDC kept in the wallet for the 06:00 purchases. */
   reserveUsdc: number;
+  /** ETH kept on Base for gas (0: not checked). */
+  reserveEth: number;
   baseRpc: string;
   /** V1: the WETH pool's Swap-log watcher. Off unless TRADING_WATCH=true. */
   watch: boolean;
@@ -171,6 +175,7 @@ export function settings(env: Env = process.env): Settings {
     llmModel: env.TRADING_LLM_MODEL || "claude-opus-5-5",
     llmEffort: (["low", "medium", "high", "xhigh", "max"] as const).find((e) => e === env.TRADING_LLM_EFFORT) ?? "medium",
     reserveUsdc: num(env.TRADING_RESERVE_USDC, 10),
+    reserveEth: num(env.TRADING_RESERVE_ETH, 0.0003),
     baseRpc: env.BASE_RPC_URL || "https://base-rpc.publicnode.com",
     watch: env.TRADING_WATCH === "true",
     select: env.TRADING_SELECT !== "false",
@@ -195,10 +200,10 @@ export function settings(env: Env = process.env): Settings {
               .map((s) => s.trim().toLowerCase())
               .filter((s) => /^0x[0-9a-f]{40}$/.test(s))
               .map((address) => ({ address, symbol: STOCK_TOKENS.find((t) => t.address === address)?.symbol ?? address.slice(0, 10) })),
-    dataPerSelectUsd: num(env.TRADING_DATA_PER_SELECT_USD, 0.05),
-    buyMaxUsd: num(env.TRADING_BUY_MAX_USD, 5),
-    heldMaxUsd: num(env.TRADING_HELD_MAX_USD, 20),
-    maxTokens: Math.floor(num(env.TRADING_MAX_TOKENS, 3)),
+    dataPerSelectUsd: num(env.TRADING_DATA_PER_SELECT_USD, 0.3),
+    buyMaxUsd: num(env.TRADING_BUY_MAX_USD, 50),
+    heldMaxUsd: num(env.TRADING_HELD_MAX_USD, 100),
+    maxTokens: Math.floor(num(env.TRADING_MAX_TOKENS, 4)),
     tokenSlippagePct: Math.min(5, Math.round(num(env.TRADING_TOKEN_SLIPPAGE_PCT, 1) * 100) / 100),
     takeProfitPct: num(env.TRADING_TAKE_PROFIT_PCT, 20),
     stopLossPct: num(env.TRADING_STOP_LOSS_PCT, 10),

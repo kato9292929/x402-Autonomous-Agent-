@@ -164,9 +164,11 @@ export interface TokenSide {
   netUsd: number | null;
   /** Sells by reason: take_profit / stop_loss / expiry / manual / transfer_fee. */
   exits: Record<string, number>;
+  /** The data per seller (CoinGecko, Nansen, …). */
+  dataBySellerUsd: Record<string, number>;
 }
 
-const emptyTokenSide = (): TokenSide => ({ cycles: 0, buys: 0, sells: 0, dataUsd: 0, gasUsd: 0, claudeUsd: 0, realizedUsd: 0, costBasisUsd: 0, valueUsd: 0, unrealizedUsd: 0, tradeUsd: null, netUsd: null, exits: {} });
+const emptyTokenSide = (): TokenSide => ({ cycles: 0, buys: 0, sells: 0, dataUsd: 0, gasUsd: 0, claudeUsd: 0, realizedUsd: 0, costBasisUsd: 0, valueUsd: 0, unrealizedUsd: 0, tradeUsd: null, netUsd: null, exits: {}, dataBySellerUsd: {} });
 
 /** `chain` limits it to one chain (records without a chain are Base); omitted, all chains. */
 export function buildTokenLedger(selects: SelectRunRecord[], exits: ExitRunRecord[], positions: PositionRecord[], chain?: "base" | "solana"): { live: TokenSide; paper: TokenSide } {
@@ -179,7 +181,10 @@ export function buildTokenLedger(selects: SelectRunRecord[], exits: ExitRunRecor
   for (const r of selects) {
     const s = r.dryRun ? paper : live;
     s.cycles++;
-    s.dataUsd += (r.research?.spentUsd ?? 0) + (r.research?.pendingUsd ?? 0);
+    const data = (r.research?.spentUsd ?? 0) + (r.research?.pendingUsd ?? 0);
+    s.dataUsd += data;
+    // Cycles before the split was recorded bought from CoinGecko only.
+    for (const [k, v] of Object.entries(r.research?.bySellerUsd ?? (data ? { CoinGecko: data } : {}))) s.dataBySellerUsd[k] = r6((s.dataBySellerUsd[k] ?? 0) + v);
     s.claudeUsd += claudeCostUsd(r.decision?.llm) ?? 0;
     if (r.position) {
       s.buys++;

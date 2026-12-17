@@ -28,6 +28,7 @@ import { research, researchTargets, type ResearchResult } from "./research";
 import { decide, type LlmCall, type TriggerDecision } from "./decide";
 import { executeSwap, type SwapRecord } from "./swap";
 import { erc20Balance, poolPriceUsd } from "./chain";
+import { maxTrustedPerCallUsd } from "./trusted";
 import * as state from "./state";
 import { watchStatus } from "./watch";
 
@@ -67,6 +68,8 @@ export interface EventRun {
     spentUsd: number;
     pendingUsd: number;
     skipped: ResearchResult["skipped"];
+    /** Data paid per seller (CoinGecko, Nansen, …): select cycles from 2026-12-16. */
+    bySellerUsd?: Record<string, number>;
   };
   /** The decision; `llm` without its full input (kept apart, GET /api/trading/runs/:id/llm). */
   decision: Omit<TriggerDecision, "llm"> & { llm: (Omit<LlmCall, "input"> & { inputChars: number; inputSha256: string }) | null };
@@ -136,11 +139,21 @@ export async function curated() {
 export function x402Client(capUsd: number): ProbeClient | null {
   const w = wallet();
   if (!w || !creds()) return null;
+  let callCap = PER_CALL_DATA_CAP_USD;
   const paying = buildEvmPayingClient({
     signer: createCircleEvmSigner(w.id, w.address as `0x${string}`, "live"),
-    allow: (price) => price <= PER_CALL_DATA_CAP_USD && price <= capUsd + 1e-9,
+    allow: (price) => price <= callCap + 1e-9 && price <= capUsd + 1e-9,
   });
-  return { fetch: paying.fetch, lastPaymentHeader: paying.lastPaymentHeader, takeChallenge: () => undefined, walletAddress: w.address, networks: ["eip155:8453"] };
+  return {
+    fetch: paying.fetch,
+    lastPaymentHeader: paying.lastPaymentHeader,
+    takeChallenge: () => undefined,
+    walletAddress: w.address,
+    networks: ["eip155:8453"],
+    setCallCap: (usd) => {
+      callCap = Math.min(usd, maxTrustedPerCallUsd(PER_CALL_DATA_CAP_USD));
+    },
+  };
 }
 
 export const usdcBalance = (cfg: Settings, address: string) => deps.usdcBalance(cfg, address);
