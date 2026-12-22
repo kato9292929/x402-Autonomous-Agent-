@@ -107,6 +107,8 @@ export interface Target {
   reason: { probeDate: string; probeVerdict: string; probeTx: string | null; listed: string };
   /** The most a 402 may ask for this call (a trusted seller's maxUsdPerCall); unset: PER_CALL_CAP_USD. */
   maxPriceUsd?: number;
+  /** Our own seller on the allowlist (EDINET402): its payee is our own address, which is otherwise refused. */
+  allowOwnPayTo?: boolean;
 }
 
 export interface Refusal {

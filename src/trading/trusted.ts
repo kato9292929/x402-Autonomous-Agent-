@@ -21,6 +21,8 @@ export interface TrustedSeller {
   description: string | null;
   /** Least time between two purchases from this seller (Nansen: 5 a second, 60 a minute per IP; a purchase is two requests). */
   minIntervalMs?: number;
+  /** Our own seller (EDINET402): its payee is our own address. */
+  own?: boolean;
 }
 
 export const TRUSTED_FILE = path.join(process.cwd(), "config", "trusted-sellers.json");
@@ -47,6 +49,7 @@ export function trustedSellers(): TrustedSeller[] {
         maxUsdPerCall: Number(s?.maxUsdPerCall),
         description: s?.description ? String(s.description) : null,
         ...(Number(s?.minIntervalMs) > 0 ? { minIntervalMs: Number(s.minIntervalMs) } : {}),
+        ...(s?.own === true ? { own: true } : {}),
       }))
       .filter((s) => s.name && /^[a-z0-9.-]+$/.test(s.host) && Number.isFinite(s.maxUsdPerCall) && s.maxUsdPerCall > 0);
   } catch (e) {
@@ -81,6 +84,7 @@ export function trustedTarget(
     priceUsd: o.priceUsd,
     network: o.network,
     maxPriceUsd: seller.maxUsdPerCall,
+    ...(seller.own ? { allowOwnPayTo: true } : {}),
     request: {
       method: o.method,
       url: o.url,

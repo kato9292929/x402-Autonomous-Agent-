@@ -990,7 +990,7 @@ async function loadPerf() {
       <tr>
         <td class="mono">${esc(when(x.boughtAt))}</td>
         <td>${chainName(x.chain)}</td>
-        <td><b>${esc(x.symbol || x.token.slice(0, 8))}</b><div class="perf__sub">${esc((SOURCE_LABEL[x.source] || KIND_LABEL[x.kind])())}${x.autonomous ? '' : ` · <span class="tag">${esc(L('手動指定', 'manual'))}</span>`}${x.usedNansen ? ` · <span class="tag">Nansen</span>` : ''}</div></td>
+        <td><b>${esc(x.symbol || x.token.slice(0, 8))}</b><div class="perf__sub">${esc((SOURCE_LABEL[x.source] || KIND_LABEL[x.kind])())}${x.autonomous ? '' : ` · <span class="tag">${esc(L('手動指定', 'manual'))}</span>`}${x.usedNansen ? ` · <span class="tag">Nansen</span>` : ''}${x.usedEdinet ? ` · <span class="tag">SEC</span>` : ''}</div></td>
         <td class="num">$${x.buyUsd.toFixed(2)}</td>
         <td class="num">${x.sellUsd == null ? `<span class="perf__sub">${esc(L('保有中', 'open'))}</span>` : '$' + x.sellUsd.toFixed(2)}</td>
         <td class="num${tone(x.pnlUsd)}">${sgn(x.pnlUsd)}${x.pnlPct == null ? '' : `<div class="perf__sub">${x.pnlPct > 0 ? '+' : ''}${x.pnlPct}%</div>`}</td>
@@ -1005,7 +1005,7 @@ async function loadPerf() {
       <div class="stats perf__stats">${stats}</div>
       <p class="perf__line">${esc(L('自律（Claude の判断）', 'Autonomous (Claude)'))}: ${esc(tally(p.autonomous))} · ${esc(L('実現', 'realized'))} ${sgn(p.autonomous.realizedUsd)} · ${esc(L('含み', 'unrealized'))} ${sgn(p.autonomous.unrealizedUsd)}<br>
       ${esc(L('手動指定', 'Manual'))}: ${esc(tally(p.manual))} · ${esc(L('実現', 'realized'))} ${sgn(p.manual.realizedUsd)} · ${esc(L('含み', 'unrealized'))} ${sgn(p.manual.unrealizedUsd)}<br>
-      ${esc(L(`判断 ${t.decisions} 回（選定 ${t.cycles} 回）`, `${t.decisions} decisions (${t.cycles} cycles)`))}</p>
+      ${esc(L(`判断 ${t.decisions} 回（選定 ${t.cycles} 回）`, `${t.decisions} decisions (${t.cycles} cycles)`))}${p.byEvidence ? `<br>${esc(L('判断の根拠', 'Resting on'))}: Nansen ${esc(tally(p.byEvidence.nansen))} · ${esc(L('SEC 開示（EDINET402）', 'SEC filings (EDINET402)'))} ${esc(tally(p.byEvidence.edinet))}` : ''}</p>
       ${group}
       ${bySource}
       ${list}

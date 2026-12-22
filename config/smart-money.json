@@ -3,11 +3,16 @@
   "enabled": true,
   "trackedTraders": {
     "_about": "Once a day per chain: Smart Money PnL leaderboard (spot, not Hyperliquid perps) for 30 and 90 days; wallets in the top `top` of both, sorted by realized spot PnL, become the tracking list.",
-    "timeframes": [30, 90],
+    "timeframes": [
+      30,
+      90
+    ],
     "top": 20,
     "minTrades": 10,
     "minWinRate": null,
-    "orderBy": "realized_pnl_usd"
+    "orderBy": "realized_pnl_usd",
+    "enabled": false,
+    "_off": "Off since 2026-12-22: in the live records it had put forward no tokenized-stock candidate (AA buys tokenized stocks only). Set enabled to true to buy it again; with trending tokens off it may only add tokenized stocks."
   },
   "trackedBuys": {
     "_about": "Every select cycle per chain: Smart Money DEX trades of the tracked wallets since the last cycle; tokens they bought become candidates. When the tracked wallets are not in the result, Profiler DEX trades of up to `profilerFallbackMax` wallets fill in.",
@@ -19,7 +24,9 @@
     "_about": "Every select cycle per chain: Smart Money netflow; tokens outside the trending candidates with a 24h smart-money inflow of at least `minNetflow24hUsd` become candidates (at most `maxAdded`).",
     "perPage": 10,
     "minNetflow24hUsd": 25000,
-    "maxAdded": 3
+    "maxAdded": 3,
+    "enabled": false,
+    "_off": "Off since 2026-12-22, as trackedTraders."
   },
   "perCandidate": {
     "_about": "For each candidate that passed the filters and the round trip (at most `max`): who-bought-sold and flow-intelligence.",

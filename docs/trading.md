@@ -259,3 +259,20 @@ A token Nansen puts forward gets CoinGecko's token info ($0.005), and its most l
 Claude gets Nansen's answers unedited, with Nansen's field names, under keys starting with `nansen_`, and for a tracked trader's buy: which wallet, when, how much, and the wallet's 30- and 90-day realized PnL, win rate and trades. A buy by a tracked trader is not copied: Claude and the code's conditions still decide. The record says whether Claude's decision rested on Nansen (`decision.usedNansen`, from its used_data). Records keep each candidate's source (`trending`, `stocks`, `tracked`, `netflow`, `manual`); the track record counts trades and P&L per source, and the card and the track record split the data cost per seller.
 
 **Budget.** The data a cycle may buy is `TRADING_DATA_PER_SELECT_USD` (0.30 since Nansen; 0.05 before), the data a day per chain `TRADING_DATA_DAILY_USD` (0.50, unchanged). When the day's budget runs low Nansen stops first, in this order: Profiler trades, flow-intelligence, netflow, who-bought-sold, the tracked wallets' trades, the leaderboards; each is bought only while the day's data left after it stays at least $0.10 (kept for CoinGecko) plus its floor in `config/smart-money.json`. `TRADING_NANSEN=false` turns Nansen off.
+
+## Tokenized stocks only, and the SEC filings (2026-12-22)
+
+**Only tokenized stocks.** Trending tokens are no longer candidates on either chain (`TRADING_TRENDING`, off; `true` brings them back). Candidates are Base's Coinbase tokenized stocks (base.org/stocks, plus ANTc, which reached the candidates only through the trending list) and Solana's xStocks that meet the liquidity and volume floors. New buys only while the US market is open; exits unchanged (+5% / −3% / 5 US trading days; positions bought before keep their own rules). The track record keeps the earlier trending trades in "by source"; no new ones are added.
+
+**No data while nothing can be bought.** While the US market is closed the select cycle stops before buying any data (CoinGecko, Nansen, EDINET402). Open positions are still quoted and sold by the exit review every 5 minutes.
+
+**Nansen.** The tracked traders (leaderboards, their DEX trades) and netflow are off (`config/smart-money.json`, `enabled: false`): in the live records they had put forward no tokenized-stock candidate (`GET /api/trading/smart-money-stats` counts it). With trending off they could only add tokenized stocks. who-bought-sold and flow-intelligence are bought only for tokenized stocks that passed the round trip.
+
+**EDINET402** (`src/trading/edinet.ts`; osd.x402jp.com, our own seller, on the allowlist with `own: true` because its payee is our own address — any other path still refuses our own payee):
+
+| What | Price | When |
+|---|---|---|
+| `GET /api/solana-stocks/{ticker}?view=full`: the US company's tender offers, 13D/13G holders, 8-K items with acceptance time, XBRL financials | $0.005 | each stock candidate, once a ticker a New York day (later cycles reuse it); xStocks by their symbol, Base's tokens by the ticker without the trailing c |
+| `GET /api/solana-stocks/signals?date=…`: filings published while the US market was closed that meet its rules (new 13D, 13D/A up 2+ points, tender offers, 8-K key items) | $0.01 | each New York date from the last trading day through today, once; a date with none is free |
+
+Paid from the Solana wallet (EDINET402 takes Solana USDC), also for Base's candidates. The unpaid request comes first: a 404 (no token, nothing filed) is free and Claude is told "no filings"; a candidate without signals is told "none". Claude gets the answers as sent, under `edinet_sec:<symbol>` and `edinet_signals:<symbol>`; the record says whether its decision rested on them (`decision.usedEdinet`), and the track record counts those trades.

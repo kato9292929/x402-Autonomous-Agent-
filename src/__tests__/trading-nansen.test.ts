@@ -33,7 +33,9 @@ test("the allowlist is read from config/trusted-sellers.json: CoinGecko and Nans
   assert.deepEqual(list.map((s) => [s.name, s.host, s.maxUsdPerCall]), [
     ["CoinGecko", "pro-api.coingecko.com", 0.01],
     ["Nansen", "api.nansen.ai", 0.05],
+    ["EDINET402", "osd.x402jp.com", 0.01],
   ]);
+  assert.equal(trustedSeller("osd.x402jp.com")!.own, true, "our own seller: its payee is our own address");
   assert.equal(trustedSeller("api.exa.ai"), null, "everyone else is not on it");
   assert.equal(maxTrustedPerCallUsd(), 0.05);
 });

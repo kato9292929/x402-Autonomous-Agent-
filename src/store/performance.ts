@@ -38,6 +38,8 @@ export interface Trade {
   source: TradeSource;
   /** Claude listed Nansen data among what its decision rested on. */
   usedNansen: boolean;
+  /** Claude listed EDINET402's SEC filings among what its decision rested on. */
+  usedEdinet: boolean;
   symbol: string | null;
   token: string;
   boughtAt: string;
@@ -92,6 +94,8 @@ export interface Performance {
   manual: Tally;
   byChainKind: Array<{ chain: Chain; kind: TradeKind } & Tally>;
   bySource: Array<{ source: TradeSource } & Tally>;
+  /** Trades whose buy rested on Nansen's data / on EDINET402's SEC filings (Claude's used_data). */
+  byEvidence: { nansen: Tally; edinet: Tally };
   costsByChain: Record<Chain, Costs>;
   trades: Trade[];
   /** Live trades before the start, summed apart (dry runs are not counted anywhere here). */
@@ -190,6 +194,7 @@ export function buildPerformance(input: {
       autonomous,
       source,
       usedNansen: !!(r.decision as { usedNansen?: boolean } | undefined)?.usedNansen,
+      usedEdinet: !!(r.decision as { usedEdinet?: boolean } | undefined)?.usedEdinet,
       symbol: p.symbol,
       token: p.token,
       boughtAt: p.openedAt ?? r.at,
@@ -215,7 +220,10 @@ export function buildPerformance(input: {
   const manual = emptyTally();
   const groups = new Map<string, { chain: Chain; kind: TradeKind } & Tally>();
   const sources = new Map<TradeSource, { source: TradeSource } & Tally>();
+  const evidence = { nansen: emptyTally(), edinet: emptyTally() };
   for (const t of trades) {
+    if (t.usedNansen) add(evidence.nansen, t);
+    if (t.usedEdinet) add(evidence.edinet, t);
     if (!sources.has(t.source)) sources.set(t.source, { source: t.source, ...emptyTally() });
     add(sources.get(t.source)!, t);
     add(totals, t);
@@ -252,6 +260,7 @@ export function buildPerformance(input: {
     manual: round(manual),
     byChainKind: [...groups.values()].map(round).sort((a, b) => (order[`${a.chain}|${a.kind}`] ?? 9) - (order[`${b.chain}|${b.kind}`] ?? 9)),
     bySource: (["trending", "stocks", "tracked", "netflow", "manual"] as TradeSource[]).filter((s) => sources.has(s)).map((s) => round(sources.get(s)!)),
+    byEvidence: { nansen: round(evidence.nansen), edinet: round(evidence.edinet) },
     costsByChain,
     trades,
     earlier: {

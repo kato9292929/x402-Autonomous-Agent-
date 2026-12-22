@@ -111,7 +111,7 @@ export async function preflight(req: SpBuyRecord["request"], t: Target, fetchImp
   }
   const accepts: PaymentRequirements[] = doc?.accepts ?? [];
   const own = accepts.find((a) => OWN_PAYTO.has(String((a as any).payTo ?? "").toLowerCase()));
-  if (own) return { ok: false, status: 402, verdict: "not_bought", reason: "受取先が自社(payTo)" };
+  if (own && !t.allowOwnPayTo) return { ok: false, status: 402, verdict: "not_bought", reason: "受取先が自社(payTo)" };
   const legs = accepts
     .filter((a) => PAYABLE_NETWORKS.has(String((a as any).network)) && isSignableLeg(a) && (a as any).scheme === "exact")
     .map((a) => ({ network: String((a as any).network), price: priceOf(a) }))

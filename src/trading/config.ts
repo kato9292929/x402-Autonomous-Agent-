@@ -22,6 +22,8 @@
  * be sold back, buys token info for the top few, and Claude picks 0 or 1 to
  * buy. Positions are reviewed every TRADING_EXIT_EVERY_MIN and sold in code.
  *   TRADING_SELECT             "false" stops the select cycle
+ *   TRADING_TRENDING           "true" adds CoinGecko's trending tokens (off since 2026-12-22:
+ *                              tokenized stocks only, and no data is bought while the US market is closed)
  *   TRADING_SELECT_EVERY_MIN   180     TRADING_EXIT_EVERY_MIN      5
  *   TRADING_MIN_RESERVE_USD    100000  pool liquidity (reserve_in_usd)
  *   TRADING_MIN_VOLUME_24H_USD 50000   TRADING_MIN_POOL_AGE_H      24
@@ -61,7 +63,7 @@
  *   CIRCLE_EVM_WALLET_ID / CIRCLE_EVM_WALLET_ADDRESS   the one wallet (x402 and swaps)
  */
 
-/** base.org/stocks, 2026-12-07. */
+/** base.org/stocks, 2026-12-07 (+ ANTc, 2026-12-22). */
 export const STOCK_TOKENS: Array<{ address: string; symbol: string }> = [
   { address: "0xb200000000000000000000ab99cfa739e253872b", symbol: "MSFTc" },
   { address: "0xb2000000000000000000001e800a7f5189430cd0", symbol: "TSLAc" },
@@ -73,6 +75,8 @@ export const STOCK_TOKENS: Array<{ address: string; symbol: string }> = [
   { address: "0xb2000000000000000000008bc8786b856e61707c", symbol: "METAc" },
   { address: "0xb200000000000000000000c2e324d24d7eecd1fb", symbol: "AAPLc" },
   { address: "0xb200000000000000000000d9192b6b456483c2e8", symbol: "AMZNc" },
+  // Seen as a candidate only through the trending list (2026-12-21); listed so it stays one with trending off.
+  { address: "0xb20000000000000000000016e38fd364d271ba28", symbol: "ANTc" },
 ];
 export type Env = Record<string, string | undefined>;
 
@@ -108,6 +112,8 @@ export interface Settings {
   watch: boolean;
   /** V2: trending selection. */
   select: boolean;
+  /** Trending tokens as candidates (off: tokenized stocks only). */
+  trending: boolean;
   selectEveryMs: number;
   exitEveryMs: number;
   filters: {
@@ -179,6 +185,7 @@ export function settings(env: Env = process.env): Settings {
     baseRpc: env.BASE_RPC_URL || "https://base-rpc.publicnode.com",
     watch: env.TRADING_WATCH === "true",
     select: env.TRADING_SELECT !== "false",
+    trending: env.TRADING_TRENDING === "true",
     selectEveryMs: num(env.TRADING_SELECT_EVERY_MIN, 180, 5) * 60_000,
     exitEveryMs: num(env.TRADING_EXIT_EVERY_MIN, 5, 1) * 60_000,
     filters: {
