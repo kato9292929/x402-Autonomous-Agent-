@@ -30,6 +30,8 @@ export interface Candidate {
   nansen?: Array<{ key: string; bought: Bought }>;
   /** Why Nansen put it forward: the tracked traders' buys (with their 30/90-day record), or its netflow row. */
   smartMoney?: { trackedBuys?: unknown; netflow?: unknown } | null;
+  /** EDINET402: the SEC filings of the US company behind a tokenized stock, and the off-hours signals naming its token. */
+  edinet?: { key: string; ticker: string; status: "filings" | "none"; body: string | null; tx: string | null; at: string; signals: Array<{ date: string; signal: unknown }> } | null;
 }
 
 export const PickSchema = z.object({
@@ -89,6 +91,7 @@ export const pickSystemPrompt = (c: PickChain) => [
   "Tokenized stocks are offered only while the US market is open.",
   "Some candidates come from Nansen: tokens bought since the last cycle by tracked traders (wallets in the top of Nansen's spot Smart Money PnL leaderboard for both 30 and 90 days; you get who bought, when, how much, and each wallet's 30- and 90-day realized PnL, win rate and trades), and tokens with a large 24h Smart Money inflow. They passed the same filters and round trip. A tracked trader's buy is information, not an order to copy: the fill comes later than theirs.",
   "Data keys starting with nansen_ are Nansen answers (field names as Nansen sends them); the others are CoinGecko's or the quotes. If Nansen's data is part of your reason, list its keys in used_data.",
+  "For a tokenized stock you also get, under edinet_sec:<symbol>, the SEC filings of the US company behind it from EDINET402 (tender offers, Schedule 13D/13G holders, 8-K items with their acceptance time, XBRL financials), field names as sent, or a note that it has none; and under edinet_signals:<symbol> the filings published while the US market was closed since the last trading day that meet EDINET402's rules (new 13D, 13D/A up 2+ points, tender offers, 8-K key items), or a note that there are none. If a filing is part of your reason, list its key in used_data.",
   "Choosing nothing is a normal outcome. Choose none when the data does not support a buy.",
   "The amount is in USD and must not exceed max_buy_now_usd (the per-buy cap, the room left under the total held, and the USDC available, whichever is least). Choose the amount yourself within it; anything over a cap is not bought. The round trips were quoted at max_buy_now_usd; a smaller amount is quoted again before it is sent. Use 0 for none.",
   "In used_data list the keys of the data your decision rests on; in unused_data list every other key you were given, with why you did not use it.",
@@ -104,7 +107,35 @@ export const dataKey = {
   nansen: (kind: string, c: { pool: { base: { symbol: string | null; address: string } } }) => `nansen_${kind}:${sym(c)}`,
   tracked: (c: Candidate) => `nansen_tracked_buys:${sym(c)}`,
   netflow: (c: Candidate) => `nansen_netflow:${sym(c)}`,
+  edinet: (c: { pool: { base: { symbol: string | null; address: string } } }) => `edinet_sec:${sym(c)}`,
+  edinetSignals: (c: { pool: { base: { symbol: string | null; address: string } } }) => `edinet_signals:${sym(c)}`,
 };
+
+/** Whether Claude rested its decision on EDINET402's SEC filings. */
+export const usedEdinet = (used: string[]) => used.some((k) => k.startsWith("edinet_"));
+
+const EDINET_BODY_MAX = 8000;
+function edinetParts(c: Candidate): string[] {
+  const e = c.edinet;
+  if (!e) return [];
+  const out: string[] = [];
+  if (e.status === "none") {
+    out.push(`#### ${e.key}: EDINET402 (SEC filings of the US company, ticker ${e.ticker})`, `no filings: ${e.body ?? "none found"}`);
+  } else {
+    const body = e.body ?? "(no body)";
+    out.push(
+      `#### ${e.key}: GET https://osd.x402jp.com/api/solana-stocks/${e.ticker}?view=full (EDINET402: SEC filings of the US company, ticker ${e.ticker}; bought ${e.at.slice(0, 16)}Z)`,
+      "```",
+      body.length > EDINET_BODY_MAX ? `${body.slice(0, EDINET_BODY_MAX)}… (cut at ${EDINET_BODY_MAX} of ${body.length} characters)` : body,
+      "```"
+    );
+  }
+  out.push(
+    `#### ${dataKey.edinetSignals(c)}: off-hours SEC signals naming its token, since the last trading day (EDINET402)`,
+    e.signals.length ? JSON.stringify(e.signals) : "none"
+  );
+  return out;
+}
 
 /** Whether Claude rested its decision on Nansen's data (a used_data key from Nansen). */
 export const usedNansen = (used: string[]) => used.some((k) => k.startsWith("nansen_"));
@@ -168,7 +199,8 @@ export function buildPickPrompt(
         `### ${c.pool.base.symbol} — tokenized stock ${c.pool.base.address}`,
         `#### ${dataKey.sell(c)}: quotes on ${c.sell.venue}, buy $${c.sell.testUsd} then sell what it buys`,
         JSON.stringify({ usdc_back: c.sell.usdcBack, loss_pct: c.sell.lossPct, route_buy: c.sell.route.buy, route_sell: c.sell.route.sell }),
-        ...nansenParts(c)
+        ...nansenParts(c),
+        ...edinetParts(c)
       );
     }
   }
@@ -202,7 +234,7 @@ export function buildPickPrompt(
         "```"
       );
     }
-    parts.push(...nansenParts(c));
+    parts.push(...nansenParts(c), ...edinetParts(c));
   }
   return parts.join("\n");
 }

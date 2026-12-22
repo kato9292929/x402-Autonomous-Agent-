@@ -54,9 +54,11 @@ export const NANSEN_PRICE: Record<NansenKind, number> = {
 
 export interface SmartMoneyConfig {
   enabled: boolean;
-  trackedTraders: { timeframes: number[]; top: number; minTrades: number; minWinRate: number | null; orderBy: string };
+  /** enabled false: the leaderboards and the tracked wallets' trades are not bought. */
+  trackedTraders: { enabled?: boolean; timeframes: number[]; top: number; minTrades: number; minWinRate: number | null; orderBy: string };
   trackedBuys: { perPage: number; minTradeUsd: number; profilerFallbackMax: number };
-  netflow: { perPage: number; minNetflow24hUsd: number; maxAdded: number };
+  /** enabled false: netflow is not bought. */
+  netflow: { enabled?: boolean; perPage: number; minNetflow24hUsd: number; maxAdded: number };
   perCandidate: { max: number; flowTimeframe: string; whoBoughtSoldPerPage: number };
   maxAddedCandidates: number;
   budget: { keepForCoinGeckoUsd: number; floorUsd: Record<NansenKind, number> };

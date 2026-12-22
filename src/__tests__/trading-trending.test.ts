@@ -1,5 +1,6 @@
 /** V2: trending pools → filters → sellability → Claude's pick → positions and exits, and the token ledger. */
 process.env.TRADING_NANSEN = "false";
+process.env.TRADING_TRENDING = "true"; // these tests cover the trending path (off by default since 2026-12-22)
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
@@ -455,7 +456,7 @@ test("stocks: one token_price call for all of them, parsed per token, liquidity 
   const base = coingeckoBase([{ id: "cg", operator: "CoinGecko", operator_key: "k", host: "pro-api.coingecko.com", url: "https://pro-api.coingecko.com/api/v3/x402/onchain/networks/base/tokens/0x1", category: "data", reasons: { listed_in: ["known_company"] }, last: { ts: NOW.toISOString(), date: "x", category: "C3", v1_category: "as_described", network: "eip155:8453", amount: "5000", request: { method: "GET", url: "https://pro-api.coingecko.com/api/v3/x402/onchain/networks/base/tokens/0x0000000000000000000000000000000000000001", values: [] } } }], new Map(), NOW)!;
   const t = stocksTarget(base, STOCK_TOKENS.slice(0, 2).map((x) => x.address));
   assert.equal(t.request.url, `https://pro-api.coingecko.com/api/v3/x402/onchain/simple/networks/base/token_price/${STOCK_TOKENS[0].address},${STOCK_TOKENS[1].address}?include_market_cap=true&include_24hr_vol=true&include_24hr_price_change=true&include_total_reserve_in_usd=true`);
-  assert.equal(STOCK_TOKENS.length, 10);
+  assert.equal(STOCK_TOKENS.length, 11, "the 10 of base.org/stocks and ANTc");
   const [m, t2] = STOCK_TOKENS;
   const json = { data: { attributes: { token_prices: { [m.address.toUpperCase().replace("0X", "0x")]: "450.1" }, market_cap_usd: { [m.address]: "1300000" }, h24_volume_usd: { [m.address]: "3900000", [t2.address]: "20000" }, h24_price_change_percentage: { [m.address]: "-0.5" }, total_reserve_in_usd: { [m.address]: "297000", [t2.address]: "500000" } } } };
   const reads = parseStocks(json, STOCK_TOKENS.slice(0, 2));

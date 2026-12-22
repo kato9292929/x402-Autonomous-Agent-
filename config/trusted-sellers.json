@@ -13,6 +13,13 @@
       "maxUsdPerCall": 0.05,
       "description": "Nansen onchain analytics over x402 v2 (Smart Money, Token God Mode, Profiler). No API key is ever sent: with a key Nansen skips the payment.",
       "minIntervalMs": 2200
+    },
+    {
+      "name": "EDINET402",
+      "host": "osd.x402jp.com",
+      "maxUsdPerCall": 0.01,
+      "own": true,
+      "description": "EDINET402 (Onchain Stock Data, our own seller): SEC filings of the US company behind a stock token (tender offers, 13D/13G, 8-K, XBRL financials) and the day's off-hours signals, over x402 on Solana."
     }
   ]
 }

@@ -1,5 +1,6 @@
 /** Solana chain: trending on Solana, Jupiter round trips, Circle-signed Jupiter orders, Token-2022, the per-chain ledger. */
 process.env.TRADING_NANSEN = "false";
+process.env.TRADING_TRENDING = "true"; // these tests cover the trending path (off by default since 2026-12-22)
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "fs";
@@ -19,6 +20,7 @@ import { SOLANA_MAINNET } from "../probe/svm-client";
 import { selectCycle, setSelectDepsForTest, positions, exitPosition } from "../trading/select";
 import { setTradingDepsForTest } from "../trading/agent";
 import { buildTokenLedger } from "../store/event-ledger";
+import { setSmartMoneyForTest, DEFAULT_SMART_MONEY } from "../trading/nansen";
 import * as state from "../trading/state";
 
 setJupiterPacingForTest(0);
@@ -384,6 +386,7 @@ test("select cycle with Nansen (dry run): the tracking list, a tracked trader's 
   };
   const t = solanaCycleSetup({ usdc: 200, sol: 0.2 });
   process.env.TRADING_NANSEN = "true";
+  setSmartMoneyForTest(DEFAULT_SMART_MONEY); // the tracked traders and netflow (off in config/smart-money.json since 2026-12-22)
   const asked: any[] = [];
   setSelectDepsForTest({
     research: async (list) => ({
@@ -432,6 +435,7 @@ test("select cycle with Nansen (dry run): the tracking list, a tracked trader's 
     assert.equal(again.smartMoney!.tracked!.wallets, 1);
   } finally {
     process.env.TRADING_NANSEN = "false";
+    setSmartMoneyForTest(null);
     t.restore();
   }
 });

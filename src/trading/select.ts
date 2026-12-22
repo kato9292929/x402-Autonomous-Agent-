@@ -31,10 +31,12 @@ import Anthropic from "@anthropic-ai/sdk";
 import { jstDay, settings, type Settings } from "./config";
 import { research, type Bought, type ResearchResult } from "./research";
 import { coingeckoBase, coingeckoTrusted, filterPools, parseTrending, poolFromTokenInfo, tokenInfoTarget, trendingTarget, type FilterResult, type Sellability } from "./trending";
-import { pick, dataKey, usedNansen, BASE_PICK, SOLANA_PICK, type Candidate, type CandidateSource, type PickDecision } from "./pick";
+import { pick, dataKey, usedEdinet, usedNansen, BASE_PICK, SOLANA_PICK, type Candidate, type CandidateSource, type PickDecision } from "./pick";
 import { usable } from "./research";
+import { edinetUrls } from "./edinet";
 import { hasRows, nansenBodies, nansenChain, nansenTarget, netflowPicks, smartMoneyConfig, trackedBuys, trackedFrom, trackedSeen, NANSEN_PRICE, type NansenKind, type TrackedBuy, type TrackedList } from "./nansen";
 import { trustedSeller, TRUSTED_REASON } from "./trusted";
+import { edinetFree, edinetTarget, edinetTicker, signalDates, signalsFor, EDINET_HOST } from "./edinet";
 import type { Target } from "../spbuy/select";
 import { asCandidatePool, filterStocks, parseStocks, stocksTarget, STOCK_DECIMALS, type StockFilter, type StockRead } from "./stocks";
 import { orderFrom, type Venue } from "./venue";
@@ -139,20 +141,22 @@ export interface SelectRun {
   sellability: Sellability[];
   /** Survivors whose sellability was not checked (the top N was already found). */
   notChecked: Array<{ token: string; symbol: string | null }>;
-  candidates: Array<{ token: string; symbol: string | null; rank: number; info: string; source?: CandidateSource; venue?: Venue | null; nansen?: string[] }>;
+  candidates: Array<{ token: string; symbol: string | null; rank: number; info: string; source?: CandidateSource; venue?: Venue | null; nansen?: string[]; edinet?: string }>;
   /** Nansen this cycle: the tracking list, netflow, the tracked traders' buys, the tokens added and what became of them. */
   smartMoney?: {
     tracked: { date: string; counts: TrackedList["counts"]; wallets: number; fresh: boolean } | null;
     trackedBuys: TrackedBuy[];
     netflow: Array<{ token: string; symbol: string | null }>;
-    added: Array<{ token: string; symbol: string | null; source: CandidateSource; result: string }>;
+    added: Array<{ token: string; symbol: string | null; source: CandidateSource; result: string; stock?: boolean }>;
     notes: string[];
   } | null;
   /** Tokenized stocks read this cycle. */
   stocks?: { seen: StockRead[]; passed: number; dropped: StockFilter["dropped"] } | null;
   /** The US market when the cycle ran (stocks are bought only while it is open). */
   market?: MarketState;
-  decision: Omit<PickDecision, "llm"> & { llm: Awaited<ReturnType<typeof keepLlm>>; usedNansen?: boolean };
+  decision: Omit<PickDecision, "llm"> & { llm: Awaited<ReturnType<typeof keepLlm>>; usedNansen?: boolean; usedEdinet?: boolean };
+  /** EDINET402: the SEC filings bought (or found absent) per tokenized-stock candidate, and the off-hours signals read. */
+  edinet?: { companies: Array<{ symbol: string | null; ticker: string; result: string; tx: string | null }>; signals: Array<{ date: string; result: string; tx: string | null }>; notes: string[] } | null;
   plan: { token: string; symbol: string | null; usd: number; refused: string | null; forced: boolean; quotedUsd?: number | null } | null;
   /** Room under the caps when the cycle started (both chains' positions counted). */
   room?: { heldCostUsd: number; heldCount: number; heldMaxUsd: number; buyMaxUsd: number; maxTokens: number; maxBuyNowUsd: number | null } | null;
@@ -204,6 +208,8 @@ const outside = {
   claude: (apiKey: string): Pick<Anthropic, "beta"> => new Anthropic({ apiKey }),
   market: (ms: number): MarketState => usMarket(ms),
   chain: (id: ChainId, cfg: Settings): ChainOps => chainOps(id, cfg),
+  /** EDINET402's unpaid answer (404 and empty signals are free). */
+  edinetFree: (url: string) => edinetFree(url),
 };
 export function setSelectDepsForTest(d: Partial<typeof outside>): void {
   Object.assign(outside, d);
@@ -344,6 +350,14 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
     r.notes.push(`${chain.reserveNative.symbol} ${r.reserve.nativeAtStart.toFixed(6)} is below the ${chain.reserveNative.amount} ${chain.reserveNative.symbol} kept for fees: nothing could be bought, no data bought`);
     return finish();
   }
+  // Tokenized stocks only (trending off): new buys wait for the US market, so while it is closed
+  // nothing is bought for new candidates; open positions are still reviewed every 5 minutes.
+  const market = outside.market(at.getTime());
+  r.market = market;
+  if (!cfg.trending && !market.open && !opts.force) {
+    r.notes.push(`US market closed (${market.reason}): tokenized stocks only, so no data bought this cycle`);
+    return finish();
+  }
   const client = outside.x402Client(budget, chain);
   if (!client) {
     r.notes.push(`${chain.label} wallet or Circle credentials not configured: data not paid`);
@@ -368,8 +382,8 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
   }
   const base = chain.dataTarget(cg);
   const spent = { usd: 0 };
-  const buy = async (list: Array<{ key: string; target: ReturnType<typeof trendingTarget> }>): Promise<ResearchResult> => {
-    const res = await outside.research(list, { client, perTriggerUsd: budget - spent.usd, dailyLeftUsd: dailyLeft - spent.usd, path: "trending-select" });
+  const buy = async (list: Array<{ key: string; target: ReturnType<typeof trendingTarget> }>, payWith: ProbeClient = client): Promise<ResearchResult> => {
+    const res = await outside.research(list, { client: payWith, perTriggerUsd: budget - spent.usd, dailyLeftUsd: dailyLeft - spent.usd, path: "trending-select" });
     spent.usd += res.spentUsd + res.pendingUsd;
     r.research.spentUsd = r6(r.research.spentUsd + res.spentUsd);
     r.research.pendingUsd = r6(r.research.pendingUsd + res.pendingUsd);
@@ -380,12 +394,12 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
     return res;
   };
   const blockedNow = new Set(Object.keys(await state.hashGetAll(blockedKey(chain))));
-  const market = outside.market(at.getTime());
-  r.market = market;
   const heldSet = new Set(held.map((p) => p.token));
   const cands: Candidate[] = [];
 
-  // 1–4a. Trending: list → code filters → sellability (top N) → token info.
+  // 1–4a. Trending (TRADING_TRENDING; off since 2026-12-22): list → code filters → sellability (top N) → token info.
+  if (!cfg.trending) r.notes.push("trending tokens off (TRADING_TRENDING): tokenized stocks only");
+  else {
   const tr = await buy([{ key: "trending", target: trendingTarget(base, chain.network) }]);
   const trending = tr.bought[0];
   if (!trending || !usable(trending)) {
@@ -421,6 +435,7 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
       }
     }
   }
+  }
 
   // 4a'. Nansen (a trusted seller): the tracked traders' buys and Smart Money netflow add
   //       candidates, which go through the same filters and round trip.
@@ -442,8 +457,8 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
     nansenSpent.usd += res.spentUsd + res.pendingUsd;
     return res;
   };
-  if (nansenOn) {
-    r.smartMoney = { tracked: null, trackedBuys: [], netflow: [], added: [], notes: [] };
+  if (nansenOn) r.smartMoney = { tracked: null, trackedBuys: [], netflow: [], added: [], notes: [] };
+  if (nansenOn && (sm.trackedTraders.enabled !== false || sm.netflow.enabled !== false)) {
     await smartMoneyCandidates({ chain, r, sm, at, day, payer: w!.address, buyNansen, buy, cg: base, cands, heldSet, blockedNow, maxBuyNow, market, cfg });
   }
 
@@ -496,9 +511,10 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
   }
 
   // 4d. Nansen per candidate (who-bought-sold, flow-intelligence); a token Nansen does not cover is decided without it.
+  //     With trending off, only tokenized stocks that passed the round trip get it.
   if (nansenOn && !opts.force) {
     const net = nansenChain(chain.id);
-    for (const c of cands.slice(0, sm.perCandidate.max)) {
+    for (const c of cands.filter((x) => cfg.trending || x.source === "stocks" || chain.isStock(x.pool.base)).slice(0, sm.perCandidate.max)) {
       const t = c.pool.base.address;
       const got: Array<{ key: string; bought: Bought }> = [];
       for (const [kind, body] of [
@@ -516,6 +532,19 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
         const rc = r.candidates.find((x) => x.token === t);
         if (rc) rc.nansen = got.map((g) => g.key);
       }
+    }
+  }
+
+  // 4e. EDINET402 (our own seller, on the allowlist): each tokenized stock's SEC filings and the
+  //     off-hours signals since the last trading day, paid from the Solana wallet.
+  if (!opts.force && trustedSeller(EDINET_HOST)) {
+    const stocks = cands.filter((c) => c.source === "stocks" || chain.isStock(c.pool.base));
+    if (stocks.length) {
+      const sol = chain.id === "solana" ? chain : outside.chain("solana", cfg);
+      const solClient = chain.id === "solana" ? client : outside.x402Client(budget, sol);
+      r.edinet = { companies: [], signals: [], notes: [] };
+      if (!solClient) r.edinet.notes.push("Solana wallet not configured: EDINET402 not bought");
+      else await edinetForCandidates({ chain, r, at, stocks, buy: (list) => buy(list, solClient) });
     }
   }
 
@@ -540,7 +569,7 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
     );
   }
   const { llm, ...rest } = d;
-  r.decision = { ...rest, llm: await keepLlm(r.id, llm), ...(llm ? { usedNansen: usedNansen(d.usedData) } : {}) };
+  r.decision = { ...rest, llm: await keepLlm(r.id, llm), ...(llm ? { usedNansen: usedNansen(d.usedData), usedEdinet: usedEdinet(d.usedData) } : {}) };
   if (d.action !== "buy" || !d.token) {
     r.notes.push(`no buy: ${d.reason.slice(0, 200)}`);
     return finish();
@@ -706,7 +735,8 @@ async function smartMoneyCandidates(o: {
   let tracked: TrackedList | null = null;
   const stored = await state.getString(trackedKey(chain));
   const prev = stored ? (JSON.parse(stored) as TrackedList) : null;
-  if (prev && prev.date === o.day) tracked = prev;
+  if (sm.trackedTraders.enabled === false) tracked = null;
+  else if (prev && prev.date === o.day) tracked = prev;
   else {
     const tfs = sm.trackedTraders.timeframes;
     const res = await o.buyNansen("pnl_leaderboard", tfs.map((tf) => ({ key: `nansen_pnl_leaderboard_${tf}d`, target: target("pnl_leaderboard", nansenBodies.leaderboard(net, tf, sm.trackedTraders)) })));
@@ -726,7 +756,7 @@ async function smartMoneyCandidates(o: {
   const norm = chain.norm;
 
   // The tracked wallets' buys since the last cycle.
-  if (tracked?.wallets.length) {
+  if (tracked?.wallets.length && sm.trackedTraders.enabled !== false) {
     const res = await o.buyNansen("dex_trades", [{ key: "nansen_dex_trades", target: target("dex_trades", nansenBodies.dexTrades(net, tracked.wallets.map((w) => w.address), sm.trackedBuys.perPage)) }]);
     const b = res?.bought[0];
     let tradesJson: unknown = b && usable(b) ? b.json : null;
@@ -756,7 +786,7 @@ async function smartMoneyCandidates(o: {
   }
 
   // Smart Money netflow: large 24h inflows outside the candidates.
-  const nf = await o.buyNansen("netflow", [{ key: "nansen_netflow", target: target("netflow", nansenBodies.netflow(net, sm.netflow.perPage)) }]);
+  const nf = sm.netflow.enabled === false ? null : await o.buyNansen("netflow", [{ key: "nansen_netflow", target: target("netflow", nansenBodies.netflow(net, sm.netflow.perPage)) }]);
   const nfb = nf?.bought[0];
   if (nfb && usable(nfb)) {
     const picks = netflowPicks(nfb.json, { minUsd: sm.netflow.minNetflow24hUsd, max: sm.netflow.maxAdded, exclude: taken, quotes: chain.quotes, norm });
@@ -767,12 +797,18 @@ async function smartMoneyCandidates(o: {
     }
   }
 
+  // With trending tokens off, only tokenized stocks are added.
+  await chain.prepare?.();
+  if (!o.cfg.trending) {
+    for (const a of added.filter((x) => !chain.isStock({ address: x.token, symbol: x.symbol, name: null, decimals: null }))) smr.added.push({ token: a.token, symbol: a.symbol, source: a.source, result: "not a tokenized stock (trending tokens off)", stock: false });
+    for (let i = added.length - 1; i >= 0; i--) if (!chain.isStock({ address: added[i].token, symbol: added[i].symbol, name: null, decimals: null })) added.splice(i, 1);
+  }
   // Each added token: CoinGecko token info → its pool → the same filters → the round trip.
   for (const a of added.slice(0, sm.maxAddedCandidates)) {
     const key = `token_info:${a.symbol ?? a.token}`;
     const res = await o.buy([{ key, target: tokenInfoTarget(o.cg, a.token, chain.network) }]);
     const b = res.bought[0];
-    const note = (result: string) => smr.added.push({ token: a.token, symbol: a.symbol, source: a.source, result });
+    const note = (result: string) => smr.added.push({ token: a.token, symbol: a.symbol, source: a.source, result, stock: chain.isStock({ address: a.token, symbol: a.symbol, name: null, decimals: null }) });
     if (!b || !usable(b)) {
       note(`token info not usable: ${b ? b.record.verdict : res.skipped[0]?.reason ?? "not bought"}`);
       continue;
@@ -798,6 +834,82 @@ async function smartMoneyCandidates(o: {
     o.cands.push({ pool, sell, info: b, source: a.source, smartMoney: a.context });
   }
   for (const a of added.slice(sm.maxAddedCandidates)) smr.added.push({ token: a.token, symbol: a.symbol, source: a.source, result: `over ${sm.maxAddedCandidates} added candidates` });
+}
+
+const edinetCacheKey = (kind: "sec" | "signals", id: string) => `trading:edinet:${kind}:${id}`;
+type EdinetCached = { status: "filings" | "none" | "signals"; body: string | null; tx: string | null; at: string; usd: number | null };
+
+/**
+ * EDINET402 for the tokenized-stock candidates: the company's SEC filings
+ * (once a ticker a New York day: later cycles reuse the answer) and the
+ * off-hours signals for each date since the last trading day (once a date).
+ * The unpaid request comes first: a 404 (no token, nothing filed) and a
+ * signals date with none are free and are given to Claude as such.
+ */
+async function edinetForCandidates(o: {
+  chain: ChainOps;
+  r: SelectRun;
+  at: Date;
+  stocks: Candidate[];
+  buy: (list: Array<{ key: string; target: Target }>) => Promise<ResearchResult>;
+}): Promise<void> {
+  const e = o.r.edinet!;
+  const ny = usMarket(o.at.getTime()).nyDate;
+  const keep = 3 * 86_400;
+  const fetchOnce = async (kind: "sec" | "signals", id: string, url: string, key: string, target: () => Target | null): Promise<(EdinetCached & { cached: boolean }) | { error: string }> => {
+    const ck = edinetCacheKey(kind, kind === "sec" ? `${id}:${ny}` : id);
+    const hit = await state.getString(ck);
+    if (hit) return { ...(JSON.parse(hit) as EdinetCached), cached: true };
+    const free = await outside.edinetFree(url);
+    let got: EdinetCached | null = null;
+    if (free.status === 404 || (free.status === 200 && free.json)) {
+      got = { status: free.status === 404 ? "none" : kind === "sec" ? "filings" : "signals", body: JSON.stringify(free.json), tx: null, at: new Date().toISOString(), usd: 0 };
+    } else if (free.status === 402) {
+      const t = target();
+      if (!t) return { error: "EDINET402 is not on the allowlist" };
+      const res = await o.buy([{ key, target: t }]);
+      const b = res.bought[0];
+      if (!b || !usable(b)) return { error: b ? `${b.record.verdict}: ${b.record.verdict_reason.slice(0, 120)}` : res.skipped[0]?.reason ?? "not bought" };
+      got = { status: kind === "sec" ? "filings" : "signals", body: b.body, tx: b.record.tx, at: new Date().toISOString(), usd: b.record.amount_usd ?? b.record.quoted_usd };
+    } else return { error: `HTTP ${free.status || "no answer"} to the unpaid request` };
+    await state.setString(ck, JSON.stringify(got), keep);
+    return { ...got, cached: false };
+  };
+
+  // Off-hours signals: each date since the last trading day, once.
+  const signals: Array<{ date: string; json: unknown }> = [];
+  for (const date of signalDates(o.at.getTime())) {
+    const s = await fetchOnce("signals", date, edinetUrls.signals(date), `edinet_signals:${date}`, () => edinetTarget("signals", date));
+    if ("error" in s) {
+      e.signals.push({ date, result: s.error, tx: null });
+      continue;
+    }
+    e.signals.push({ date, result: s.cached ? "read earlier" : s.tx ? "bought" : "none (free)", tx: s.tx });
+    try {
+      signals.push({ date, json: s.body ? JSON.parse(s.body) : null });
+    } catch {
+      /* unreadable */
+    }
+  }
+
+  // Each candidate's SEC filings.
+  for (const c of o.stocks) {
+    const ticker = edinetTicker(c.pool.base.symbol, o.chain.id);
+    if (!ticker) {
+      e.companies.push({ symbol: c.pool.base.symbol, ticker: "?", result: "no ticker to ask for", tx: null });
+      continue;
+    }
+    const key = dataKey.edinet(c);
+    const s = await fetchOnce("sec", ticker, edinetUrls.company(ticker), key, () => edinetTarget("company", ticker));
+    if ("error" in s) {
+      e.companies.push({ symbol: c.pool.base.symbol, ticker, result: s.error, tx: null });
+      continue;
+    }
+    e.companies.push({ symbol: c.pool.base.symbol, ticker, result: s.status === "none" ? "no filings (404, free)" : s.cached ? "read earlier today" : "bought", tx: s.tx });
+    c.edinet = { key, ticker, status: s.status === "none" ? "none" : "filings", body: s.body, tx: s.tx, at: s.at, signals: signals.flatMap((x) => signalsFor(x.json, ticker).map((v) => ({ date: x.date, signal: v }))) };
+    const rc = o.r.candidates.find((x) => x.token === c.pool.base.address);
+    if (rc) rc.edinet = s.status === "none" ? `${key} (none)` : key;
+  }
 }
 
 function summarize(b: Bought): EventRun["research"]["bought"][number] {

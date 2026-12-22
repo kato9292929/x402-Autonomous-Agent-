@@ -705,6 +705,36 @@ export function startHttpServer(): void {
       return;
     }
 
+    // What Nansen's tracked traders and netflow put forward, from the kept select runs (the last 1,000).
+    if (urlPath === "/api/trading/smart-money-stats" && req.method === "GET") {
+      loadSelectRuns(1000)
+        .then((runs) => {
+          const out = { cycles: 0, live: 0, from: null as string | null, to: null as string | null, trackedBuys: 0, added: { tracked: 0, netflow: 0 }, candidates: { tracked: 0, netflow: 0 }, stockCandidates: { tracked: 0, netflow: 0 }, examples: [] as unknown[] };
+          const stockSymbol = (chain: string | undefined, sym: string | null) => !!sym && ((chain ?? "base") === "base" ? /^[A-Z0-9]{1,8}c$/.test(sym) : /^[A-Z0-9]{1,8}x$/.test(sym));
+          for (const r of runs) {
+            const sm = r.smartMoney;
+            if (!sm) continue;
+            out.cycles++;
+            if (!r.dryRun) out.live++;
+            out.from = !out.from || r.at < out.from ? r.at : out.from;
+            out.to = !out.to || r.at > out.to ? r.at : out.to;
+            out.trackedBuys += sm.trackedBuys?.length ?? 0;
+            for (const a of sm.added ?? []) {
+              if (a.source !== "tracked" && a.source !== "netflow") continue;
+              out.added[a.source]++;
+              if (a.result !== "candidate") continue;
+              out.candidates[a.source]++;
+              if (a.stock ?? stockSymbol(r.chain, a.symbol)) out.stockCandidates[a.source]++;
+              if (out.examples.length < 10) out.examples.push({ at: r.at, chain: r.chain ?? "base", symbol: a.symbol, source: a.source });
+            }
+          }
+          res.setHeader("Access-Control-Allow-Origin", "*");
+          sendJson(res, 200, out);
+        })
+        .catch((err: unknown) => sendJson(res, 500, { error: String(err).slice(0, 200) }));
+      return;
+    }
+
     // The track record since the $50 / $100 caps went live (store/performance.ts): public facts only.
     if (urlPath === "/api/trading/performance" && req.method === "GET") {
       Promise.all([loadPerformanceRuns(), loadPositions(), tradingSelect.ensurePerformanceSince()])
