@@ -58,6 +58,22 @@ export interface Trade {
   gasUsd: number;
   /** Claude's reason, shortened (manual: says so). */
   reason: string;
+  /** Claude's claims and the data each rests on: seller, field, value, and the payment that bought it. */
+  claims: Array<{ claim: string; citations: Array<{ id: string; value: string }> }>;
+  evidence: Array<{ id: string; cited: string; stored: unknown; seller: string | null; endpoint: string | null; tx: string | null; paid: string | null; usd: number | null }>;
+}
+
+/** A decision Claude made that bought nothing: none, or refused (caps, citation check). */
+export interface Declined {
+  id: string;
+  at: string;
+  chain: Chain;
+  action: string;
+  symbol: string | null;
+  reason: string;
+  claims: Trade["claims"];
+  evidence: Trade["evidence"];
+  citationCheck: { retried: boolean; result: string; failures: Array<{ kind: string; detail: string }> } | null;
 }
 
 export interface Tally {
@@ -96,6 +112,10 @@ export interface Performance {
   bySource: Array<{ source: TradeSource } & Tally>;
   /** Trades whose buy rested on Nansen's data / on EDINET402's SEC filings (Claude's used_data). */
   byEvidence: { nansen: Tally; edinet: Tally };
+  /** Claude's decisions that bought nothing (latest first, at most 50). */
+  declined: Declined[];
+  /** The citation check: answers that failed it the first time, the second time (not bought), and why. */
+  citationFailures: { decisions: number; firstAttempt: number; secondAttempt: number; byKind: Record<string, number> };
   costsByChain: Record<Chain, Costs>;
   trades: Trade[];
   /** Live trades before the start, summed apart (dry runs are not counted anywhere here). */
@@ -211,9 +231,39 @@ export function buildPerformance(input: {
       pnlPct: pnlUsd === null || !p.costUsd ? null : Math.round((pnlUsd / p.costUsd) * 10_000) / 100,
       gasUsd: r6((r.gasUsd ?? 0) + (x?.gasUsd ?? 0)),
       reason: autonomous ? shorten(r.decision?.reason ?? "") : "manual (not chosen by Claude)",
+      claims: autonomous ? ((r.decision as { claims?: Trade["claims"] }).claims ?? []) : [],
+      evidence: autonomous ? ((r.decision as { citations?: Trade["evidence"] }).citations ?? []) : [],
     });
   }
   trades.sort((a, b) => (a.boughtAt < b.boughtAt ? 1 : -1));
+
+  // Claude's decisions since the start: what bought nothing, and the citation check.
+  const declined: Declined[] = [];
+  const citationFailures = { decisions: 0, firstAttempt: 0, secondAttempt: 0, byKind: {} as Record<string, number> };
+  for (const r of live) {
+    if (!inWindow(r.at) || !r.decision?.llm) continue;
+    const dd = r.decision as typeof r.decision & { claims?: Trade["claims"]; citations?: Trade["evidence"]; citationCheck?: { retried: boolean; result: string; attempts: Array<{ ok: boolean; failures: Array<{ kind: string; detail: string }> }> } };
+    citationFailures.decisions++;
+    const cc = dd.citationCheck;
+    if (cc) {
+      if (cc.attempts[0] && !cc.attempts[0].ok) citationFailures.firstAttempt++;
+      if (cc.attempts[1] && !cc.attempts[1].ok) citationFailures.secondAttempt++;
+      for (const a of cc.attempts) for (const f of a.failures) citationFailures.byKind[f.kind] = (citationFailures.byKind[f.kind] ?? 0) + 1;
+    }
+    if (r.position) continue;
+    declined.push({
+      id: r.id,
+      at: r.at,
+      chain: chainOf(r.chain),
+      action: r.plan?.refused ? `buy refused: ${r.plan.refused}` : cc?.result === "rejected" ? "見送り（引用不一致）" : dd.action,
+      symbol: dd.symbol ?? null,
+      reason: shorten(dd.reason ?? "", 600),
+      claims: dd.claims ?? [],
+      evidence: dd.citations ?? [],
+      citationCheck: cc ? { retried: cc.retried, result: cc.result, failures: cc.attempts.flatMap((a) => a.failures) } : null,
+    });
+  }
+  declined.sort((a, b) => (a.at < b.at ? 1 : -1));
 
   const totals = emptyTally();
   const autonomous = emptyTally();
@@ -261,6 +311,8 @@ export function buildPerformance(input: {
     byChainKind: [...groups.values()].map(round).sort((a, b) => (order[`${a.chain}|${a.kind}`] ?? 9) - (order[`${b.chain}|${b.kind}`] ?? 9)),
     bySource: (["trending", "stocks", "tracked", "netflow", "manual"] as TradeSource[]).filter((s) => sources.has(s)).map((s) => round(sources.get(s)!)),
     byEvidence: { nansen: round(evidence.nansen), edinet: round(evidence.edinet) },
+    declined: declined.slice(0, 50),
+    citationFailures,
     costsByChain,
     trades,
     earlier: {

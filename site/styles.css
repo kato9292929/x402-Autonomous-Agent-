@@ -518,3 +518,8 @@ html[lang="ja"] .h2 { letter-spacing: -0.01em; max-width: 24em; }
 .perf__trades { min-width: 860px; }
 .perf__tx { white-space: nowrap; }
 .perf__why { min-width: 240px; max-width: 360px; font-size: 0.74rem; line-height: 1.55; color: var(--muted); }
+.perf__claim { margin-bottom: 0.45rem; }
+.perf__cites { list-style: none; margin: 0.2rem 0 0; padding: 0; }
+.perf__cite { font-size: 0.68rem; color: var(--dim); line-height: 1.5; overflow-wrap: anywhere; }
+.perf__cite code { font-family: var(--mono); color: var(--muted); }
+.perf__sub-title { margin: 1.25rem 0 0.5rem; font-size: 0.9rem; font-weight: 600; color: var(--text); }

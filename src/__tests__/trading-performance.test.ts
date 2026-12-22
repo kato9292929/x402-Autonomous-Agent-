@@ -134,3 +134,19 @@ test("track record: data per seller and trades per candidate source (tracked tra
   assert.equal(p.trades[0].source, "tracked");
   assert.equal(p.trades[0].usedNansen, true);
 });
+
+test("track record: each trade's claims with the data cited (seller, value, tx), the decisions that bought nothing, the citation failures", () => {
+  const p1 = { ...pos("c1", { token: "XsNVDA", symbol: "NVDAx", cost: 10, stock: true, chain: "solana" }), openedAt: "2026-12-23T15:00:00.000Z" };
+  const s1 = sel({ id: "c1", at: "2026-12-23T15:00:00.000Z", chain: "solana", position: p1 });
+  s1.decision.claims = [{ claim: "NVDA reported results (8-K item 2.02)", citations: [{ id: "edinet402.NVDAx.current_reports.0.items.0.item", value: "2.02" }] }];
+  s1.decision.citations = [{ id: "edinet402.NVDAx.current_reports.0.items.0.item", cited: "2.02", stored: "2.02", seller: "EDINET402", endpoint: "/api/solana-stocks/NVDAx", tx: "5edinet", paid: "x402", usd: 0.005 }];
+  s1.decision.citationCheck = { rule: "r", retried: true, result: "ok", attempts: [{ ok: false, failures: [{ kind: "uncited_number", claim: 0, detail: "x" }] }, { ok: true, failures: [] }] };
+  const s2 = sel({ id: "c2", at: "2026-12-23T18:00:00.000Z", chain: "solana" });
+  s2.decision.reason = "見送り（引用不一致）: claim 1 writes 9%";
+  s2.decision.citationCheck = { rule: "r", retried: true, result: "rejected", attempts: [{ ok: false, failures: [{ kind: "value_mismatch", claim: 0, detail: "a" }] }, { ok: false, failures: [{ kind: "unknown_id", claim: 0, detail: "b" }] }] };
+  const p = buildPerformance({ selects: [s1, s2], exits: [], positions: [{ ...p1, last: { valueUsd: 10.5 } }] as any[], since: SINCE });
+  assert.equal(p.trades[0].evidence[0].tx, "5edinet");
+  assert.equal(p.trades[0].claims[0].citations[0].value, "2.02");
+  assert.deepEqual(p.declined.map((d) => [d.id, d.action]), [["c2", "見送り（引用不一致）"]]);
+  assert.deepEqual(p.citationFailures, { decisions: 2, firstAttempt: 2, secondAttempt: 1, byKind: { uncited_number: 1, value_mismatch: 1, unknown_id: 1 } });
+});

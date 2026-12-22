@@ -114,6 +114,8 @@ export interface Settings {
   select: boolean;
   /** Trending tokens as candidates (off: tokenized stocks only). */
   trending: boolean;
+  /** A buy must cite a value that is not a price (Nansen or EDINET402); TRADING_CITE_NONPRICE=false drops it. */
+  citeNonPrice: boolean;
   selectEveryMs: number;
   exitEveryMs: number;
   filters: {
@@ -186,6 +188,7 @@ export function settings(env: Env = process.env): Settings {
     watch: env.TRADING_WATCH === "true",
     select: env.TRADING_SELECT !== "false",
     trending: env.TRADING_TRENDING === "true",
+    citeNonPrice: env.TRADING_CITE_NONPRICE !== "false",
     selectEveryMs: num(env.TRADING_SELECT_EVERY_MIN, 180, 5) * 60_000,
     exitEveryMs: num(env.TRADING_EXIT_EVERY_MIN, 5, 1) * 60_000,
     filters: {

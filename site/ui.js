@@ -949,6 +949,20 @@ const tone = (v) => (v == null || v === 0 ? '' : v > 0 ? ' perf--up' : ' perf--d
 const chainName = (c) => (c === 'solana' ? 'Solana' : 'Base');
 const when = (iso) => (iso ? new Date(iso).toLocaleString(LOCALE, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
 
+/** Claude's claims, each with the data it cites: seller, id, value, and the payment behind it. */
+function claimsHtml(x) {
+  const ev = new Map((x.evidence || []).map((e) => [e.id, e]));
+  if (!(x.claims || []).length) return esc(x.reason || '');
+  return (x.claims || []).map((c) => {
+    const cites = (c.citations || []).map((ci) => {
+      const e = ev.get(ci.id) || {};
+      const pay = e.paid === 'computed' ? L('AA の計算', 'computed') : e.tx ? `<a class="settle__tx" href="${txUrl(e.tx)}" target="_blank" rel="noopener">${esc(L('決済', 'paid'))} ↗</a>` : e.paid === 'free' ? L('無料', 'free') : '';
+      return `<li class="perf__cite"><span class="tag">${esc(e.seller || '?')}</span> <code>${esc(ci.id)}</code> = ${esc(ci.value)} ${pay}</li>`;
+    }).join('');
+    return `<div class="perf__claim">${esc(c.claim)}<ul class="perf__cites">${cites}</ul></div>`;
+  }).join('');
+}
+
 async function loadPerf() {
   const body = document.getElementById('perf-body');
   const head = document.getElementById('perf-since');
@@ -996,19 +1010,27 @@ async function loadPerf() {
         <td class="num${tone(x.pnlUsd)}">${sgn(x.pnlUsd)}${x.pnlPct == null ? '' : `<div class="perf__sub">${x.pnlPct > 0 ? '+' : ''}${x.pnlPct}%</div>`}</td>
         <td>${x.exitReason ? esc((REASON_LABEL[x.exitReason] || (() => x.exitReason))()) : '—'}</td>
         <td class="perf__tx">${link(x.buyTxUrl, L('買い', 'buy'))} ${link(x.sellTxUrl, L('売り', 'sell'))}</td>
-        <td class="perf__why">${esc(x.reason)}</td>
+        <td class="perf__why">${claimsHtml(x)}</td>
       </tr>`).join('');
     const list = p.trades.length
       ? `<div class="perf__scroll"><table class="perf__table perf__trades"><thead><tr><th>${L('日時', 'When')}</th><th>${L('チェーン', 'Chain')}</th><th>${L('銘柄', 'Token')}</th><th class="num">${L('買い', 'Buy')}</th><th class="num">${L('売り', 'Sell')}</th><th class="num">${L('損益', 'P&L')}</th><th>${L('売った理由', 'Exit')}</th><th>tx</th><th>${L('Claude の判断理由', "Claude's reason")}</th></tr></thead><tbody>${trades}</tbody></table></div>`
+      : '';
+    const cf = p.citationFailures || { decisions: 0, firstAttempt: 0, secondAttempt: 0, byKind: {} };
+    const KIND = { uncited_number: L('引用のない数字', 'uncited number'), unknown_id: L('存在しない ID', 'unknown id'), value_mismatch: L('値の食い違い', 'value mismatch'), no_citation: L('引用なし', 'no citation'), no_non_price_citation: L('価格以外の引用なし', 'no non-price citation') };
+    const cfLine = `${esc(L(`引用の照合：判断 ${cf.decisions} 回のうち、1 回目で外れた ${cf.firstAttempt} 回、出し直しでも外れて見送った ${cf.secondAttempt} 回`, `Citation check: of ${cf.decisions} decisions, ${cf.firstAttempt} failed the first time and ${cf.secondAttempt} again after the retry (not bought)`))}${Object.keys(cf.byKind).length ? ` (${Object.entries(cf.byKind).map(([k, n]) => `${esc(KIND[k] || k)} ${n}`).join(' · ')})` : ''}`;
+    const declined = (p.declined || []).length
+      ? `<h4 class="perf__sub-title">${esc(L('買わなかった判断', 'Decisions that bought nothing'))}</h4><div class="perf__scroll"><table class="perf__table perf__trades"><thead><tr><th>${L('日時', 'When')}</th><th>${L('チェーン', 'Chain')}</th><th>${L('判断', 'Decision')}</th><th>${L('Claude の判断理由と根拠', "Claude's reasons and the data cited")}</th></tr></thead><tbody>${p.declined.map((x) => `<tr><td class="mono">${esc(when(x.at))}</td><td>${chainName(x.chain)}</td><td>${esc(x.action)}${x.citationCheck && x.citationCheck.retried ? `<div class="perf__sub">${esc(L('出し直しあり', 'retried'))}</div>` : ''}</td><td class="perf__why">${claimsHtml(x)}</td></tr>`).join('')}</tbody></table></div>`
       : '';
     body.innerHTML = `
       <div class="stats perf__stats">${stats}</div>
       <p class="perf__line">${esc(L('自律（Claude の判断）', 'Autonomous (Claude)'))}: ${esc(tally(p.autonomous))} · ${esc(L('実現', 'realized'))} ${sgn(p.autonomous.realizedUsd)} · ${esc(L('含み', 'unrealized'))} ${sgn(p.autonomous.unrealizedUsd)}<br>
       ${esc(L('手動指定', 'Manual'))}: ${esc(tally(p.manual))} · ${esc(L('実現', 'realized'))} ${sgn(p.manual.realizedUsd)} · ${esc(L('含み', 'unrealized'))} ${sgn(p.manual.unrealizedUsd)}<br>
       ${esc(L(`判断 ${t.decisions} 回（選定 ${t.cycles} 回）`, `${t.decisions} decisions (${t.cycles} cycles)`))}${p.byEvidence ? `<br>${esc(L('判断の根拠', 'Resting on'))}: Nansen ${esc(tally(p.byEvidence.nansen))} · ${esc(L('SEC 開示（EDINET402）', 'SEC filings (EDINET402)'))} ${esc(tally(p.byEvidence.edinet))}` : ''}</p>
+      <p class="perf__line">${cfLine}</p>
       ${group}
       ${bySource}
       ${list}
+      ${declined}
       <p class="settle__note">${esc(L(
         `差し引き = 実現損益 + 含み損益（保有中の銘柄を売るときの見積りで評価、5 分ごとに更新）− データ代 − Claude 代 − ガス代。起点より前の本番の売買（${p.earlier.trades} 件、実現 ${sgn(p.earlier.realizedUsd, 4)}）と dry-run は含めません。`,
         `Net = realized + unrealized (each open position valued at its sell quote, refreshed every 5 minutes) − data − Claude − gas. Live trades before the start (${p.earlier.trades}, realized ${sgn(p.earlier.realizedUsd, 4)}) and dry runs are not included.`))} ${esc(L('JSON:', 'JSON:'))} <a class="settle__tx" href="/api/trading/performance" target="_blank" rel="noopener">/api/trading/performance</a></p>`;
