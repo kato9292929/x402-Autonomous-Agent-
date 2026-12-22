@@ -12,6 +12,7 @@ import { edinetTarget } from "../trading/edinet";
 import { SOLANA_MAINNET } from "../probe/svm-client";
 import type { ChainOps } from "../trading/chains";
 import * as state from "../trading/state";
+import { claimFrom } from "./cite-helper";
 
 PREFLIGHT_RETRY.waitMs = 0;
 const AAPL = "0xb200000000000000000000c2e324d24d7eecd1fb";
@@ -129,7 +130,11 @@ function setup(o: { open: boolean; edinet: Record<string, { status: number; json
           messages: {
             parse: async (p: any) => {
               prompts.push(p.messages[0].content);
-              const parsed = { action: "none", token: "", amount_usd: 0, reason: "AAPL reported results after the close (8-K 2.02); no edge yet", used_data: ["edinet_sec:AAPLc", "edinet_signals:AAPLc"], unused_data: [] };
+              const q = p.messages[0].content;
+              const parsed = { action: "none", token: "", amount_usd: 0, claims: [
+                claimFrom(q, "AAPL filed an 8-K, item 2.02, on 2026-12-21 after the close: results, not yet a trend", "edinet402.AAPL.current_reports.0.items.0.item", "edinet402.AAPL.current_reports.0.accepted", "edinet402.signals.AAPLc.0.signal.form"),
+                claimFrom(q, "MSFT has no filings to go on", "edinet402.MSFT.filings"),
+              ] };
               return { model: p.model, stop_reason: "end_turn", usage: { input_tokens: 10, output_tokens: 10 }, content: [], parsed_output: parsed };
             },
           },
@@ -174,10 +179,13 @@ test("market open, trending off: no trending list; the stocks, EDINET402 per sto
     assert.deepEqual(r.edinet!.companies.map((c) => [c.ticker, c.result]), [["AAPL", "bought"], ["MSFT", "no filings (404, free)"]]);
     const prompt = t.prompts[0];
     assert.match(prompt, /edinet_sec:AAPLc: GET https:\/\/osd\.x402jp\.com\/api\/solana-stocks\/AAPL\?view=full/);
-    assert.match(prompt, /"Results of Operations and Financial Condition"/);
-    assert.match(prompt, /edinet_sec:MSFTc: EDINET402[^\n]*\nno filings: .*no_documents/);
-    assert.match(prompt, /edinet_signals:AAPLc[^\n]*\n\[\{"date":"\d{4}-\d\d-\d\d","signal":\{"form":"8-K"/);
-    assert.match(prompt, /edinet_signals:MSFTc[^\n]*\nnone/);
+    assert.match(prompt, /`edinet402\.AAPL\.current_reports\.0\.items\.0\.item` = "2\.02"/);
+    assert.match(prompt, /`edinet402\.AAPL\.current_reports\.0\.items\.0\.name` = "Results of Operations and Financial Condition"/);
+    assert.match(prompt, /edinet_sec:MSFTc: EDINET402[^\n]*\n`edinet402\.MSFT\.filings` = "none: No tender offer/);
+    assert.match(prompt, /`edinet402\.signals\.AAPLc\.0\.signal\.form` = "8-K"/);
+    assert.match(prompt, /edinet_signals:MSFTc[^\n]*\n`edinet402\.signals\.MSFTc` = "none"/);
+    assert.equal(r.decision.citationCheck!.result, "ok");
+    assert.deepEqual(r.decision.citations!.map((c) => [c.id, c.seller, c.tx]).slice(0, 2), [["edinet402.AAPL.current_reports.0.items.0.item", "EDINET402", "edinetTx"], ["edinet402.AAPL.current_reports.0.accepted", "EDINET402", "edinetTx"]]);
     assert.equal(r.decision.usedEdinet, true);
     // The next cycle the same New York day reads the filings it bought, not again.
     const again = (await selectCycle({ chain: "base" }))!;

@@ -563,7 +563,7 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
       cands,
       { buyMaxUsd: buyMax, heldMaxUsd: cfg.heldMaxUsd, heldCostUsd: heldCost, maxTokens: cfg.maxTokens, heldCount: heldAll.length, usdcAvailable: usdcAvail, maxBuyNowUsd: maxBuyNow, heldScope: cfg.chains.length > 1 ? "Base and Solana together" : chain.label, takeProfitPct: cfg.takeProfitPct, stopLossPct: cfg.stopLossPct, maxHoldH: cfg.maxHoldMs / 3_600_000, stock: { takeProfitPct: cfg.stockTakeProfitPct, stopLossPct: cfg.stockStopLossPct, maxHoldTradingDays: cfg.stockMaxHoldDays }, usMarket: market.reason },
       heldAll.map((p) => ({ chain: p.chain ?? "base", token: p.token, symbol: p.symbol, costUsd: p.costUsd, valueUsd: p.last?.valueUsd ?? null, openedAt: p.openedAt })),
-      { client: outside.claude(env().ANTHROPIC_API_KEY!), model: cfg.llmModel, effort: cfg.llmEffort },
+      { client: outside.claude(env().ANTHROPIC_API_KEY!), model: cfg.llmModel, effort: cfg.llmEffort, requireNonPrice: cfg.citeNonPrice },
       stocksData,
       isBase ? BASE_PICK : SOLANA_PICK
     );

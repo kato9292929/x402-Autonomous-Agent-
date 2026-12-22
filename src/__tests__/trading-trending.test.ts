@@ -1,7 +1,9 @@
 /** V2: trending pools → filters → sellability → Claude's pick → positions and exits, and the token ledger. */
 process.env.TRADING_NANSEN = "false";
 process.env.TRADING_TRENDING = "true"; // these tests cover the trending path (off by default since 2026-12-22)
+process.env.TRADING_CITE_NONPRICE = "false"; // trending tokens have no EDINET402 filings and Nansen is off here
 import { test } from "node:test";
+import { claimFrom } from "./cite-helper";
 import assert from "node:assert/strict";
 
 delete process.env.UPSTASH_REDIS_REST_URL;
@@ -190,18 +192,24 @@ const cand = (): Candidate => {
 const limits = { buyMaxUsd: 5, heldMaxUsd: 20, heldCostUsd: 0, maxTokens: 3, heldCount: 0, usdcAvailable: 2, takeProfitPct: 20, stopLossPct: 10, maxHoldH: 48 };
 const llm = { model: "claude-opus-5-5", effort: "high" as const };
 
-test("pick: Claude reads each candidate's data unedited and picks one of them, or none", async () => {
-  const { client, calls } = fakeClaude({ action: "buy", token: A.toUpperCase().replace("0X", "0x"), amount_usd: 2.004, reason: "volume", used_data: ["trending:AAA"], unused_data: [] });
-  const d = await pick([cand()], limits, [], { client, ...llm });
+test("pick: Claude gets each value with its id, cites them, and picks one of the candidates, or none", async () => {
+  const answer = (prompt: string) => ({ action: "buy", token: A.toUpperCase().replace("0X", "0x"), amount_usd: 2.004, claims: [claimFrom(prompt, "AAA's token info names it, and the round trip loses 2%", "coingecko.token_info.AAA.data.attributes.symbol", "aa.roundtrip.AAA.loss_pct")] });
+  const calls: any[] = [];
+  const client = { beta: { messages: { parse: async (params: any) => { calls.push(params); const parsed = answer(params.messages[0].content); return { model: params.model, stop_reason: "end_turn", usage: { input_tokens: 9000, output_tokens: 800 }, content: [], parsed_output: parsed }; } } } } as any;
+  const d = await pick([cand()], limits, [], { client, ...llm, requireNonPrice: false });
   assert.equal(d.action, "buy");
   assert.equal(d.token, A);
   assert.equal(d.sizeUsd, 2);
+  assert.equal(d.citationCheck!.result, "ok");
+  assert.equal(calls.length, 1);
   const user = calls[0].messages[0].content as string;
-  assert.ok(user.includes('{"data":{"attributes":{"symbol":"AAA"}}}'), "token info body unedited");
-  assert.ok(user.includes('"usdc_available":2'));
-  assert.ok(user.includes('"take_profit_pct":20'));
+  assert.ok(user.includes('`coingecko.token_info.AAA.data.attributes.symbol` = "AAA"'), "token info, field names kept, with ids");
+  assert.ok(user.includes("`aa.limits.usdc_available` = 2"));
+  assert.ok(user.includes("`aa.limits.exit_rules.take_profit_pct` = 20"));
+  assert.deepEqual(d.citations!.map((c) => [c.id, c.seller, c.paid]), [["coingecko.token_info.AAA.data.attributes.symbol", "CoinGecko", "free"], ["aa.roundtrip.AAA.loss_pct", "AA", "computed"]]);
 
-  const stray = await pick([cand()], limits, [], { client: fakeClaude({ action: "buy", token: B, amount_usd: 1, reason: "x", used_data: [], unused_data: [] }).client, ...llm });
+  const strayClient = { beta: { messages: { parse: async (params: any) => ({ model: params.model, stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 }, content: [], parsed_output: { ...answer(params.messages[0].content), token: B } }) } } } as any;
+  const stray = await pick([cand()], limits, [], { client: strayClient, ...llm, requireNonPrice: false });
   assert.equal(stray.action, "none");
   assert.match(stray.reason, /not a candidate/);
 
@@ -370,7 +378,7 @@ test("select cycle (dry run): trending → filters → sellability → token inf
   try {
     const { client, calls } = (() => {
       const calls: any[] = [];
-      return { calls, client: { beta: { messages: { parse: async (p: any) => { calls.push(p); const parsed = { action: "buy", token: A, amount_usd: 3, reason: "r", used_data: ["trending:AAA"], unused_data: [] }; return { model: p.model, stop_reason: "end_turn", stop_details: null, usage: { input_tokens: 5000, output_tokens: 500, iterations: [] }, content: [{ type: "text", text: JSON.stringify(parsed) }], parsed_output: parsed }; } } } } };
+      return { calls, client: { beta: { messages: { parse: async (p: any) => { calls.push(p); const parsed = { action: "buy", token: A, amount_usd: 3, claims: [claimFrom(p.messages[0].content, "it can be sold back", (p.messages[0].content.match(/`(aa\.roundtrip\.[^`]+\.loss_pct)`/) ?? [])[1] ?? "aa.roundtrip.missing")] }; return { model: p.model, stop_reason: "end_turn", stop_details: null, usage: { input_tokens: 5000, output_tokens: 500, iterations: [] }, content: [{ type: "text", text: JSON.stringify(parsed) }], parsed_output: parsed }; } } } } };
     })();
     setSelectDepsForTest({ claude: () => client as any });
     const r = (await selectCycle({}))!;
@@ -383,8 +391,8 @@ test("select cycle (dry run): trending → filters → sellability → token inf
     assert.equal(r.sellability.length, 2, "quoted again at the $3 Claude chose");
     assert.equal(r.sellability[1].testUsd, 3);
     assert.equal(r.plan!.quotedUsd, 3);
-    assert.match(calls[0].messages[0].content, /"max_buy_now_usd":4\.7/);
-    assert.match(calls[0].messages[0].content, /"held_total_covers":"Base and Solana together"/);
+    assert.match(calls[0].messages[0].content, /`aa\.limits\.max_buy_now_usd` = 4\.7\n/);
+    assert.match(calls[0].messages[0].content, /`aa\.limits\.held_total_covers` = "Base and Solana together"/);
     assert.deepEqual(r.candidates.map((c) => c.symbol), ["AAA"]);
     assert.ok(asked[0].includes("/trending_pools?"));
     assert.ok(asked[1].includes(`/tokens/${A}?include=top_pools`));
@@ -404,7 +412,7 @@ test("select cycle (dry run): trending → filters → sellability → token inf
     assert.equal(again.position, null);
 
     state.resetMemoryState();
-    setSelectDepsForTest({ claude: () => ({ beta: { messages: { parse: async (p: any) => { const parsed = { action: "buy", token: A, amount_usd: 60, reason: "r", used_data: [], unused_data: [] }; return { model: p.model, stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 }, content: [], parsed_output: parsed }; } } } }) as any });
+    setSelectDepsForTest({ claude: () => ({ beta: { messages: { parse: async (p: any) => { const parsed = { action: "buy", token: A, amount_usd: 60, claims: [claimFrom(p.messages[0].content, "it can be sold back", (p.messages[0].content.match(/`(aa\.roundtrip\.[^`]+\.loss_pct)`/) ?? [])[1] ?? "aa.roundtrip.missing")] }; return { model: p.model, stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 }, content: [], parsed_output: parsed }; } } } }) as any });
     const over = (await selectCycle({}))!;
     assert.equal(over.plan!.usd, 60);
     assert.match(over.plan!.refused!, /per-buy cap \$50/);
@@ -507,12 +515,12 @@ test("select cycle (dry run): a tokenized stock Uniswap cannot route is checked,
   }) as typeof fetch;
   let prompt = "";
   setSelectDepsForTest({ market: () => ({ open: true, reason: "US market open (test)", nyDate: "2026-12-07" }) });
-  setSelectDepsForTest({ claude: () => ({ beta: { messages: { parse: async (p: any) => { prompt = p.messages[0].content; const parsed = { action: "buy", token: m.address, amount_usd: 2, reason: "r", used_data: ["stocks"], unused_data: [] }; return { model: p.model, stop_reason: "end_turn", usage: { input_tokens: 3000, output_tokens: 300 }, content: [], parsed_output: parsed }; } } } }) as any });
+  setSelectDepsForTest({ claude: () => ({ beta: { messages: { parse: async (p: any) => { prompt = p.messages[0].content; const parsed = { action: "buy", token: m.address, amount_usd: 2, claims: [claimFrom(p.messages[0].content, "it can be sold back", (p.messages[0].content.match(/`(aa\.roundtrip\.[^`]+\.loss_pct)`/) ?? [])[1] ?? "aa.roundtrip.missing")] }; return { model: p.model, stop_reason: "end_turn", usage: { input_tokens: 3000, output_tokens: 300 }, content: [], parsed_output: parsed }; } } } }) as any });
   try {
     const r = (await selectCycle({}))!;
     assert.equal(r.stocks!.passed, 1);
     assert.deepEqual(r.candidates.map((c) => [c.symbol, c.source, c.venue]), [["MSFTc", "stocks", "kyber"]]);
-    assert.ok(prompt.includes(JSON.stringify(stocksJson)), "the stock data is given unedited");
+    assert.ok(prompt.includes("`coingecko.token_price.MSFTc.token_prices` = \"450\"") && prompt.includes("`coingecko.token_price.MSFTc.h24_volume_usd` = \"3900000\""), "the stock data is given per field, with its id");
     assert.ok(prompt.includes("tokenized stock"));
     assert.equal(r.swap!.venue, "kyber");
     assert.equal(r.swap!.error, undefined);

@@ -1,6 +1,7 @@
 /** Solana chain: trending on Solana, Jupiter round trips, Circle-signed Jupiter orders, Token-2022, the per-chain ledger. */
 process.env.TRADING_NANSEN = "false";
 process.env.TRADING_TRENDING = "true"; // these tests cover the trending path (off by default since 2026-12-22)
+process.env.TRADING_CITE_NONPRICE = "false"; // trending tokens have no EDINET402 filings; Nansen is off in most of these tests
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "fs";
@@ -20,6 +21,7 @@ import { SOLANA_MAINNET } from "../probe/svm-client";
 import { selectCycle, setSelectDepsForTest, positions, exitPosition } from "../trading/select";
 import { setTradingDepsForTest } from "../trading/agent";
 import { buildTokenLedger } from "../store/event-ledger";
+import { claimFrom } from "./cite-helper";
 import { setSmartMoneyForTest, DEFAULT_SMART_MONEY } from "../trading/nansen";
 import * as state from "../trading/state";
 
@@ -174,7 +176,7 @@ function solanaCycleSetup(o: { usdc: number; sol: number; paused?: boolean; clau
       skipped: [],
     }),
     claude: () =>
-      ({ beta: { messages: { parse: async (p: any) => { prompts.push(p.system + "\n" + p.messages[0].content); const parsed = { action: "buy", token: MINT, amount_usd: o.claudeUsd ?? 2, reason: "r", used_data: [], unused_data: [] }; return { model: p.model, stop_reason: "end_turn", usage: { input_tokens: 4000, output_tokens: 400 }, content: [], parsed_output: parsed }; } } } }) as any,
+      ({ beta: { messages: { parse: async (p: any) => { prompts.push(p.system + "\n" + p.messages[0].content); const parsed = { action: "buy", token: MINT, amount_usd: o.claudeUsd ?? 2, claims: [claimFrom(p.messages[0].content, "MOR can be sold back cheaply", "aa.roundtrip.MOR.loss_pct")] }; return { model: p.model, stop_reason: "end_turn", usage: { input_tokens: 4000, output_tokens: 400 }, content: [], parsed_output: parsed }; } } } }) as any,
     market: () => ({ open: false, reason: "weekend", nyDate: "2026-12-12" }),
     // The real Solana ops, with the Circle signer replaced by the stand-in.
     chain: (id, cfg) => {
@@ -324,8 +326,8 @@ test("caps across chains: Base positions count against the one $100 total and th
     assert.equal(r.room!.heldCostUsd, 90);
     assert.equal(r.room!.maxBuyNowUsd, 10);
     assert.equal(r.sellability[0].testUsd, 10, "round trips quoted at the $10 left");
-    assert.match(t.prompts[0], /"held_total_cost_usd":90/);
-    assert.match(t.prompts[0], /"max_buy_now_usd":10/);
+    assert.match(t.prompts[0], /`aa\.limits\.held_total_cost_usd` = 90\n/);
+    assert.match(t.prompts[0], /`aa\.limits\.max_buy_now_usd` = 10\n/);
     assert.match(r.plan!.refused!, /would take positions on all chains to \$110\.00 at cost \(max \$100\)/);
     assert.equal(r.swap, null);
   } finally {
@@ -422,7 +424,7 @@ test("select cycle with Nansen (dry run): the tracking list, a tracked trader's 
     // Claude sees Nansen beside CoinGecko, with the tracked trader's buy and record.
     const prompt = t.prompts[0];
     assert.match(prompt, /nansen_tracked_buys:TRK/);
-    assert.match(prompt, /"30d":\{"realized_pnl_usd":9000/);
+    assert.match(prompt, /`nansen\.tracked_buys\.TRK\.wallets\.0\.30d\.realized_pnl_usd` = 9000\n/);
     assert.match(prompt, /nansen_who_bought_sold:MOR/);
     assert.match(prompt, /TRK — token TrackedMint1+ \(bought by tracked traders \(Nansen\)/);
     // Data per seller; the day's budget kept for CoinGecko stopped the lowest-priority Nansen buys.
