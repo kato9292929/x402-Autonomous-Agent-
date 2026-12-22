@@ -243,9 +243,9 @@ export function buildPerformance(input: {
   for (const r of live) {
     if (!inWindow(r.at) || !r.decision?.llm) continue;
     const dd = r.decision as typeof r.decision & { claims?: Trade["claims"]; citations?: Trade["evidence"]; citationCheck?: { retried: boolean; result: string; attempts: Array<{ ok: boolean; failures: Array<{ kind: string; detail: string }> }> } };
-    citationFailures.decisions++;
     const cc = dd.citationCheck;
     if (cc) {
+      citationFailures.decisions++; // decisions the check ran on (from PR #92)
       if (cc.attempts[0] && !cc.attempts[0].ok) citationFailures.firstAttempt++;
       if (cc.attempts[1] && !cc.attempts[1].ok) citationFailures.secondAttempt++;
       for (const a of cc.attempts) for (const f of a.failures) citationFailures.byKind[f.kind] = (citationFailures.byKind[f.kind] ?? 0) + 1;
