@@ -716,7 +716,7 @@ async function buyStep(
   }
 
   // 6b. Base, live: the buy's amount comes out of Morpho first, and the swap waits for that withdrawal to be confirmed.
-  if (isBase && !dryRun && morphoNow && morphoNow >= 0.01) {
+  if (isBase && !dryRun && morphoNow && morphoNow >= Math.max(1, cfg.morpho.minUsd)) {
     const wd = await outside.withdrawForBuy(usd, r.id, d.symbol, cfg);
     r.morpho = { beforeBuy: wd.run ? { id: wd.run.id, ok: wd.ok, amountUsd: wd.run.amountUsd, txs: wd.run.txs.map((t) => t.hash), note: wd.note } : null, after: null };
     if (!wd.ok) {
