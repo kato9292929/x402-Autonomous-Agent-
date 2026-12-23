@@ -20,15 +20,19 @@ import { askClaude, type LlmCall, type LlmOptions } from "./decide";
 import { checkCitations, resolveCitations, EvidenceBook, TOLERANCE_RULE, type CitationFailure, type Claim, type EvidenceSource } from "./evidence";
 import { edinetTicker } from "./edinet";
 
-export type CandidateSource = "trending" | "stocks" | "tracked" | "netflow" | "manual";
+export type CandidateSource = "trending" | "major" | "stocks" | "tracked" | "netflow" | "manual";
 
 export interface Candidate {
   pool: TrendingPool;
   sell: Sellability;
   /** Token info bought for it (trending and smart-money candidates; null for stocks). */
   info: Bought | null;
-  /** Where it came from: the trending list, the tokenized stocks, the tracked traders' buys, Smart Money netflow, or a manual request. */
+  /** Where it came from: the trending list, the major tokens, the tokenized stocks, the tracked traders' buys, Smart Money netflow, or a manual request. */
   source?: CandidateSource;
+  /** The paid call that put it forward (the trending list; the major tokens' token_price), so its values carry that payment. */
+  listed?: Bought | null;
+  /** A major token's place by CoinGecko's market cap among the major tokens this cycle (1 = largest). */
+  majorRank?: number;
   /** Nansen answers bought for it (who-bought-sold, flow-intelligence), unedited. */
   nansen?: Array<{ key: string; bought: Bought }>;
   /** Why Nansen put it forward: the tracked traders' buys (with their 30/90-day record), or its netflow row. */
@@ -104,8 +108,8 @@ export const BASE_PICK: PickChain = { label: "Base", quotes: "USDC or WETH", sto
 export const SOLANA_PICK: PickChain = { label: "Solana", quotes: "USDC or SOL", stocks: "tokenized US stocks on Solana (Backed's xStocks, SPL Token-2022; the issuer can pause and move them)" };
 
 export const pickSystemPrompt = (c: PickChain) => [
-  `You pick at most one token for an autonomous agent on ${c.label} to buy with USDC. Candidates come from two sources: tokens trending on CoinGecko in the last hour, and ${c.stocks}.`,
-  `Trending candidates have passed code filters (liquidity, 24h volume, pool age, no community suspicious reports, quote token ${c.quotes}); stock candidates have passed the liquidity and 24h volume floors. All have a round-trip quote showing they can be sold back.`,
+  `You pick at most one token for an autonomous agent on ${c.label} to buy with USDC. Candidates come from: tokens trending on CoinGecko in the last hour; major tokens on ${c.label}, ranked by CoinGecko's market cap; ${c.stocks}; and tokens Nansen points to.`,
+  `Trending, major and Nansen candidates have passed code filters (liquidity, 24h volume, pool age, not a stablecoin, no community suspicious reports, quote token ${c.quotes}); stock candidates have passed the liquidity and 24h volume floors. All have a round-trip quote at the amount that could be bought showing they can be sold back.`,
   "You get every value the cycle bought for the candidates — CoinGecko's market data, Nansen's flows, EDINET402's SEC filings — and AA's own round-trip quotes, limits and open positions, as lines of `id` = value. Each id says where the value came from (seller, endpoint, token, field as sent). A tokenized stock follows its share price; the US market may be closed.",
   "The code sells every position by fixed rules you do not control: take profit, stop loss, or the maximum holding time (given in the limits; tokenized stocks have their own, tighter rules). Choose a token whose move over that horizon the data supports.",
   "Tokenized stocks are offered only while the US market is open.",
@@ -255,11 +259,19 @@ export function buildPickPrompt(
   }
   for (const c of cands.filter((x) => x.source !== "stocks")) {
     const net = c.pool.network ?? "base";
-    const origin = c.source === "tracked" ? "bought by tracked traders (Nansen)" : c.source === "netflow" ? "Smart Money inflow (Nansen)" : c.source === "manual" ? "manual request" : `trending rank ${c.pool.rank}`;
+    const origin =
+      c.source === "tracked" ? "bought by tracked traders (Nansen)" : c.source === "netflow" ? "Smart Money inflow (Nansen)" : c.source === "manual" ? "manual request" : c.source === "major" ? `major token, CoinGecko market cap rank ${c.majorRank ?? "?"} of the major tokens` : `trending rank ${c.pool.rank}`;
+    const fromInfo = c.source === "tracked" || c.source === "netflow" || c.source === "major";
+    parts.push(`### ${c.pool.base.symbol ?? "?"} — token ${c.pool.base.address} (${origin}, pool ${c.pool.address})`);
+    if (c.source === "major" && c.listed)
+      parts.push(`#### major_prices: ${c.listed.record.request.method} ${c.listed.record.request.url} (CoinGecko onchain token prices of the major tokens, one call; paid ${c.listed.record.amount_usd ?? c.listed.record.quoted_usd ?? "?"} USDC${c.listed.record.tx ? `, tx ${c.listed.record.tx}` : ""})`, ...stockLines(c.listed, [c], book));
     parts.push(
-      `### ${c.pool.base.symbol ?? "?"} — token ${c.pool.base.address} (${origin}, pool ${c.pool.address})`,
-      c.source === "tracked" || c.source === "netflow" ? `#### ${dataKey.pool(c)}: its most liquid pool, from the token info below (CoinGecko, x402)` : `#### ${dataKey.trending(c)}: its entry in GET /onchain/networks/${net}/trending_pools?duration=1h (CoinGecko, x402)`,
-      ...book.add(`coingecko.${c.source === "tracked" || c.source === "netflow" ? "pool" : "trending"}.${idSym(c)}`, c.pool.raw, { seller: "CoinGecko", endpoint: `/onchain/networks/${net}/trending_pools`, tx: null, paid: "x402", usd: null }),
+      fromInfo ? `#### ${dataKey.pool(c)}: its most liquid pool, from the token info below (CoinGecko, x402)` : `#### ${dataKey.trending(c)}: its entry in GET /onchain/networks/${net}/trending_pools?duration=1h (CoinGecko, x402${c.listed?.record.tx ? `, tx ${c.listed.record.tx}` : ""})`,
+      ...book.add(
+        `coingecko.${fromInfo ? "pool" : "trending"}.${idSym(c)}`,
+        c.pool.raw,
+        fromInfo && c.info ? { ...from("CoinGecko", c.info) } : c.listed ? { ...from("CoinGecko", c.listed), endpoint: `/onchain/networks/${net}/trending_pools` } : { seller: "CoinGecko", endpoint: `/onchain/networks/${net}/trending_pools`, tx: null, paid: "x402", usd: null }
+      ),
       ...roundTrip(c, book)
     );
     if (c.info) parts.push(`#### ${dataKey.info(c)}: ${c.info.record.request.method} ${c.info.record.request.url} (CoinGecko, paid ${c.info.record.amount_usd ?? c.info.record.quoted_usd ?? "?"} USDC${c.info.record.tx ? `, tx ${c.info.record.tx}` : ""})`, ...book.add(`coingecko.token_info.${idSym(c)}`, c.info.body ? parse(c.info.body) : c.info.json, from("CoinGecko", c.info)));

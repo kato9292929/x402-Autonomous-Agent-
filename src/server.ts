@@ -22,6 +22,9 @@ import { loadProbeRuns } from "./store/probe-store";
 import { buildPaidApis } from "./paid-apis";
 import { loadEventReviews, loadEventRuns, loadExitRuns, loadPerformanceRuns, loadPositions, loadSelectRuns, poolPriceUsd, summarizeEvents, walletHoldings } from "./store/event-store";
 import { buildPerformance } from "./store/performance";
+import { buildLog, dayPage, daysOf, indexPage, jsonFeed, rssFeed, type LogEntry } from "./store/decision-log";
+import * as morpho from "./trading/morpho";
+import * as tradingState from "./trading/state";
 import { buildLedger, buildTokenLedger } from "./store/event-ledger";
 import * as trading from "./trading/agent";
 import * as tradingSelect from "./trading/select";
@@ -190,6 +193,25 @@ const SITE_ASSETS = new Set([
   "/favicon-32.png",
   "/apple-touch-icon.png",
 ]);
+
+/** Morpho's runs and the position's value now (read on chain, kept a minute). */
+let morphoCache: { at: number; value: { runs: morpho.MorphoRun[]; assetsUsd: number | null } } | null = null;
+async function morphoNow(): Promise<{ runs: morpho.MorphoRun[]; assetsUsd: number | null }> {
+  if (morphoCache && Date.now() - morphoCache.at < 60_000) return morphoCache.value;
+  const runs = await tradingState.listRange<morpho.MorphoRun>(morpho.MORPHO_RUNS_KEY).catch(() => [] as morpho.MorphoRun[]);
+  const assetsUsd = runs.length ? await morpho.morphoAssetsUsd(tradingSettings()) : null;
+  morphoCache = { at: Date.now(), value: { runs, assetsUsd } };
+  return morphoCache.value;
+}
+
+/** The decision log's entries (rebuilt at most every 20 seconds). */
+let logCache: { at: number; value: LogEntry[] } | null = null;
+async function decisionLog(): Promise<LogEntry[]> {
+  if (logCache && Date.now() - logCache.at < 20_000) return logCache.value;
+  const [{ selects, exits }, runs] = await Promise.all([loadPerformanceRuns(), tradingState.listRange<morpho.MorphoRun>(morpho.MORPHO_RUNS_KEY).catch(() => [] as morpho.MorphoRun[])]);
+  logCache = { at: Date.now(), value: buildLog({ selects, exits, morpho: runs }) };
+  return logCache.value;
+}
 
 function sendJson(res: http.ServerResponse, status: number, data: unknown): void {
   const body = JSON.stringify(data);
@@ -676,6 +698,62 @@ export function startHttpServer(): void {
       return;
     }
 
+    // Morpho by hand (Bearer): { action: "deposit"|"withdraw", usd }. The same CLI simulation and checks;
+    // a deposit may not take the wallet below the reserve.
+    if (urlPath === "/api/trading/morpho" && req.method === "POST") {
+      if (!tradingAuthorized(req)) {
+        sendJson(res, 401, { ok: false, error: "unauthorized" });
+        return;
+      }
+      readRawBody(req)
+        .then(async (raw) => {
+          const b = (raw ? JSON.parse(raw) : {}) as Record<string, any>;
+          const action = b.action === "withdraw" ? "withdraw" : b.action === "deposit" ? "deposit" : null;
+          const amount = Number(b.usd);
+          if (!action || !(amount > 0)) return sendJson(res, 400, { ok: false, error: 'body: { action: "deposit"|"withdraw", usd: number }' });
+          const cfg = tradingSettings();
+          if (action === "deposit") {
+            const bal = await tradingChains.chainOps("base", cfg).usdcBalance();
+            if (bal === null || bal - amount < cfg.reserveUsdc - 1e-9) return sendJson(res, 409, { ok: false, error: `the wallet holds USDC ${bal?.toFixed(2) ?? "?"}: a $${amount} deposit would take it below the $${cfg.reserveUsdc} reserve` });
+          }
+          const run = await morpho.morphoMove(action, amount, { reason: "manual request" }, cfg);
+          logCache = null;
+          sendJson(res, 200, { ok: run.ok, run });
+        })
+        .catch((err: unknown) => {
+          if (!res.headersSent) sendJson(res, 500, { ok: false, error: String(err) });
+        });
+      return;
+    }
+
+    // The public decision log: one page per JST day, a JSON Feed and an RSS feed (store/decision-log.ts).
+    if ((urlPath === "/decisions" || urlPath === "/decisions/" || /^\/decisions\/(\d{4}-\d{2}-\d{2}|feed\.json|feed\.xml)$/.test(urlPath) || urlPath === "/api/decisions") && req.method === "GET") {
+      decisionLog()
+        .then((entries) => {
+          res.setHeader("Access-Control-Allow-Origin", "*");
+          res.setHeader("Cache-Control", "public, max-age=30");
+          const day = urlPath.match(/^\/decisions\/(\d{4}-\d{2}-\d{2})$/)?.[1];
+          if (urlPath === "/decisions/feed.json") {
+            res.writeHead(200, { "Content-Type": "application/feed+json; charset=utf-8" });
+            res.end(JSON.stringify(jsonFeed(entries)));
+          } else if (urlPath === "/decisions/feed.xml") {
+            res.writeHead(200, { "Content-Type": "application/rss+xml; charset=utf-8" });
+            res.end(rssFeed(entries));
+          } else if (urlPath === "/api/decisions") {
+            const q = new URL(req.url ?? "/", "http://x").searchParams.get("day");
+            sendJson(res, 200, { days: daysOf(entries), entries: q ? entries.filter((e) => e.day === q) : entries.slice(0, 100) });
+          } else {
+            res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+            res.end(day ? dayPage(day, entries, daysOf(entries)) : indexPage(entries));
+          }
+        })
+        .catch((err: unknown) => {
+          console.error("[SERVER] /decisions error:", err);
+          if (!res.headersSent) sendJson(res, 500, { error: "could not build the decision log" });
+        });
+      return;
+    }
+
     // V2: sell one position back to USDC now (Bearer). Body: { chain, token, dryRun } (dryRun picks the paper position).
     if (urlPath === "/api/trading/sell" && req.method === "POST") {
       if (!tradingAuthorized(req)) {
@@ -737,11 +815,11 @@ export function startHttpServer(): void {
 
     // The track record since the $50 / $100 caps went live (store/performance.ts): public facts only.
     if (urlPath === "/api/trading/performance" && req.method === "GET") {
-      Promise.all([loadPerformanceRuns(), loadPositions(), tradingSelect.ensurePerformanceSince()])
-        .then(([{ selects, exits }, positions, since]) => {
+      Promise.all([loadPerformanceRuns(), loadPositions(), tradingSelect.ensurePerformanceSince(), morphoNow()])
+        .then(([{ selects, exits }, positions, since, mo]) => {
           const cfg = tradingSettings();
           res.setHeader("Access-Control-Allow-Origin", "*");
-          sendJson(res, 200, buildPerformance({ selects, exits, positions, since, caps: { buyMaxUsd: cfg.buyMaxUsd, heldMaxUsd: cfg.heldMaxUsd, maxTokens: cfg.maxTokens } }));
+          sendJson(res, 200, buildPerformance({ selects, exits, positions, since, caps: { buyMaxUsd: cfg.buyMaxUsd, heldMaxUsd: cfg.heldMaxUsd, maxTokens: cfg.maxTokens }, morpho: mo.runs.length ? morpho.morphoTotals(mo.runs, mo.assetsUsd, since) : null }));
         })
         .catch((err: unknown) => {
           console.error("[SERVER] /api/trading/performance error:", err);

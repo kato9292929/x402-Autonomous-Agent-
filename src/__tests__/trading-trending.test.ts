@@ -1,6 +1,7 @@
 /** V2: trending pools → filters → sellability → Claude's pick → positions and exits, and the token ledger. */
 process.env.TRADING_NANSEN = "false";
-process.env.TRADING_TRENDING = "true"; // these tests cover the trending path (off by default since 2026-12-22)
+process.env.TRADING_TRENDING = "true"; // these tests cover the trending path
+process.env.TRADING_MAJORS = "false"; // the major tokens have their own tests (trading-majors.test.ts)
 process.env.TRADING_CITE_NONPRICE = "false"; // trending tokens have no EDINET402 filings and Nansen is off here
 import { test } from "node:test";
 import { claimFrom } from "./cite-helper";

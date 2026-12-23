@@ -22,14 +22,18 @@
  * be sold back, buys token info for the top few, and Claude picks 0 or 1 to
  * buy. Positions are reviewed every TRADING_EXIT_EVERY_MIN and sold in code.
  *   TRADING_SELECT             "false" stops the select cycle
- *   TRADING_TRENDING           "true" adds CoinGecko's trending tokens (off since 2026-12-22:
- *                              tokenized stocks only, and no data is bought while the US market is closed)
+ *   TRADING_TRENDING           "false" leaves CoinGecko's trending tokens out (on again since 2026-12-23;
+ *                              2026-12-22 to 23 it was off: tokenized stocks only). Only tokenized stocks
+ *                              wait for the US market: the rest are candidates around the clock
+ *   TRADING_MAJORS             "false" leaves the major tokens out (MAJOR_TOKENS below: ranked each cycle
+ *                              by CoinGecko's market cap, the top TRADING_MAJORS_TOP (3) go through the
+ *                              same filters and round trip as a trending token)
  *   TRADING_SELECT_EVERY_MIN   180     TRADING_EXIT_EVERY_MIN      5
  *   TRADING_MIN_RESERVE_USD    100000  pool liquidity (reserve_in_usd)
  *   TRADING_MIN_VOLUME_24H_USD 50000   TRADING_MIN_POOL_AGE_H      24
  *   TRADING_MAX_SUS_REPORTS    0       CoinGecko community "suspicious" reports
  *   TRADING_DROP_STABLECOINS   "false" keeps USD stablecoins (price $1 ± 3%, |24h| < 1%)
- *   TRADING_SELL_TEST_USD      5       TRADING_MAX_ROUND_TRIP_LOSS_PCT 3
+ *   TRADING_SELL_TEST_USD      5       TRADING_MAX_ROUND_TRIP_LOSS_PCT 1.5
  *   TRADING_TOKEN_INFO_TOP     3       candidates whose token info is bought
  *   TRADING_STOCK_TOKENS       the 10 base.org/stocks tokens (comma-separated
  *                              addresses; "none" leaves stocks out)
@@ -61,6 +65,11 @@
  *   TRADING_TRIGGER_TOKEN      Bearer token of POST /api/trading/trigger
  *   UNISWAP_API_KEY, ANTHROPIC_API_KEY
  *   CIRCLE_EVM_WALLET_ID / CIRCLE_EVM_WALLET_ADDRESS   the one wallet (x402 and swaps)
+ *
+ * Morpho (2026-12-23, Base only): USDC the agent is not using waits in one Morpho
+ * USDC vault, fixed in config/morpho.json (deposits and withdrawals only, never a borrow).
+ *   TRADING_MORPHO             "false" stops the deposits (withdrawals before a buy still run)
+ *   TRADING_MORPHO_MIN_USD     1   no deposit below this, nor below the gas it would cost
  */
 
 /** base.org/stocks, 2026-12-07 (+ ANTc, 2026-12-22). */
@@ -78,6 +87,29 @@ export const STOCK_TOKENS: Array<{ address: string; symbol: string }> = [
   // Seen as a candidate only through the trending list (2026-12-21); listed so it stays one with trending off.
   { address: "0xb20000000000000000000016e38fd364d271ba28", symbol: "ANTc" },
 ];
+/**
+ * Major tokens (2026-12-23): candidates next to the trending list, ranked every cycle by
+ * CoinGecko's market cap (one token_price call); the top few get token info and the same
+ * filters and round trip as a trending token. Addresses checked on GeckoTerminal 2026-12-23.
+ * Native SOL is left out (Solana's fee reserve is SOL), and so are stablecoins.
+ */
+export const MAJOR_TOKENS: Record<"base" | "solana", Array<{ address: string; symbol: string }>> = {
+  base: [
+    { address: "0x4200000000000000000000000000000000000006", symbol: "WETH" },
+    { address: "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf", symbol: "cbBTC" },
+    { address: "0xbaa5cc21fd487b8fcc2f632f3f4e8d37262a0842", symbol: "MORPHO" },
+    { address: "0x0b3e328455c4059eeb9e3f84b5543f74e24e7e1b", symbol: "VIRTUAL" },
+    { address: "0x940181a94a35a4569e4529a3cdfb74e38fd98631", symbol: "AERO" },
+  ],
+  solana: [
+    { address: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", symbol: "JUP" },
+    { address: "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R", symbol: "RAY" },
+    { address: "HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3", symbol: "PYTH" },
+    { address: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", symbol: "BONK" },
+    { address: "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm", symbol: "WIF" },
+    { address: "jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL", symbol: "JTO" },
+  ],
+};
 export type Env = Record<string, string | undefined>;
 
 export const CHAIN_ID = 8453;
@@ -112,8 +144,14 @@ export interface Settings {
   watch: boolean;
   /** V2: trending selection. */
   select: boolean;
-  /** Trending tokens as candidates (off: tokenized stocks only). */
+  /** Trending tokens as candidates (TRADING_TRENDING=false: left out). */
   trending: boolean;
+  /** Major tokens as candidates, and how many of them (by CoinGecko's market cap) a cycle checks. */
+  majors: boolean;
+  majorTop: number;
+  majorTokens: typeof MAJOR_TOKENS;
+  /** Idle USDC in Morpho (Base). */
+  morpho: { enabled: boolean; minUsd: number };
   /** A buy must cite a value that is not a price (Nansen or EDINET402); TRADING_CITE_NONPRICE=false drops it. */
   citeNonPrice: boolean;
   selectEveryMs: number;
@@ -187,7 +225,11 @@ export function settings(env: Env = process.env): Settings {
     baseRpc: env.BASE_RPC_URL || "https://base-rpc.publicnode.com",
     watch: env.TRADING_WATCH === "true",
     select: env.TRADING_SELECT !== "false",
-    trending: env.TRADING_TRENDING === "true",
+    trending: env.TRADING_TRENDING !== "false",
+    majors: env.TRADING_MAJORS !== "false",
+    majorTop: Math.floor(num(env.TRADING_MAJORS_TOP, 3, 0)),
+    majorTokens: MAJOR_TOKENS,
+    morpho: { enabled: env.TRADING_MORPHO !== "false", minUsd: num(env.TRADING_MORPHO_MIN_USD, 1, 0) },
     citeNonPrice: env.TRADING_CITE_NONPRICE !== "false",
     selectEveryMs: num(env.TRADING_SELECT_EVERY_MIN, 180, 5) * 60_000,
     exitEveryMs: num(env.TRADING_EXIT_EVERY_MIN, 5, 1) * 60_000,
@@ -198,7 +240,7 @@ export function settings(env: Env = process.env): Settings {
       dropStablecoins: env.TRADING_DROP_STABLECOINS !== "false",
       maxSusReports: num(env.TRADING_MAX_SUS_REPORTS, 0),
       sellTestUsd: num(env.TRADING_SELL_TEST_USD, 5, 0.5),
-      maxRoundTripLossPct: num(env.TRADING_MAX_ROUND_TRIP_LOSS_PCT, 3),
+      maxRoundTripLossPct: num(env.TRADING_MAX_ROUND_TRIP_LOSS_PCT, 1.5),
     },
     tokenInfoTop: Math.floor(num(env.TRADING_TOKEN_INFO_TOP, 3, 0)),
     stockTokens:

@@ -27,7 +27,8 @@ import type { ExitRunRecord, PositionRecord, SelectRunRecord } from "./event-sto
 export type TradeKind = "base_stock" | "xstock" | "trending";
 export type Chain = "base" | "solana";
 /** Where the candidate came from: the trending list, the tokenized stocks, the tracked traders (Nansen), Smart Money netflow (Nansen), a manual request. */
-export type TradeSource = "trending" | "stocks" | "tracked" | "netflow" | "manual";
+/** Where a trade came from: stocks = tokenized stocks on Base, xstocks = Backed's xStocks on Solana. */
+export type TradeSource = "trending" | "major" | "stocks" | "xstocks" | "tracked" | "netflow" | "manual";
 
 export interface Trade {
   id: string;
@@ -105,7 +106,10 @@ export interface Performance {
   started: boolean;
   generatedAt: string;
   caps: { buyMaxUsd: number; heldMaxUsd: number; maxTokens: number } | null;
-  totals: Tally & Costs & { netUsd: number; costPerDecisionUsd: number | null; pnlPerTradeUsd: number | null };
+  /** netUsd = realized + unrealized + Morpho's interest − data − Claude − gas (Morpho's gas included). */
+  totals: Tally & Costs & { netUsd: number; costPerDecisionUsd: number | null; pnlPerTradeUsd: number | null; morphoInterestUsd: number };
+  /** Idle Base USDC in Morpho: put in, taken out, the value now and the interest (value − what is still in). */
+  morpho: MorphoSummary | null;
   autonomous: Tally;
   manual: Tally;
   byChainKind: Array<{ chain: Chain; kind: TradeKind } & Tally>;
@@ -120,6 +124,18 @@ export interface Performance {
   trades: Trade[];
   /** Live trades before the start, summed apart (dry runs are not counted anywhere here). */
   earlier: { trades: number; realizedUsd: number; note: string };
+}
+
+export interface MorphoSummary {
+  vault: { address: string; name: string; curator?: string } | null;
+  depositedUsd: number;
+  withdrawnUsd: number;
+  assetsUsd: number | null;
+  interestUsd: number | null;
+  gasUsd: number;
+  apy: number | null;
+  apyAt: string | null;
+  moves: number;
 }
 
 const r6 = (n: number) => Math.round(n * 1e6) / 1e6;
@@ -166,6 +182,7 @@ export function buildPerformance(input: {
   since: string | null;
   caps?: Performance["caps"];
   now?: Date;
+  morpho?: MorphoSummary | null;
 }): Performance {
   const since = input.since;
   const inWindow = (at: string) => since !== null && at >= since;
@@ -204,7 +221,7 @@ export function buildPerformance(input: {
     const open = x ? null : openByRun.get(r.id) ?? p;
     const autonomous = !(r.plan?.forced || p.source === "manual" || (p as { forced?: boolean }).forced || r.manual);
     const kind: TradeKind = p.stock ? (chain === "solana" ? "xstock" : "base_stock") : "trending";
-    const source: TradeSource = !autonomous ? "manual" : p.source === "stocks" || p.stock ? "stocks" : p.source === "tracked" || p.source === "netflow" ? p.source : "trending";
+    const source: TradeSource = !autonomous ? "manual" : p.source === "stocks" || p.stock ? (chain === "solana" ? "xstocks" : "stocks") : p.source === "tracked" || p.source === "netflow" || p.source === "major" ? p.source : "trending";
     const value = open?.last?.valueUsd ?? null;
     const pnlUsd = x ? x.realizedUsd : value === null || value === undefined ? null : value - p.costUsd;
     trades.push({
@@ -292,7 +309,11 @@ export function buildPerformance(input: {
     addSellers(costs.dataBySellerUsd, c.dataBySellerUsd);
     round(c);
   }
-  const netUsd = totals.realizedUsd + totals.unrealizedUsd - costs.dataUsd - costs.claudeUsd - costs.gasUsd;
+  const mo = input.morpho ?? null;
+  const morphoInterestUsd = mo?.interestUsd ?? 0;
+  costs.gasUsd += mo?.gasUsd ?? 0;
+  costsByChain.base.gasUsd += mo?.gasUsd ?? 0;
+  const netUsd = totals.realizedUsd + totals.unrealizedUsd + morphoInterestUsd - costs.dataUsd - costs.claudeUsd - costs.gasUsd;
   const order: Record<string, number> = { "base|base_stock": 0, "base|trending": 1, "solana|xstock": 2, "solana|trending": 3 };
   return {
     since,
@@ -303,16 +324,18 @@ export function buildPerformance(input: {
       ...totals,
       ...costs,
       netUsd,
+      morphoInterestUsd,
       costPerDecisionUsd: costs.decisions ? (costs.dataUsd + costs.claudeUsd) / costs.decisions : null,
       pnlPerTradeUsd: totals.trades ? (totals.realizedUsd + totals.unrealizedUsd) / totals.trades : null,
     }),
     autonomous: round(autonomous),
     manual: round(manual),
     byChainKind: [...groups.values()].map(round).sort((a, b) => (order[`${a.chain}|${a.kind}`] ?? 9) - (order[`${b.chain}|${b.kind}`] ?? 9)),
-    bySource: (["trending", "stocks", "tracked", "netflow", "manual"] as TradeSource[]).filter((s) => sources.has(s)).map((s) => round(sources.get(s)!)),
+    bySource: (["stocks", "xstocks", "trending", "major", "tracked", "netflow", "manual"] as TradeSource[]).filter((s) => sources.has(s)).map((s) => round(sources.get(s)!)),
     byEvidence: { nansen: round(evidence.nansen), edinet: round(evidence.edinet) },
     declined: declined.slice(0, 50),
     citationFailures,
+    morpho: mo,
     costsByChain,
     trades,
     earlier: {

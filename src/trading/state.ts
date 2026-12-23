@@ -13,6 +13,7 @@ const mem = {
   kv: new Map<string, string>(),
   hash: new Map<string, Map<string, number>>(),
   zset: new Map<string, number>(),
+  lists: new Map<string, string[]>(),
 };
 
 const up = () => upstashConfigured();
@@ -99,13 +100,32 @@ export async function setUnusedStreak(key: string, streak: number): Promise<void
 
 /** Append to a list aa.x402jp.com reads (newest first, last 1000). */
 export async function publish(list: string, value: unknown, keep = 1000): Promise<void> {
-  if (!up()) return;
+  if (!up()) {
+    const l = mem.lists.get(list) ?? [];
+    l.unshift(JSON.stringify(value));
+    mem.lists.set(list, l.slice(0, keep));
+    return;
+  }
   try {
     await upstashCommand(["LPUSH", list, JSON.stringify(value)]);
     await upstashCommand(["LTRIM", list, 0, keep - 1]);
   } catch (err) {
     console.warn(`[TRADING] upstash ${list}: ${String(err)}`);
   }
+}
+
+/** Entries start..stop of a published list (newest first; stop −1 = all). */
+export async function listRange<T>(list: string, start = 0, stop = -1): Promise<T[]> {
+  const raw = up() ? ((await upstashCommand<string[] | null>(["LRANGE", list, start, stop])) ?? []) : (mem.lists.get(list) ?? []).slice(start, stop < 0 ? undefined : stop + 1);
+  const out: T[] = [];
+  for (const x of raw) {
+    try {
+      out.push(JSON.parse(x) as T);
+    } catch {
+      /* skip */
+    }
+  }
+  return out;
 }
 
 /** A review due at `dueMs` for a run. */
@@ -171,5 +191,6 @@ export function resetMemoryState(): void {
   mem.kv.clear();
   mem.hash.clear();
   mem.zset.clear();
+  mem.lists.clear();
   jsonHash.clear();
 }

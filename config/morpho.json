@@ -1,0 +1,34 @@
+{
+  "_about": "The one Morpho vault AA's idle Base USDC waits in (deposits and withdrawals only, never a borrow). Fixed here: the agent never moves to another vault on its own. Chosen 2026-12-23 from Morpho's vault list (MCP morpho_query_vaults, chain 8453, asset USDC, sorted by total assets); the figures below are what the list said then. The prepared transactions (@morpho-org/cli prepare-deposit / prepare-withdraw) are sent only to the addresses here.",
+  "chainId": 8453,
+  "vault": {
+    "address": "0xbeef0e0834849aCC03f0089F01f4F1Eeb06873C9",
+    "name": "Steakhouse Prime USDC",
+    "version": "2.0",
+    "curator": "Steakhouse Financial",
+    "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+  },
+  "selected": {
+    "at": "2026-12-23T18:40:00Z",
+    "from": "Morpho MCP morpho_query_vaults (chain_ids [8453], assets 8453:USDC, sort_by total_assets_usd)",
+    "tvlUsd": 297048639.68,
+    "liquidityUsd": 136755156.59,
+    "netApy": 0.04344949873796394,
+    "netApy7d": 0.04726699626849036,
+    "performanceFee": 0,
+    "managementFee": 0,
+    "warnings": [],
+    "why": "The largest Base USDC vault with no performance fee and no warnings: $297M deposited, $137M of it free to withdraw, curated by Steakhouse Financial (about $2.2B curated across Morpho). The larger Steakhouse High Yield USDC Edition takes a 25% performance fee (3.04% net); Gauntlet USDC Prime (V1, $263M) pays the same 4.35% but is a V1 vault.",
+    "alternatives": [
+      { "address": "0xbeeff2490FEffa212faC2f6553682C219E6a8845", "name": "Steakhouse High Yield USDC Edition", "version": "2.0", "curator": "Steakhouse Financial", "tvlUsd": 399678129.64, "netApy": 0.030423896761814395, "performanceFee": 0.25 },
+      { "address": "0xeE8F4eC5672F09119b96Ab6fB59C27E1b7e44b61", "name": "Gauntlet USDC Prime", "version": "1.0", "curator": "Gauntlet", "tvlUsd": 262659631.56, "netApy": 0.04345440820699944, "performanceFee": 0 },
+      { "address": "0x050cE30b927Da55177A4914EC73480238BAD56f0", "name": "Gauntlet USDC Prime", "version": "2.0", "curator": "Gauntlet", "tvlUsd": 241242236.86, "netApy": 0.043461881348815, "performanceFee": 0 }
+    ]
+  },
+  "contracts": {
+    "_about": "Morpho's Base contracts the prepared deposit goes through (as prepare-deposit returned them, 2026-12-23): USDC is approved to GeneralAdapter1, the deposit is a Bundler3 multicall. A prepared transaction to any other address is not sent.",
+    "bundler3": "0x6BFd8137e702540E7A42B74178A4a49Ba43920C4",
+    "generalAdapter1": "0xb98c948CFA24072e58935BC004a8A7b376AE746A"
+  },
+  "cli": "@morpho-org/cli 0.2.0 (prepare-deposit, prepare-withdraw). Its read commands (query-vaults, get-vault) answered empty / not found on 2026-12-23 (they read Morpho's retiring GraphQL API), so the vault list and APY come from Morpho's MCP (https://mcp.morpho.org/, morpho_query_vaults)."
+}

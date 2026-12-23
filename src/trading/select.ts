@@ -1,7 +1,9 @@
 /**
- * V2: Autonomous Trading picks what to trade from CoinGecko's trending pools
- * and tokenized US stocks, buys it with USDC and sells it back to USDC by fixed
- * rules. The same cycle runs on each chain in TRADING_CHAINS (Base, Solana);
+ * V2: Autonomous Trading picks what to trade from CoinGecko's trending pools,
+ * the major tokens (by CoinGecko's market cap), tokenized US stocks and Nansen's
+ * finds, buys it with USDC and sells it back to USDC by fixed rules. On Base the
+ * USDC it is not using waits in Morpho (morpho.ts): the buy's amount is withdrawn
+ * and confirmed before the swap, and what is idle goes back after each cycle. The same cycle runs on each chain in TRADING_CHAINS (Base, Solana);
  * what differs per chain is in chains.ts.
  *
  *   selectCycle()   every TRADING_SELECT_EVERY_MIN (180), per chain:
@@ -47,6 +49,7 @@ import type { EventRun } from "./agent";
 import { chainOps, type ChainId, type ChainOps, type Token2022Read } from "./chains";
 import type { ProbeClient } from "../probe/types";
 import * as state from "./state";
+import { morphoAfterSelect, morphoAssetsUsd, morphoConfig, withdrawForBuy, type MorphoPlan, type MorphoRun } from "./morpho";
 
 export const SELECT_RUNS_KEY = "select_runs";
 export const EXIT_RUNS_KEY = "exit_runs";
@@ -75,6 +78,13 @@ export function perfSelect(r: SelectRun): Partial<SelectRun> {
     swap: r.swap ? ({ side: r.swap.side, venue: r.swap.venue, usd: r.swap.usd, dryRun: r.swap.dryRun, circle: r.swap.circle ?? null, receipt: r.swap.receipt ?? null, error: r.swap.error } as SwapRecord) : null,
     gasUsd: r.gasUsd,
     position: r.position,
+    // For the public decision log (/decisions): who was considered, how far the cycle got, Morpho.
+    candidates: (r.candidates ?? []).map((c) => ({ token: c.token, symbol: c.symbol, rank: c.rank, info: "", source: c.source, venue: c.venue ?? null })),
+    funnel: r.funnel ?? funnelOf(r),
+    market: r.market,
+    morpho: r.morpho ?? null,
+    notes: (r.notes ?? []).slice(-4),
+    errors: (r.errors ?? []).slice(-3),
   };
 }
 
@@ -150,6 +160,8 @@ export interface SelectRun {
     added: Array<{ token: string; symbol: string | null; source: CandidateSource; result: string; stock?: boolean }>;
     notes: string[];
   } | null;
+  /** Major tokens this cycle: the list ranked by CoinGecko's market cap, and what became of each. */
+  majors?: { ranked: Array<{ rank: number; token: string; symbol: string; marketCapUsd: number | null; volume24hUsd: number | null }>; results: Array<{ token: string; symbol: string; result: string }> } | null;
   /** Tokenized stocks read this cycle. */
   stocks?: { seen: StockRead[]; passed: number; dropped: StockFilter["dropped"] } | null;
   /** The US market when the cycle ran (stocks are bought only while it is open). */
@@ -161,15 +173,53 @@ export interface SelectRun {
   /** Room under the caps when the cycle started (both chains' positions counted). */
   room?: { heldCostUsd: number; heldCount: number; heldMaxUsd: number; buyMaxUsd: number; maxTokens: number; maxBuyNowUsd: number | null } | null;
   wallets: { x402: string | null; swap: string | null };
-  reserve: { usdcAtStart: number | null; reserveUsdc: number; nativeAtStart?: number | null; reserveNative?: { symbol: string; amount: number } | null };
+  reserve: { usdcAtStart: number | null; reserveUsdc: number; nativeAtStart?: number | null; reserveNative?: { symbol: string; amount: number } | null; /** Base: USDC in Morpho when the cycle started (counts toward what can be bought). */ morphoAtStart?: number | null };
+  /** Base, live: Morpho this cycle — the withdrawal before the buy, and the deposit (or top-up) after the cycle. */
+  morpho?: { beforeBuy: { id: string; ok: boolean; amountUsd: number; txs: Array<string | null>; note: string } | null; after: { plan: MorphoPlan; run: { id: string; ok: boolean; action: string; amountUsd: number; txs: Array<string | null>; error: string | null } | null } | null } | null;
   /** Token-2022 facts of the token bought (Solana). */
   token2022?: Token2022Read | null;
   swap: SwapRecord | null;
   /** Gas or fees of the buy in USD (live: the chain's receipt; paper: the quote's estimate). */
   gasUsd: number | null;
   position: Position | null;
+  /** How far the cycle got and how many were left at each step (for the public decision log). */
+  funnel?: Funnel;
   notes: string[];
   errors: string[];
+}
+
+export interface Funnel {
+  /** "claude" when Claude was asked; otherwise the step it stopped at, in words. */
+  stage: string;
+  claude: boolean;
+  trending: number | null;
+  filtersPassed: number | null;
+  majorsRanked: number | null;
+  stocksSeen: number | null;
+  stocksPassed: number | null;
+  nansenAdded: number | null;
+  roundTrips: number;
+  roundTripsPassed: number;
+  candidates: number;
+}
+
+/** The funnel of a cycle, from what its record holds. */
+export function funnelOf(r: Pick<SelectRun, "trending" | "filters" | "majors" | "stocks" | "smartMoney" | "sellability" | "candidates" | "decision" | "notes">): Funnel {
+  const claude = !!r.decision?.llm;
+  const stop = [...(r.notes ?? [])].reverse().find((n) => !/^CoinGecko purchases|^Morpho:|^trending tokens off/.test(n)) ?? "";
+  return {
+    stage: claude ? "claude" : stop.slice(0, 240) || "stopped before Claude",
+    claude,
+    trending: r.trending ? r.trending.length : null,
+    filtersPassed: r.filters ? r.filters.passed : null,
+    majorsRanked: r.majors ? r.majors.ranked.length : null,
+    stocksSeen: r.stocks ? r.stocks.seen.length : null,
+    stocksPassed: r.stocks ? r.stocks.passed : null,
+    nansenAdded: r.smartMoney ? r.smartMoney.added.filter((a) => a.result === "candidate").length : null,
+    roundTrips: (r.sellability ?? []).length,
+    roundTripsPassed: (r.sellability ?? []).filter((s) => s.ok).length,
+    candidates: (r.candidates ?? []).length,
+  };
 }
 
 export interface ExitRun {
@@ -210,6 +260,10 @@ const outside = {
   chain: (id: ChainId, cfg: Settings): ChainOps => chainOps(id, cfg),
   /** EDINET402's unpaid answer (404 and empty signals are free). */
   edinetFree: (url: string) => edinetFree(url),
+  /** Morpho (Base, live only): the position, the deposit after a cycle, the withdrawal before a buy. */
+  morphoAssets: (cfg: Settings) => morphoAssetsUsd(cfg),
+  morphoAfterSelect: (o: Parameters<typeof morphoAfterSelect>[0]) => morphoAfterSelect(o),
+  withdrawForBuy: (usd: number, runId: string, symbol: string | null, cfg: Settings) => withdrawForBuy(usd, runId, symbol, cfg),
 };
 export function setSelectDepsForTest(d: Partial<typeof outside>): void {
   Object.assign(outside, d);
@@ -306,6 +360,21 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
   };
   const finish = async () => {
     r.research.bySellerUsd = bySeller(r.research.bought);
+    r.funnel = funnelOf(r);
+    // Base, live: what is idle goes to Morpho (or a shortfall comes back), after the cycle.
+    if (isBase && !dryRun) {
+      try {
+        const left = await state.getDay(day, chain.prefix);
+        const heldNow = (await positionsAll(false, chain.id)).reduce((a, p) => a + p.costUsd, 0);
+        const m = await outside.morphoAfterSelect({ runId: r.id, dataLeftUsd: Math.max(0, cfg.dataDailyUsd - left.data_usd), nextBuyUsd: Math.min(cfg.buyMaxUsd, Math.max(0, cfg.heldMaxUsd - heldNow)), cfg });
+        if (m) {
+          r.morpho = { beforeBuy: r.morpho?.beforeBuy ?? null, after: { plan: m.plan, run: m.run ? brief(m.run) : null } };
+          r.notes.push(`Morpho: ${m.run ? `${m.run.action} $${m.run.amountUsd.toFixed(2)} ${m.run.ok ? "confirmed" : `not done (${m.run.check.reason ?? m.run.error})`}` : `nothing moved — ${m.plan.reason}`}`);
+        }
+      } catch (e) {
+        r.errors.push(`Morpho after the select: ${err(e)}`);
+      }
+    }
     await state.setString(`trading:run:${r.id}`, JSON.stringify(r), KEEP_S);
     await state.publish(SELECT_RUNS_KEY, r);
     if (!r.dryRun) await state.publish(PERF_SELECTS_KEY, perfSelect(r), PERF_KEEP);
@@ -329,7 +398,11 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
   }
   r.reserve.usdcAtStart = w ? await chain.usdcBalance() : null;
   if (chain.reserveNative) r.reserve.nativeAtStart = w ? await chain.nativeBalance() : null;
+  // Base, live: USDC waiting in Morpho counts toward a buy (it is withdrawn first); the data is paid from the wallet.
+  const inMorpho = isBase && !dryRun && w ? await outside.morphoAssets(cfg).catch(() => null) : null;
+  if (isBase && !dryRun) r.reserve.morphoAtStart = inMorpho;
   const aboveReserve = r.reserve.usdcAtStart === null ? 0 : Math.max(0, r.reserve.usdcAtStart - chain.reserveUsdc);
+  const aboveReserveAll = aboveReserve + (inMorpho ?? 0);
   const today = await state.getDay(day, chain.prefix);
   const dailyLeft = Math.max(0, Math.min(cfg.dataDailyUsd - today.data_usd, aboveReserve));
   const budget = Math.min(cfg.dataPerSelectUsd, dailyLeft);
@@ -340,22 +413,22 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
     return finish();
   }
   // The most this cycle could buy: the per-buy cap, the room under the total, the USDC above the reserve after the data.
-  const maxBuyNow = floorCents(Math.min(buyMax, cfg.heldMaxUsd - heldCost, r.reserve.usdcAtStart === null ? buyMax : aboveReserve - budget));
+  const maxBuyNow = floorCents(Math.min(buyMax, cfg.heldMaxUsd - heldCost, r.reserve.usdcAtStart === null ? buyMax : aboveReserveAll - budget));
   r.room.maxBuyNowUsd = maxBuyNow;
   if (!opts.force && maxBuyNow < 0.5) {
-    r.notes.push(`at most $${Math.max(0, maxBuyNow).toFixed(2)} could be bought (per buy $${buyMax}, room $${(cfg.heldMaxUsd - heldCost).toFixed(2)}, USDC above the reserve $${aboveReserve.toFixed(2)}): no data bought`);
+    r.notes.push(`at most $${Math.max(0, maxBuyNow).toFixed(2)} could be bought (per buy $${buyMax}, room $${(cfg.heldMaxUsd - heldCost).toFixed(2)}, USDC above the reserve $${aboveReserveAll.toFixed(2)}${inMorpho ? `, $${inMorpho.toFixed(2)} of it in Morpho` : ""}): no data bought`);
     return finish();
   }
   if (chain.reserveNative && r.reserve.nativeAtStart != null && r.reserve.nativeAtStart < chain.reserveNative.amount - 1e-12) {
     r.notes.push(`${chain.reserveNative.symbol} ${r.reserve.nativeAtStart.toFixed(6)} is below the ${chain.reserveNative.amount} ${chain.reserveNative.symbol} kept for fees: nothing could be bought, no data bought`);
     return finish();
   }
-  // Tokenized stocks only (trending off): new buys wait for the US market, so while it is closed
-  // nothing is bought for new candidates; open positions are still reviewed every 5 minutes.
+  // Only tokenized stocks wait for the US market. With trending and major tokens both off, nothing
+  // else is a candidate, so while it is closed no data is bought; open positions are still reviewed every 5 minutes.
   const market = outside.market(at.getTime());
   r.market = market;
-  if (!cfg.trending && !market.open && !opts.force) {
-    r.notes.push(`US market closed (${market.reason}): tokenized stocks only, so no data bought this cycle`);
+  if (!cfg.trending && !cfg.majors && !market.open && !opts.force) {
+    r.notes.push(`US market closed (${market.reason}): tokenized stocks only (trending and major tokens off), so no data bought this cycle`);
     return finish();
   }
   const client = outside.x402Client(budget, chain);
@@ -398,7 +471,7 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
   const cands: Candidate[] = [];
 
   // 1–4a. Trending (TRADING_TRENDING; off since 2026-12-22): list → code filters → sellability (top N) → token info.
-  if (!cfg.trending) r.notes.push("trending tokens off (TRADING_TRENDING): tokenized stocks only");
+  if (!cfg.trending) r.notes.push("trending tokens off (TRADING_TRENDING)");
   else {
   const tr = await buy([{ key: "trending", target: trendingTarget(base, chain.network) }]);
   const trending = tr.bought[0];
@@ -430,11 +503,18 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
           const b = info.bought.find((x) => x.key === dataKey.info({ pool: c.pool } as Candidate)) ?? null;
           const state_ = b ? b.record.verdict : info.skipped.find((s) => s.key === dataKey.info({ pool: c.pool } as Candidate))?.reason ?? "not bought";
           r.candidates.push({ token: c.pool.base.address, symbol: c.pool.base.symbol, rank: c.pool.rank, info: state_, source: "trending", venue: c.sell.venue });
-          if (b && usable(b)) cands.push({ pool: c.pool, sell: c.sell, info: b, source: "trending" });
+          if (b && usable(b)) cands.push({ pool: c.pool, sell: c.sell, info: b, source: "trending", listed: trending });
         }
       }
     }
   }
+  }
+
+  // 4a''. Major tokens (TRADING_MAJORS): ranked by CoinGecko's market cap; the top few get token info,
+  //       the same filters (liquidity, volume, pool age, stablecoins, reports) and the round trip.
+  if (cfg.majors && cfg.majorTop > 0 && cfg.majorTokens[chain.id]?.length) {
+    if (!w) r.notes.push("wallet not configured: major tokens not checked");
+    else await majorCandidates({ chain, r, at, buy, cg: base, cands, heldSet, blockedNow, maxBuyNow, market, cfg });
   }
 
   // 4a'. Nansen (a trusted seller): the tracked traders' buys and Smart Money netflow add
@@ -511,10 +591,12 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
   }
 
   // 4d. Nansen per candidate (who-bought-sold, flow-intelligence); a token Nansen does not cover is decided without it.
-  //     With trending off, only tokenized stocks that passed the round trip get it.
+  //     Tokens that are not stocks come first: a buy must cite a value that is not a price, and
+  //     for them Nansen is the only such value (a stock has EDINET402's filings).
   if (nansenOn && !opts.force) {
     const net = nansenChain(chain.id);
-    for (const c of cands.filter((x) => cfg.trending || x.source === "stocks" || chain.isStock(x.pool.base)).slice(0, sm.perCandidate.max)) {
+    const isStockCand = (x: Candidate) => x.source === "stocks" || chain.isStock(x.pool.base);
+    for (const c of [...cands.filter((x) => !isStockCand(x)), ...cands.filter(isStockCand)].slice(0, sm.perCandidate.max)) {
       const t = c.pool.base.address;
       const got: Array<{ key: string; bought: Bought }> = [];
       for (const [kind, body] of [
@@ -549,7 +631,7 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
   }
 
   // 5. Claude picks 0 or 1 (or the request forces one).
-  const usdcAvail = r.reserve.usdcAtStart === null ? null : Math.max(0, r.reserve.usdcAtStart - chain.reserveUsdc - spent.usd);
+  const usdcAvail = r.reserve.usdcAtStart === null ? null : Math.max(0, r.reserve.usdcAtStart + (inMorpho ?? 0) - chain.reserveUsdc - spent.usd);
   let d: PickDecision;
   if (opts.force) {
     const c = cands.find((x) => x.pool.base.address === chain.norm(opts.force!.token));
@@ -591,7 +673,9 @@ async function buyStep(
   // 6. Caps. Over a cap → recorded and not sent (never cut down).
   const heldNow = await positionsAll(dryRun, chain.id);
   const heldCost = heldNow.reduce((a, p) => a + p.costUsd, 0);
-  const usdcNow = await chain.usdcBalance();
+  const usdcWallet = await chain.usdcBalance();
+  const morphoNow = isBase && !dryRun ? await outside.morphoAssets(cfg).catch(() => null) : null;
+  const usdcNow = usdcWallet === null ? null : usdcWallet + (morphoNow ?? 0);
   const nativeNow = chain.reserveNative ? await chain.nativeBalance() : null;
   const usd = d.sizeUsd;
   let refused =
@@ -629,6 +713,24 @@ async function buyStep(
   if (refused) {
     r.notes.push(`buy not sent: $${usd.toFixed(2)} of ${d.symbol} is ${refused}`);
     return finish();
+  }
+
+  // 6b. Base, live: the buy's amount comes out of Morpho first, and the swap waits for that withdrawal to be confirmed.
+  if (isBase && !dryRun && morphoNow && morphoNow >= 0.01) {
+    const wd = await outside.withdrawForBuy(usd, r.id, d.symbol, cfg);
+    r.morpho = { beforeBuy: wd.run ? { id: wd.run.id, ok: wd.ok, amountUsd: wd.run.amountUsd, txs: wd.run.txs.map((t) => t.hash), note: wd.note } : null, after: null };
+    if (!wd.ok) {
+      r.plan.refused = wd.note;
+      r.notes.push(`buy not sent: ${wd.note}`);
+      return finish();
+    }
+    const usdcAfter = await chain.usdcBalance();
+    if (usdcAfter !== null && usdcAfter - usd < chain.reserveUsdc - 1e-9) {
+      r.plan.refused = `after the withdrawal the wallet holds USDC ${usdcAfter.toFixed(2)}: the buy would take it below the $${chain.reserveUsdc} reserve`;
+      r.notes.push(`buy not sent: ${r.plan.refused}`);
+      return finish();
+    }
+    r.notes.push(wd.note);
   }
 
   // 7. USDC → token, on the venue whose round trip at this amount passed.
@@ -684,6 +786,9 @@ async function buyStep(
   return finish();
 }
 
+/** A Morpho run as the select record keeps it. */
+const brief = (m: MorphoRun) => ({ id: m.id, ok: m.ok, action: m.action, amountUsd: m.amountUsd, txs: m.txs.map((t) => t.hash), error: m.check.reason ?? m.error });
+
 /** Data paid per seller (CoinGecko, Nansen, …) in a cycle. */
 export function bySeller(bought: SelectRun["research"]["bought"]): Record<string, number> {
   const out: Record<string, number> = {};
@@ -693,6 +798,77 @@ export function bySeller(bought: SelectRun["research"]["bought"]): Record<string
     out[name] = r6((out[name] ?? 0) + (b.amountUsd ?? b.quotedUsd ?? 0));
   }
   return out;
+}
+
+/**
+ * The major tokens of the chain (MAJOR_TOKENS): one CoinGecko token_price call
+ * for all of them, ranked by its market cap; the top TRADING_MAJORS_TOP get
+ * token info → their most liquid pool → the same filters as a trending pool →
+ * the round trip at the amount that could be bought.
+ */
+async function majorCandidates(o: {
+  chain: ChainOps;
+  r: SelectRun;
+  at: Date;
+  buy: (list: Array<{ key: string; target: Target }>) => Promise<ResearchResult>;
+  cg: Target;
+  cands: Candidate[];
+  heldSet: Set<string>;
+  blockedNow: Set<string>;
+  maxBuyNow: number;
+  market: MarketState;
+  cfg: Settings;
+}): Promise<void> {
+  const { chain, r, cfg } = o;
+  const taken = new Set(o.cands.map((c) => c.pool.base.address));
+  const list = cfg.majorTokens[chain.id].map((t) => ({ address: chain.norm(t.address), symbol: t.symbol }));
+  const m: NonNullable<SelectRun["majors"]> = { ranked: [], results: [] };
+  r.majors = m;
+  const res = await o.buy([{ key: "major_prices", target: stocksTarget(o.cg, list.map((t) => t.address), chain.network) }]);
+  const prices = res.bought[0];
+  if (!prices || !usable(prices)) {
+    r.notes.push(`major token prices not usable: ${prices ? prices.record.verdict : res.skipped[0]?.reason ?? "not bought"}`);
+    return;
+  }
+  const reads = parseStocks(prices.json, list, chain.network).sort((a, b) => (b.marketCapUsd ?? -1) - (a.marketCapUsd ?? -1));
+  m.ranked = reads.map((s, i) => ({ rank: i + 1, token: s.address, symbol: s.symbol, marketCapUsd: s.marketCapUsd, volume24hUsd: s.volume24hUsd }));
+  const fresh = reads.filter((s) => {
+    const why = taken.has(s.address) ? "already a candidate" : o.heldSet.has(s.address) ? "already held" : o.blockedNow.has(s.address) ? "blocked after a failed check" : null;
+    if (why) m.results.push({ token: s.address, symbol: s.symbol, result: why });
+    return !why;
+  });
+  await chain.prepare?.();
+  for (const s of fresh.slice(0, cfg.majorTop)) {
+    const rank = reads.indexOf(s) + 1;
+    const note = (result: string) => m.results.push({ token: s.address, symbol: s.symbol, result });
+    const key = `token_info:${s.symbol}`;
+    const ti = await o.buy([{ key, target: tokenInfoTarget(o.cg, s.address, chain.network) }]);
+    const b = ti.bought[0];
+    if (!b || !usable(b)) {
+      note(`token info not usable: ${b ? b.record.verdict : ti.skipped[0]?.reason ?? "not bought"}`);
+      continue;
+    }
+    const pool = poolFromTokenInfo(b.json, s.address, chain.network, o.at);
+    if (!pool) {
+      note("no pool where it is the base token");
+      continue;
+    }
+    const f = filterPools([pool], cfg.filters, { held: o.heldSet, blocked: o.blockedNow, marketOpen: o.market.open, isStock: (t) => chain.isStock(t), stocksAllowed: chain.stocksAllowed, network: chain.network, quotes: chain.quotes, communityOptional: true, allowQuoteAsToken: true });
+    if (!f.passed.length) {
+      note(`filtered out: ${f.dropped[0]?.detail.join("; ") ?? "?"}`);
+      continue;
+    }
+    const sell = await chain.sellability(pool.base, o.maxBuyNow);
+    r.sellability.push(sell);
+    if (!sell.ok) {
+      note(`round trip: ${sell.reason.slice(0, 120)}`);
+      continue;
+    }
+    note("candidate");
+    r.candidates.push({ token: s.address, symbol: pool.base.symbol ?? s.symbol, rank: 0, info: b.record.verdict, source: "major", venue: sell.venue });
+    o.cands.push({ pool, sell, info: b, source: "major", listed: prices, majorRank: rank });
+  }
+  for (const s of fresh.slice(cfg.majorTop)) m.results.push({ token: s.address, symbol: s.symbol, result: `below the top ${cfg.majorTop} by market cap` });
 }
 
 const trackedKey = (c: ChainOps) => `${c.prefix}:nansen:tracked`;
@@ -1126,6 +1302,8 @@ export async function selectStatus() {
     lastSelectAt: base?.lastSelectAt ?? null,
     filters: cfg.filters,
     tokenInfoTop: cfg.tokenInfoTop,
+    candidatesFrom: { trending: cfg.trending, majors: cfg.majors ? { top: cfg.majorTop, tokens: cfg.majorTokens } : false, stocks: true, nansen: smartMoneyConfig().enabled },
+    morpho: { deposits: cfg.morpho.enabled, minUsd: cfg.morpho.minUsd, vault: morphoConfig()?.vault ?? null, inVaultUsd: base ? await outside.morphoAssets(cfg).catch(() => null) : null },
     stocks: cfg.stockTokens,
     venues: ["uniswap", "kyber"],
     solana: { dryRun: cfg.solana.dryRun, maxRoundTripLossPct: cfg.solana.maxRoundTripLossPct, slippagePct: cfg.solana.slippagePct, xstocks: cfg.solana.stocks, xstocksTop: cfg.solana.stockTop, jupiterKey: !!env().JUPITER_API_KEY },
