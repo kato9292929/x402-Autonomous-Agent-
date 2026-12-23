@@ -1,6 +1,7 @@
 /** Tokenized stocks only (2026-12-22): no trending tokens, no data while the US market is closed, EDINET402's SEC filings for each stock candidate. */
 process.env.TRADING_NANSEN = "false";
-delete process.env.TRADING_TRENDING;
+process.env.TRADING_TRENDING = "false"; // these tests cover the stocks-only setting (2026-12-22 to 23)
+process.env.TRADING_MAJORS = "false";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { settings } from "../trading/config";
@@ -19,9 +20,12 @@ const AAPL = "0xb200000000000000000000c2e324d24d7eecd1fb";
 const MSFT = "0xb200000000000000000000ab99cfa739e253872b";
 const USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 
-test("trending tokens are off unless TRADING_TRENDING=true", () => {
-  assert.equal(settings({}).trending, false);
-  assert.equal(settings({ TRADING_TRENDING: "true" }).trending, true);
+test("trending and major tokens are on unless switched off (since 2026-12-23)", () => {
+  assert.equal(settings({}).trending, true);
+  assert.equal(settings({}).majors, true);
+  assert.equal(settings({ TRADING_TRENDING: "false" }).trending, false);
+  assert.equal(settings({ TRADING_MAJORS: "false" }).majors, false);
+  assert.equal(settings({}).filters.maxRoundTripLossPct, 1.5);
 });
 
 test("EDINET402 tickers: Base's Coinbase tokens drop the trailing c, xStocks keep their symbol", () => {
@@ -148,7 +152,7 @@ test("US market closed: no data is bought for new candidates (tokenized stocks o
   const t = setup({ open: false, edinet: {} });
   try {
     const r = (await selectCycle({ chain: "base" }))!;
-    assert.match(r.notes.at(-1)!, /US market closed \(weekend\): tokenized stocks only, so no data bought this cycle/);
+    assert.match(r.notes.at(-1)!, /US market closed \(weekend\): tokenized stocks only \(trending and major tokens off\), so no data bought this cycle/);
     assert.equal(t.bought.length, 0);
     assert.equal(t.clients.length, 0, "no paying client is even made");
     assert.equal(t.free.length, 0);
@@ -169,7 +173,7 @@ test("market open, trending off: no trending list; the stocks, EDINET402 per sto
   try {
     const r = (await selectCycle({ chain: "base" }))!;
     assert.ok(!t.bought.some((b) => b.key === "trending"), "no trending_pools");
-    assert.ok(r.notes.includes("trending tokens off (TRADING_TRENDING): tokenized stocks only"));
+    assert.ok(r.notes.includes("trending tokens off (TRADING_TRENDING)"));
     assert.deepEqual(r.candidates.map((c) => [c.symbol, c.source]), [["AAPLc", "stocks"], ["MSFTc", "stocks"]]);
     // EDINET402: AAPL bought from the Solana wallet; MSFT's 404 is free and given as "no filings".
     const sec = t.bought.filter((b) => b.key.startsWith("edinet_sec:"));

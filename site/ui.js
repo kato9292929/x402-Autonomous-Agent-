@@ -942,7 +942,7 @@ loadTrading();
    From the moment the $50 / $100 caps went live; earlier live trades and dry
    runs are not mixed in. Autonomous (Claude's pick) and manual apart. */
 const KIND_LABEL = { base_stock: () => L('株式トークン', 'Tokenized stocks'), xstock: () => 'xStocks', trending: () => L('トレンド銘柄', 'Trending tokens') };
-const SOURCE_LABEL = { trending: () => L('トレンド', 'Trending'), stocks: () => L('株式トークン', 'Tokenized stocks'), tracked: () => L('追跡トレーダー', 'Tracked traders'), netflow: () => L('Smart Money 流入', 'Smart Money inflow'), manual: () => L('手動指定', 'Manual') };
+const SOURCE_LABEL = { trending: () => L('トレンド', 'Trending'), major: () => L('主要銘柄', 'Major tokens'), stocks: () => L('株式トークン', 'Tokenized stocks'), xstocks: () => 'xStocks', tracked: () => L('追跡トレーダー', 'Tracked traders'), netflow: () => L('Smart Money 流入', 'Smart Money inflow'), manual: () => L('手動指定', 'Manual') };
 const REASON_LABEL = { take_profit: () => L('利確', 'take profit'), stop_loss: () => L('損切り', 'stop loss'), expiry: () => L('期限', 'expiry'), manual: () => L('手動', 'manual'), transfer_fee: () => L('送金手数料', 'transfer fee'), paused: () => L('一時停止', 'paused') };
 const sgn = (v, d = 2) => (v == null ? '—' : (v > 0 ? '+' : v < 0 ? '−' : '') + '$' + Math.abs(v).toFixed(d));
 const tone = (v) => (v == null || v === 0 ? '' : v > 0 ? ' perf--up' : ' perf--down');
@@ -985,6 +985,7 @@ async function loadPerf() {
       stat(sgn(t.netUsd), L('差し引き', 'Net'), tone(t.netUsd)),
       stat(sgn(t.realizedUsd), L('実現損益', 'Realized'), tone(t.realizedUsd)),
       stat(sgn(t.unrealizedUsd), L('含み損益', 'Unrealized'), tone(t.unrealizedUsd)),
+      ...(p.morpho ? [stat(sgn(t.morphoInterestUsd, 4), L('Morpho の利息', 'Morpho interest'), tone(t.morphoInterestUsd))] : []),
       stat('$' + t.dataUsd.toFixed(3), L('データ代', 'Data') + (sellerSplit(t.dataBySellerUsd) ? ` (${sellerSplit(t.dataBySellerUsd)})` : '')),
       stat('$' + t.claudeUsd.toFixed(3), L('Claude 代', 'Claude')),
       stat('$' + t.gasUsd.toFixed(3), L('ガス代', 'Gas')),
@@ -1015,6 +1016,13 @@ async function loadPerf() {
     const list = p.trades.length
       ? `<div class="perf__scroll"><table class="perf__table perf__trades"><thead><tr><th>${L('日時', 'When')}</th><th>${L('チェーン', 'Chain')}</th><th>${L('銘柄', 'Token')}</th><th class="num">${L('買い', 'Buy')}</th><th class="num">${L('売り', 'Sell')}</th><th class="num">${L('損益', 'P&L')}</th><th>${L('売った理由', 'Exit')}</th><th>tx</th><th>${L('Claude の判断理由', "Claude's reason")}</th></tr></thead><tbody>${trades}</tbody></table></div>`
       : '';
+    const mo = p.morpho;
+    const morphoLine = mo
+      ? `<p class="perf__line">${esc(L(
+          `待機中の USDC（Base）：Morpho の ${mo.vault ? mo.vault.name : 'vault'} に預け入れ $${mo.depositedUsd.toFixed(2)}・引き出し $${mo.withdrawnUsd.toFixed(2)}・いまの残高 ${mo.assetsUsd == null ? '—' : '$' + mo.assetsUsd.toFixed(2)}・利息 ${mo.interestUsd == null ? '—' : sgn(mo.interestUsd, 4)}${mo.apy == null ? '' : `・APY ${(mo.apy * 100).toFixed(2)}%`}`,
+          `Idle USDC (Base) in Morpho's ${mo.vault ? mo.vault.name : 'vault'}: deposited $${mo.depositedUsd.toFixed(2)}, withdrawn $${mo.withdrawnUsd.toFixed(2)}, now ${mo.assetsUsd == null ? '—' : '$' + mo.assetsUsd.toFixed(2)}, interest ${mo.interestUsd == null ? '—' : sgn(mo.interestUsd, 4)}${mo.apy == null ? '' : `, APY ${(mo.apy * 100).toFixed(2)}%`}`
+        ))}</p>`
+      : '';
     const cf = p.citationFailures || { decisions: 0, firstAttempt: 0, secondAttempt: 0, byKind: {} };
     const KIND = { uncited_number: L('引用のない数字', 'uncited number'), unknown_id: L('存在しない ID', 'unknown id'), value_mismatch: L('値の食い違い', 'value mismatch'), no_citation: L('引用なし', 'no citation'), no_non_price_citation: L('価格以外の引用なし', 'no non-price citation') };
     const cfLine = `${esc(L(`引用の照合：照合した判断 ${cf.decisions} 回のうち、1 回目で外れた ${cf.firstAttempt} 回、出し直しでも外れて見送った ${cf.secondAttempt} 回`, `Citation check: of ${cf.decisions} decisions checked, ${cf.firstAttempt} failed the first time and ${cf.secondAttempt} again after the retry (not bought)`))}${Object.keys(cf.byKind).length ? ` (${Object.entries(cf.byKind).map(([k, n]) => `${esc(KIND[k] || k)} ${n}`).join(' · ')})` : ''}`;
@@ -1031,9 +1039,10 @@ async function loadPerf() {
       ${bySource}
       ${list}
       ${declined}
+      ${morphoLine}
       <p class="settle__note">${esc(L(
-        `差し引き = 実現損益 + 含み損益（保有中の銘柄を売るときの見積りで評価、5 分ごとに更新）− データ代 − Claude 代 − ガス代。起点より前の本番の売買（${p.earlier.trades} 件、実現 ${sgn(p.earlier.realizedUsd, 4)}）と dry-run は含めません。`,
-        `Net = realized + unrealized (each open position valued at its sell quote, refreshed every 5 minutes) − data − Claude − gas. Live trades before the start (${p.earlier.trades}, realized ${sgn(p.earlier.realizedUsd, 4)}) and dry runs are not included.`))} ${esc(L('JSON:', 'JSON:'))} <a class="settle__tx" href="/api/trading/performance" target="_blank" rel="noopener">/api/trading/performance</a></p>`;
+        `差し引き = 実現損益 + 含み損益（保有中の銘柄を売るときの見積りで評価、5 分ごとに更新）+ Morpho の利息 − データ代 − Claude 代 − ガス代（Morpho の分を含む）。起点より前の本番の売買（${p.earlier.trades} 件、実現 ${sgn(p.earlier.realizedUsd, 4)}）と dry-run は含めません。`,
+        `Net = realized + unrealized (each open position valued at its sell quote, refreshed every 5 minutes) + Morpho interest − data − Claude − gas (Morpho's included). Live trades before the start (${p.earlier.trades}, realized ${sgn(p.earlier.realizedUsd, 4)}) and dry runs are not included.`))} ${esc(L('JSON:', 'JSON:'))} <a class="settle__tx" href="/api/trading/performance" target="_blank" rel="noopener">/api/trading/performance</a> · ${esc(L('判断の記録（判断ごとに公開）:', 'Every decision as it happens:'))} <a class="settle__tx" href="/decisions" target="_blank" rel="noopener">/decisions</a> (<a class="settle__tx" href="/decisions/feed.json" target="_blank" rel="noopener">JSON Feed</a> · <a class="settle__tx" href="/decisions/feed.xml" target="_blank" rel="noopener">RSS</a>)</p>`;
   } catch (e) {
     body.innerHTML = `<p class="empty">${esc(L(`読み込めなかった (${e})`, `Could not load (${e})`))}</p>`;
   }

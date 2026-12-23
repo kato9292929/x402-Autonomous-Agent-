@@ -259,6 +259,8 @@ export function filterPools(
     quotes?: Set<string>;
     /** Pools read from token info (Nansen's tokens): no community data is offered there, so none is not a failure. */
     communityOptional?: boolean;
+    /** A major token may itself be a quote token other than USDC (WETH on Base): its pool still needs an accepted quote. */
+    allowQuoteAsToken?: boolean;
   } = {}
 ): FilterResult {
   const network = o.network ?? "base";
@@ -278,7 +280,7 @@ export function filterPools(
     const t = p.base.address;
     if (p.network !== network) fail("network", `network ${p.network ?? "?"}`);
     if (!quotes.has(p.quote.address)) fail("quote_token", `quote ${p.quote.symbol ?? p.quote.address}`);
-    if (quotes.has(t)) fail("token_is_usdc_or_weth", `token ${p.base.symbol ?? t}`);
+    if (quotes.has(t) && !(o.allowQuoteAsToken && t === WETH.toLowerCase() && p.quote.address !== t)) fail("token_is_usdc_or_weth", `token ${p.base.symbol ?? t}`);
     if (!(p.reserveUsd !== null && p.reserveUsd >= f.minReserveUsd)) fail("liquidity", `liquidity $${Math.round(p.reserveUsd ?? 0)} < $${f.minReserveUsd}`);
     if (!(p.volume24hUsd !== null && p.volume24hUsd >= f.minVolume24hUsd)) fail("volume_24h", `24h volume $${Math.round(p.volume24hUsd ?? 0)} < $${f.minVolume24hUsd}`);
     // A USD stablecoin cannot meet the exit rules; Claude would only be paid to say so.
