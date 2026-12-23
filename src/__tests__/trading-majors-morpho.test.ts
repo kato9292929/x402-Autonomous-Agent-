@@ -248,6 +248,7 @@ test("Morpho: what is deposited after a select — the wallet keeps the reserve,
   assert.equal(morphoPlan(b, false).action, "none", "TRADING_MORPHO=false");
   const short = morphoPlan({ ...b, usdc: 40, morphoUsd: 30 }, true);
   assert.deepEqual([short.action, short.amountUsd], ["withdraw", 20.45], "the wallet is short of what it keeps: taken back");
+  assert.equal(morphoPlan({ ...b, usdc: 40, morphoUsd: 0.01 }, true).action, "none", "a cent left in Morpho is not worth a transaction");
 });
 
 test("a live Base buy waits for the Morpho withdrawal: not confirmed → not bought; confirmed → withdrawn, then bought", async () => {

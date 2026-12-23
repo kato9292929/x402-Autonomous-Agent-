@@ -436,12 +436,12 @@ export interface MorphoPlan {
 export function morphoPlan(b: MorphoPlan["basis"], enabled: boolean): MorphoPlan {
   const keep = b.reserveUsdc + b.dataLeftUsd + b.nextBuyUsd;
   const spare = Math.floor((b.usdc - keep) * 100 + 1e-6) / 100;
-  if (spare < 0 && b.morphoUsd && b.morphoUsd >= 0.01 && -spare >= 1) {
+  const floor = Math.max(b.minUsd, b.gasUsd);
+  if (spare < 0 && b.morphoUsd && -spare >= 1 && Math.min(-spare, b.morphoUsd) >= floor) {
     const amt = Math.min(Math.ceil(-spare * 100) / 100, Math.floor(b.morphoUsd * 100) / 100);
     return { action: "withdraw", amountUsd: amt, basis: b, reason: `the wallet is $${(-spare).toFixed(2)} short of the $${keep.toFixed(2)} it keeps (reserve, data left today, next buy)` };
   }
   if (!enabled) return { action: "none", amountUsd: 0, basis: b, reason: "deposits off (TRADING_MORPHO=false)" };
-  const floor = Math.max(b.minUsd, b.gasUsd);
   if (spare < floor) return { action: "none", amountUsd: Math.max(0, spare), basis: b, reason: `$${Math.max(0, spare).toFixed(2)} to spare after the $${keep.toFixed(2)} kept: below $${floor.toFixed(2)} (the minimum, or the gas a deposit costs)` };
   return { action: "deposit", amountUsd: spare, basis: b, reason: `idle USDC: $${b.usdc.toFixed(2)} − reserve $${b.reserveUsdc} − data left today $${b.dataLeftUsd.toFixed(2)} − next buy $${b.nextBuyUsd.toFixed(2)}` };
 }
@@ -467,7 +467,7 @@ export async function morphoAfterSelect(o: { runId: string; dataLeftUsd: number;
 export async function withdrawForBuy(usd: number, runId: string, symbol: string | null, cfg: Settings = settings()): Promise<{ ok: boolean; run: MorphoRun | null; note: string }> {
   const held = await morphoAssetsUsd(cfg);
   if (held === null) return { ok: true, run: null, note: "Morpho not configured or not readable: bought from the wallet" };
-  if (held < 0.01) return { ok: true, run: null, note: "nothing in Morpho: bought from the wallet" };
+  if (held < Math.max(1, cfg.morpho.minUsd)) return { ok: true, run: null, note: held >= 0.01 ? `$${held.toFixed(2)} in Morpho, below $${Math.max(1, cfg.morpho.minUsd)}: left there, bought from the wallet` : "nothing in Morpho: bought from the wallet" };
   const amt = Math.min(Math.ceil(usd * 100 - 1e-6) / 100, Math.floor(held * 100) / 100);
   const run = await morphoMove("withdraw", amt, { reason: `before the buy of $${usd.toFixed(2)} of ${symbol ?? "the token"}`, runId }, cfg);
   return run.ok ? { ok: true, run, note: `$${amt.toFixed(2)} withdrawn from Morpho, confirmed` } : { ok: false, run, note: `withdrawal from Morpho not confirmed (${run.check.reason ?? run.error})` };
