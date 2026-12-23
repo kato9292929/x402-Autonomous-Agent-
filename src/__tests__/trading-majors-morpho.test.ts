@@ -340,3 +340,30 @@ test("decision log: each live cycle with its candidates and sources, the claims 
   assert.match(rss, /^<\?xml version="1\.0" encoding="UTF-8"\?><rss version="2\.0">/);
   assert.equal((rss.match(/<item>/g) ?? []).length, 3);
 });
+
+test("Claude out of credit: the cycle records it, and the next cycles buy no data until a tiny call answers again", async () => {
+  const calls: string[] = [];
+  const { bought } = setup({ calls, open: true, claude: () => ({}) });
+  setSelectDepsForTest({
+    claude: () => ({ beta: { messages: { parse: async () => { throw new Error('400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}'); } } } }) as any,
+  });
+  let probes = 0;
+  let answers = false;
+  setSelectDepsForTest({ claudeProbe: async () => { probes++; return answers ? { ok: true, error: null } : { ok: false, error: "400 Your credit balance is too low to access the Anthropic API." }; } });
+  try {
+    const r1 = (await selectCycle({}))!;
+    assert.match(r1.decision.reason, /credit balance is too low/);
+    const n = bought.length;
+    assert.ok(n > 0, "the first cycle bought its data before Claude failed");
+    const r2 = (await selectCycle({}))!;
+    assert.equal(probes, 1);
+    assert.equal(bought.length, n, "no data bought while Claude is out of credit");
+    assert.match(r2.notes.at(-1)!, /^Claude unavailable \(400 Your credit balance is too low/);
+    answers = true;
+    const r3 = (await selectCycle({}))!;
+    assert.ok(bought.length > n, "data bought again once Claude answers");
+    assert.ok(r3.notes.includes("Claude answers again: data bought as usual"));
+  } finally {
+    delete process.env.ANTHROPIC_API_KEY;
+  }
+});

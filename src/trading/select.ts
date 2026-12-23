@@ -264,7 +264,23 @@ const outside = {
   morphoAssets: (cfg: Settings) => morphoAssetsUsd(cfg),
   morphoAfterSelect: (o: Parameters<typeof morphoAfterSelect>[0]) => morphoAfterSelect(o),
   withdrawForBuy: (usd: number, runId: string, symbol: string | null, cfg: Settings) => withdrawForBuy(usd, runId, symbol, cfg),
+  /** One tiny call to see whether Claude answers again (after a billing or key error). */
+  claudeProbe: async (apiKey: string, model: string): Promise<{ ok: boolean; error: string | null }> => {
+    try {
+      await new Anthropic({ apiKey }).messages.create({ model, max_tokens: 1, messages: [{ role: "user", content: "ok" }] });
+      return { ok: true, error: null };
+    } catch (e) {
+      return { ok: false, error: err(e) };
+    }
+  },
 };
+
+/**
+ * Claude down for a reason another try will not fix (no credit, a bad key):
+ * remembered so the next cycles buy no data until a tiny call answers again.
+ */
+const LLM_DOWN_KEY = "trading:llm:down";
+export const LLM_DOWN_RE = /credit balance is too low|billing|invalid x-api-key|authentication_error|permission_error|\b401\b|\b403\b/i;
 export function setSelectDepsForTest(d: Partial<typeof outside>): void {
   Object.assign(outside, d);
 }
@@ -430,6 +446,20 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
   if (!cfg.trending && !cfg.majors && !market.open && !opts.force) {
     r.notes.push(`US market closed (${market.reason}): tokenized stocks only (trending and major tokens off), so no data bought this cycle`);
     return finish();
+  }
+  // Claude failed last time for a reason a retry will not fix: no data is bought until it answers again.
+  if (!opts.force && env().ANTHROPIC_API_KEY) {
+    const down = await state.getString(LLM_DOWN_KEY);
+    if (down) {
+      const probe = await outside.claudeProbe(env().ANTHROPIC_API_KEY!, cfg.llmModel);
+      if (!probe.ok) {
+        r.notes.push(`Claude unavailable (${(probe.error ?? down).slice(0, 200)}): no data bought this cycle`);
+        await state.setString(LLM_DOWN_KEY, probe.error ?? down, 7 * 86_400);
+        return finish();
+      }
+      await state.setString(LLM_DOWN_KEY, "", 1);
+      r.notes.push("Claude answers again: data bought as usual");
+    }
   }
   const client = outside.x402Client(budget, chain);
   if (!client) {
@@ -650,6 +680,7 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
       isBase ? BASE_PICK : SOLANA_PICK
     );
   }
+  if (d.llm?.error && LLM_DOWN_RE.test(d.llm.error)) await state.setString(LLM_DOWN_KEY, d.llm.error.slice(0, 300), 7 * 86_400);
   const { llm, ...rest } = d;
   r.decision = { ...rest, llm: await keepLlm(r.id, llm), ...(llm ? { usedNansen: usedNansen(d.usedData), usedEdinet: usedEdinet(d.usedData) } : {}) };
   if (d.action !== "buy" || !d.token) {
