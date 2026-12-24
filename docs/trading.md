@@ -318,3 +318,13 @@ Every candidate then needs the round trip at the amount that could be bought (�
 | `/api/decisions?day=YYYY-MM-DD` | the same entries as JSON |
 
 Each live select cycle: time, chain, the candidates and their source, how far it got (when it stopped before Claude: the step, in the record's words, and how many were left at each step — trending list, filters passed, major tokens ranked, stocks seen and passed, round trips and passes, candidates), Claude's decision and amount, the claims with each cited id, its value, the seller and the payment's tx (or AA's computation, or free), the citation check (and whether it was retried), the reason a buy was not sent, the buy's tx, and the Morpho moves around it. Every sale (reason, proceeds, realized P&L, tx) and every Morpho deposit or withdrawal (vault, why, APY, interest so far, txs; or why it was not sent) is in the same list. The pages are built on request from the stored live records (rebuilt at most every 20 seconds), so an entry appears as soon as it is recorded. Dry runs are left out; nothing secret is in them (no keys, no wallet ids, no prompts).
+
+## At most 5 candidates for Claude (2026-12-24)
+
+Once every filter and round trip has run, at most `TRADING_CLAUDE_MAX_CANDIDATES` (5) candidates go to Claude, chosen in code (`src/trading/rank.ts`, no Claude):
+
+1. A candidate the same as a position held is left out: the same token, or the same stock on the other chain (NVDAc on Base and NVDAx on Solana are both NVDA).
+2. The rest are ranked by 24h volume ÷ liquidity, highest first; a tie goes to the smaller round-trip loss; no volume or liquidity ranks last.
+3. Each source that has a candidate (tokenized stocks, xStocks, trending, major tokens, Nansen's) gets its best one in first, in rank order; the places left go by rank.
+
+CoinGecko's prices and liquidity, which the ranking needs, are still bought for every candidate; Nansen (who-bought-sold, flow-intelligence) and EDINET402 only for the ones given to Claude. Each select run records `ranking` (the rule, the limit, every candidate given and left out with its volume, liquidity, volume ÷ liquidity, round-trip loss, rank and why), `funnel.seen` / `passed` / `given` (tokens looked at, candidates after the filters, given to Claude) and `claude` (calls, input and output tokens, cost). The decision log shows the candidates given and those left out ("上限で外れた候補") with their rank and values; the track record's `perCycle` gives Claude's cost and the data per decision by JST day and chain.

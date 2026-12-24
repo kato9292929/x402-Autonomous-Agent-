@@ -49,6 +49,8 @@ import type { EventRun } from "./agent";
 import { chainOps, type ChainId, type ChainOps, type Token2022Read } from "./chains";
 import type { ProbeClient } from "../probe/types";
 import * as state from "./state";
+import { rankCandidates, type Ranking } from "./rank";
+import { CLAUDE_USD_PER_MTOK } from "../store/event-ledger";
 import { morphoAfterSelect, morphoAssetsUsd, morphoConfig, withdrawForBuy, type MorphoPlan, type MorphoRun } from "./morpho";
 
 export const SELECT_RUNS_KEY = "select_runs";
@@ -81,6 +83,8 @@ export function perfSelect(r: SelectRun): Partial<SelectRun> {
     // For the public decision log (/decisions): who was considered, how far the cycle got, Morpho.
     candidates: (r.candidates ?? []).map((c) => ({ token: c.token, symbol: c.symbol, rank: c.rank, info: "", source: c.source, venue: c.venue ?? null })),
     funnel: r.funnel ?? funnelOf(r),
+    ranking: r.ranking ?? null,
+    claude: r.claude ?? null,
     market: r.market,
     morpho: r.morpho ?? null,
     notes: (r.notes ?? []).slice(-4),
@@ -184,6 +188,10 @@ export interface SelectRun {
   position: Position | null;
   /** How far the cycle got and how many were left at each step (for the public decision log). */
   funnel?: Funnel;
+  /** The candidates given to Claude and those left out (over the limit, or the same as a held position), with the values they were ranked by. */
+  ranking?: Ranking | null;
+  /** Claude this cycle: tokens in and out (both calls when the answer was sent back) and their cost. */
+  claude?: { calls: number; inputTokens: number; outputTokens: number; costUsd: number | null } | null;
   notes: string[];
   errors: string[];
 }
@@ -201,10 +209,14 @@ export interface Funnel {
   roundTrips: number;
   roundTripsPassed: number;
   candidates: number;
+  /** Tokens looked at (trending list, major tokens, stocks, Nansen's), candidates after the filters, and given to Claude. */
+  seen?: number;
+  passed?: number;
+  given?: number;
 }
 
 /** The funnel of a cycle, from what its record holds. */
-export function funnelOf(r: Pick<SelectRun, "trending" | "filters" | "majors" | "stocks" | "smartMoney" | "sellability" | "candidates" | "decision" | "notes">): Funnel {
+export function funnelOf(r: Pick<SelectRun, "trending" | "filters" | "majors" | "stocks" | "smartMoney" | "sellability" | "candidates" | "decision" | "notes"> & { ranking?: Ranking | null }): Funnel {
   const claude = !!r.decision?.llm;
   const stop = [...(r.notes ?? [])].reverse().find((n) => !/^CoinGecko purchases|^Morpho:|^trending tokens off/.test(n)) ?? "";
   return {
@@ -219,6 +231,9 @@ export function funnelOf(r: Pick<SelectRun, "trending" | "filters" | "majors" | 
     roundTrips: (r.sellability ?? []).length,
     roundTripsPassed: (r.sellability ?? []).filter((s) => s.ok).length,
     candidates: (r.candidates ?? []).length,
+    seen: (r.trending?.length ?? 0) + (r.majors?.ranked.length ?? 0) + (r.stocks?.seen.length ?? 0) + (r.smartMoney?.added.length ?? 0),
+    passed: r.ranking ? r.ranking.passed : (r.candidates ?? []).length,
+    given: r.ranking ? r.ranking.given.length : (r.candidates ?? []).length,
   };
 }
 
@@ -620,6 +635,20 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
     return finish();
   }
 
+  // 4c. At most TRADING_CLAUDE_MAX_CANDIDATES go to Claude, chosen in code (rank.ts); Nansen and
+  //     EDINET402 below are bought only for them.
+  if (!opts.force) {
+    const rk = rankCandidates(cands, { max: cfg.claudeMaxCandidates, chain: chain.id, held: heldAll.map((p) => ({ token: p.token, symbol: p.symbol, stock: p.stock })), isStock: (c) => c.source === "stocks" || chain.isStock(c.pool.base) });
+    r.ranking = rk.ranking;
+    cands.splice(0, cands.length, ...rk.chosen);
+    r.candidates = rk.chosen.map((c) => r.candidates.find((x) => x.token === c.pool.base.address)).filter((x): x is SelectRun["candidates"][number] => !!x);
+    if (rk.ranking.cut.length || rk.ranking.held.length) r.notes.push(`${rk.chosen.length} of ${rk.ranking.passed} candidates given to Claude (limit ${rk.ranking.max}${rk.ranking.held.length ? `; ${rk.ranking.held.length} the same as a held position` : ""})`);
+    if (!cands.length) {
+      r.notes.push("every candidate is the same as a position held: nothing to decide on");
+      return finish();
+    }
+  }
+
   // 4d. Nansen per candidate (who-bought-sold, flow-intelligence); a token Nansen does not cover is decided without it.
   //     Tokens that are not stocks come first: a buy must cite a value that is not a price, and
   //     for them Nansen is the only such value (a stock has EDINET402's filings).
@@ -681,6 +710,12 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
     );
   }
   if (d.llm?.error && LLM_DOWN_RE.test(d.llm.error)) await state.setString(LLM_DOWN_KEY, d.llm.error.slice(0, 300), 7 * 86_400);
+  if (d.llm) {
+    const u = d.llm.usage;
+    const price = CLAUDE_USD_PER_MTOK[d.llm.modelServed ?? d.llm.modelRequested];
+    const calls = (d as { citationCheck?: { retried?: boolean } }).citationCheck?.retried ? 2 : 1;
+    r.claude = { calls, inputTokens: u?.inputTokens ?? 0, outputTokens: u?.outputTokens ?? 0, costUsd: u ? (price ? r6((u.inputTokens * price[0] + u.outputTokens * price[1]) / 1e6) : null) : 0 };
+  }
   const { llm, ...rest } = d;
   r.decision = { ...rest, llm: await keepLlm(r.id, llm), ...(llm ? { usedNansen: usedNansen(d.usedData), usedEdinet: usedEdinet(d.usedData) } : {}) };
   if (d.action !== "buy" || !d.token) {
