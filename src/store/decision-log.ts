@@ -62,6 +62,8 @@ export interface LogRankRow {
   volume24hUsd: number | null;
   liquidityUsd: number | null;
   lossPct: number | null;
+  h24Pct: number | null;
+  surged: boolean;
   why: string;
 }
 
@@ -87,7 +89,7 @@ function fromSelect(r: SelectRunRecord): LogEntry {
   }));
   const f = (r as { funnel?: import("../trading/select").Funnel }).funnel ?? null;
   const rk = (r as { ranking?: import("../trading/rank").Ranking | null }).ranking ?? null;
-  const rr = (x: import("../trading/rank").RankRow): LogRankRow => ({ rank: x.rank, symbol: x.symbol ?? x.token.slice(0, 8), source: sourceLabel(x.source === "xstocks" ? "stocks" : x.source === "nansen" ? "tracked" : x.source, x.source === "xstocks" ? "solana" : chain), turnover: x.turnover, volume24hUsd: x.volume24hUsd, liquidityUsd: x.liquidityUsd, lossPct: x.lossPct, why: x.why });
+  const rr = (x: import("../trading/rank").RankRow): LogRankRow => ({ rank: x.rank, symbol: x.symbol ?? x.token.slice(0, 8), source: sourceLabel(x.source === "xstocks" ? "stocks" : x.source === "nansen" ? "tracked" : x.source, x.source === "xstocks" ? "solana" : chain), turnover: x.turnover, volume24hUsd: x.volume24hUsd, liquidityUsd: x.liquidityUsd, lossPct: x.lossPct, h24Pct: x.h24Pct ?? null, surged: !!x.surged, why: x.why });
   const claude = !!d.llm || claims.length > 0;
   const lastNote = [...(r.notes ?? [])].reverse().find((n) => !/^CoinGecko purchases|^Morpho:|^trending tokens off/.test(n)) ?? "";
   const sw = r.swap;
@@ -177,7 +179,7 @@ const time = (at: string) => new Date(Date.parse(at) + 9 * 3_600_000).toISOStrin
 const COUNT_LABEL: Record<string, string> = { seen: "見た銘柄", trending: "トレンド一覧", filters_passed: "トレンドの絞り込み通過", majors_ranked: "主要銘柄", stocks_seen: "株式トークン", stocks_passed: "株式の基準通過", nansen_added: "Nansen 由来", round_trips: "往復見積り", round_trips_passed: "往復見積り通過", passed: "絞り込み後の候補", given: "Claude に渡した候補", candidates: "候補" };
 const pct = (n: number | null) => (n === null ? "—" : `${n}%`);
 const big = (n: number | null) => (n === null ? "—" : n >= 1e6 ? `$${(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `$${(n / 1e3).toFixed(1)}K` : `$${n.toFixed(0)}`);
-const rankLi = (x: LogRankRow) => `<li>${x.rank ? `${x.rank}. ` : ""}<b>${esc(x.symbol)}</b> <small>${esc(x.source)}</small> 出来高÷流動性 ${esc(x.turnover ?? "—")}（${esc(big(x.volume24hUsd))} ÷ ${esc(big(x.liquidityUsd))}）· 往復 ${esc(pct(x.lossPct))}${x.why ? ` <small>${esc(x.why === "best of its source" ? "出どころの最上位" : x.why === "by rank" ? "順位で" : /^over the limit/.test(x.why) ? "上限で外れた" : x.why === "already held" ? "保有中" : x.why.replace(/^same as held /, "保有中と同じ: "))}</small>` : ""}</li>`;
+const rankLi = (x: LogRankRow) => `<li>${x.rank ? `${x.rank}. ` : ""}<b>${esc(x.symbol)}</b> <small>${esc(x.source)}</small> 出来高÷流動性 ${esc(x.turnover ?? "—")}（${esc(big(x.volume24hUsd))} ÷ ${esc(big(x.liquidityUsd))}）· 往復 ${esc(pct(x.lossPct))}${x.h24Pct !== null ? ` · 24時間 ${x.h24Pct >= 0 ? "+" : ""}${esc(x.h24Pct)}%` : ""}${x.surged ? ` <small>24時間で+${esc(x.h24Pct)}%のため後ろに回した</small>` : ""}${x.why ? ` <small>${esc(/^best of its source/.test(x.why) ? "出どころの最上位" : /^by rank/.test(x.why) ? "順位で" : /over the limit/.test(x.why) ? "上限で外れた" : x.why === "already held" ? "保有中" : x.why.replace(/^same as held /, "保有中と同じ: "))}</small>` : ""}</li>`;
 
 function entryHtml(e: LogEntry): string {
   const parts: string[] = [`<article class="e e--${e.kind}" id="${esc(e.id)}"><header><time datetime="${esc(e.at)}">${esc(time(e.at))}</time><h2>${esc(e.title)}</h2></header>`];

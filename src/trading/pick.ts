@@ -17,8 +17,9 @@ import * as z from "zod/v4";
 import type { Bought } from "./research";
 import type { TrendingPool, Sellability } from "./trending";
 import { askClaude, type LlmCall, type LlmOptions } from "./decide";
-import { checkCitations, resolveCitations, EvidenceBook, TOLERANCE_RULE, type CitationFailure, type Claim, type EvidenceSource } from "./evidence";
+import { checkCitations, resolveCitations, numbersIn, valueMatches, EvidenceBook, TOLERANCE_RULE, type CitationFailure, type Claim, type EvidenceSource } from "./evidence";
 import { edinetTicker } from "./edinet";
+import { fieldsConfig, shown } from "./fields";
 
 export type CandidateSource = "trending" | "major" | "stocks" | "tracked" | "netflow" | "manual";
 
@@ -60,7 +61,28 @@ export interface CitationCheck {
   attempts: Array<{ ok: boolean; failures: CitationFailure[] }>;
   retried: boolean;
   result: "ok" | "rejected";
+  /** The retry: the claims sent back and the ids offered for them (not the whole input again). */
+  retry?: { claims: number[]; ids: number; replaced: number[]; dropped: number[]; added: number } | null;
 }
+
+/** The retry's answer: only the claims that failed, rewritten (an empty claim drops it); number 0 adds one. */
+export const RetrySchema = z.object({
+  claims: z
+    .array(
+      z.object({
+        number: z.number().describe("The number of the claim rewritten (as given); 0 adds a new claim"),
+        claim: z.string().describe("The claim rewritten; empty string drops it. Every number or date written here must be one of its cited values"),
+        citations: z.array(z.object({ id: z.string().describe("An id exactly as offered"), value: z.string().describe("Its value as offered") })),
+      })
+    )
+    .describe("The rewritten claims only"),
+});
+
+export const RETRY_SYSTEM_PROMPT = [
+  "You fix claims that failed a citation check. A claim cites the data it rests on: the id exactly as offered and its value as offered.",
+  "Every number or date written in a claim must be one of that claim's cited values. Write time windows as the field names (h1, h6, h24, m15), not as numbers of hours or minutes. A condition (a cap, take profit, stop loss, holding time) is either cited from aa.limits or not written.",
+  "Rewrite only the claims you are given, citing only the ids offered for them; drop a claim (empty text) when it cannot be made to cite its numbers. The decision itself (buy or none, the token, the amount) does not change.",
+].join("\n");
 
 export interface PickDecision {
   action: "buy" | "none";
@@ -76,6 +98,8 @@ export interface PickDecision {
   /** The cited values with the stored value, the seller, the endpoint and the payment (tx) behind each. */
   citations?: ReturnType<typeof resolveCitations>;
   citationCheck?: CitationCheck;
+  /** What Claude was sent: the field config, the lines sent and the values kept but not sent. */
+  prompt?: { fields: string; shown: number; hidden: number };
 }
 
 export interface PickLimits {
@@ -120,6 +144,7 @@ export const pickSystemPrompt = (c: PickChain) => [
   "The amount is in USD and must not exceed max_buy_now_usd (the per-buy cap, the room left under the total held, and the USDC available, whichever is least). Choose the amount yourself within it; anything over a cap is not bought. The round trips were quoted at max_buy_now_usd; a smaller amount is quoted again before it is sent. Use 0 for none.",
   "Give your reasons as claims, buy or none. Each claim cites the data it rests on: the id exactly as given and its value as given. Every number or date you write in a claim (a price, a change, a volume, a filing date, a limit such as 5 trading days) must be one of that claim's cited values; leave out numbers you cannot cite. Cite only ids given here.",
   "A buy must cite at least one value that is not a price: Nansen's (nansen.…) or EDINET402's (edinet402.…; that a company has no filings counts).",
+  "Conditions are numbers too: a cap, the take profit, the stop loss, a holding time in hours or US trading days. Cite them from aa.limits (its ids are given) or do not write them. Write time windows as the field names (h1, h6, h24, m15), not as numbers of hours or minutes.",
   "The code checks every citation. An answer that cites an id it was not given, a value that differs from the one given, or a number it does not cite is sent back once; a second such answer is not bought.",
 ].join("\n");
 export const PICK_SYSTEM_PROMPT = pickSystemPrompt(BASE_PICK);
@@ -277,7 +302,88 @@ export function buildPickPrompt(
     if (c.info) parts.push(`#### ${dataKey.info(c)}: ${c.info.record.request.method} ${c.info.record.request.url} (CoinGecko, paid ${c.info.record.amount_usd ?? c.info.record.quoted_usd ?? "?"} USDC${c.info.record.tx ? `, tx ${c.info.record.tx}` : ""})`, ...book.add(`coingecko.token_info.${idSym(c)}`, c.info.body ? parse(c.info.body) : c.info.json, from("CoinGecko", c.info)));
     parts.push(...nansenParts(c, book), ...edinetParts(c, book, chainId));
   }
-  return parts.join("\n");
+  return parts.filter((x) => x !== "").join("\n");
+}
+
+/**
+ * The retry's message: each failed claim (1-based number) with its failures and
+ * the ids it may cite — the ones it cited, the values in the book that equal a
+ * number it wrote, the ids that look like one it got wrong, and aa.limits. An
+ * answer-level failure (no claims, a buy with no value that is not a price)
+ * offers the chosen token's Nansen and EDINET402 values for one new claim.
+ */
+export function retryRequest(d: z.infer<typeof PickSchema>, failures: CitationFailure[], book: EvidenceBook, cands: Candidate[]): { text: string; claims: number[]; ids: number } {
+  const all = [...book.items.values()];
+  const line = (id: string) => {
+    const it = book.get(id);
+    return it ? `\`${id}\` = ${typeof it.value === "string" ? JSON.stringify(it.value) : String(it.value)}` : null;
+  };
+  const limits = all.filter((x) => x.id.startsWith("aa.limits.")).map((x) => x.id);
+  const parts: string[] = [`Your decision: ${d.action}${d.action === "buy" ? ` ${d.token} $${d.amount_usd}` : ""}. These claims failed the citation check; rewrite only them.`];
+  const byClaim = new Map<number, CitationFailure[]>();
+  for (const f of failures) byClaim.set(f.claim, [...(byClaim.get(f.claim) ?? []), f]);
+  let ids = 0;
+  const sent: number[] = [];
+  for (const [i, fs] of [...byClaim].sort((a, b) => a[0] - b[0])) {
+    if (i < 0) continue;
+    const c = d.claims[i];
+    if (!c) continue;
+    const offer = new Set<string>();
+    for (const x of c.citations) if (book.get(x.id)) offer.add(x.id);
+    for (const n of numbersIn(c.claim)) {
+      if (c.citations.some((x) => valueMatches(n, x.value))) continue;
+      for (const it of all) {
+        if (offer.size > 40) break;
+        if (it.value !== null && valueMatches(n, it.value)) offer.add(it.id);
+      }
+    }
+    for (const x of c.citations) {
+      if (book.get(x.id)) continue;
+      const tail = x.id.split(".").slice(-1)[0];
+      const owner = x.id.split(".")[2];
+      for (const it of all) if (it.id.endsWith(`.${tail}`) && (!owner || it.id.includes(`.${owner}.`)) && offer.size < 40) offer.add(it.id);
+    }
+    for (const id of limits) offer.add(id);
+    parts.push("", `### Claim ${i + 1}: ${JSON.stringify(c.claim)}`, `Cited: ${c.citations.map((x) => `${x.id} = ${x.value}`).join("; ") || "nothing"}`, "Failed:", ...fs.map((f) => `- ${f.detail}`), "Ids you may cite for it:", ...[...offer].map(line).filter((x): x is string => !!x));
+    ids += offer.size;
+    sent.push(i + 1);
+  }
+  const answerLevel = failures.filter((f) => f.claim < 0);
+  if (answerLevel.length) {
+    const tok = d.token.trim();
+    const c = cands.find((x) => x.pool.base.address === tok || x.pool.base.address.toLowerCase() === tok.toLowerCase());
+    const sym = c?.pool.base.symbol ?? null;
+    const ticker = c ? edinetTicker(sym, /^0x/i.test(c.pool.base.address) ? "base" : "solana") : null;
+    const offer = all.filter((x) => (sym && /^(nansen)\./.test(x.id) && x.id.includes(`.${sym}.`)) || (ticker && x.id.startsWith(`edinet402.${ticker}.`)) || (sym && x.id.startsWith(`edinet402.signals.${sym}`))).slice(0, 60);
+    parts.push("", "### The answer as a whole (add it as claim number 0)", ...answerLevel.map((f) => `- ${f.detail}`), "Ids you may cite for it:", ...offer.map((x) => line(x.id)).filter((x): x is string => !!x));
+    ids += offer.length;
+    sent.push(0);
+  }
+  return { text: parts.join("\n"), claims: sent, ids };
+}
+
+/** The first answer with the failed claims replaced (or dropped) and any new one added. */
+export function mergeRetry(d: z.infer<typeof PickSchema>, fixes: z.infer<typeof RetrySchema>["claims"], sent: number[]) {
+  const claims: Array<Claim | null> = d.claims.map((c) => ({ ...c }));
+  const replaced: number[] = [];
+  const dropped: number[] = [];
+  let added = 0;
+  for (const f of fixes) {
+    const n = Math.round(f.number);
+    if (n === 0 && sent.includes(0) && f.claim.trim()) {
+      claims.push({ claim: f.claim, citations: f.citations });
+      added++;
+    } else if (n >= 1 && n <= d.claims.length && sent.includes(n)) {
+      if (!f.claim.trim()) {
+        claims[n - 1] = null;
+        dropped.push(n);
+      } else {
+        claims[n - 1] = { claim: f.claim, citations: f.citations };
+        replaced.push(n);
+      }
+    }
+  }
+  return { answer: { ...d, claims: claims.filter((c): c is Claim => !!c) }, replaced, dropped, added };
 }
 
 const mergeCalls = (a: LlmCall, b: LlmCall): LlmCall => ({
@@ -297,7 +403,9 @@ export async function pick(
 ): Promise<PickDecision> {
   const none = (reason: string, llm: LlmCall | null = null): PickDecision => ({ action: "none", token: null, symbol: null, sizeUsd: 0, reason, usedData: [], unusedData: [], llm });
   if (!cands.length) return none("no candidate passed the filters and the sellability check");
-  const book = new EvidenceBook();
+  // Every value bought is kept and checkable; only config/claude-fields.json's fields are sent.
+  const fields = fieldsConfig();
+  const book = new EvidenceBook((id, root) => shown(id, fields, root));
   const user = buildPickPrompt(cands, limits, positions, stocks, book, chainId);
   const system = pickSystemPrompt(chain);
   const requireNonPrice = o.requireNonPrice !== false;
@@ -310,25 +418,19 @@ export async function pick(
   check.attempts.push({ ok: !failures.length, failures });
   if (failures.length) {
     check.retried = true;
-    const again = [
-      user,
-      "",
-      "## Your previous answer was rejected by the citation check",
-      ...failures.map((f) => `- ${f.detail}`),
-      "",
-      "Your previous answer:",
-      JSON.stringify(d),
-      "",
-      "Answer again. Cite only ids given above, with their values as given; every number or date in a claim must be one of that claim's cited values.",
-    ].join("\n");
-    const second = await askClaude(o, system, again, PickSchema);
+    // Only the failed claims go back, each with the ids it may cite; the decision and the other claims stay.
+    const r = retryRequest(d, failures, book, cands);
+    check.retry = { claims: r.claims, ids: r.ids, replaced: [], dropped: [], added: 0 };
+    const second = await askClaude(o, RETRY_SYSTEM_PROMPT, r.text, RetrySchema);
     call = mergeCalls(first.call, second.call);
     if (second.failure || !second.parsed) {
       check.attempts.push({ ok: false, failures: [{ kind: "no_citation", claim: -1, detail: `second answer: ${second.failure ?? "none"}` }] });
       check.result = "rejected";
       return { ...none(`見送り（引用不一致）: ${failures.map((f) => f.detail).join("; ").slice(0, 300)}`, call), claims: d.claims, citations: resolveCitations(d.claims, book), citationCheck: check };
     }
-    d = second.parsed;
+    const merged = mergeRetry(d, second.parsed.claims, r.claims);
+    check.retry = { ...check.retry, replaced: merged.replaced, dropped: merged.dropped, added: merged.added };
+    d = merged.answer;
     failures = checkCitations(d, book, { requireNonPrice });
     check.attempts.push({ ok: !failures.length, failures });
     if (failures.length) {
@@ -338,7 +440,7 @@ export async function pick(
   }
   const reason = d.claims.map((c) => c.claim).join(" ");
   const ids = [...new Set(d.claims.flatMap((c) => c.citations.map((x) => x.id)))];
-  const base = { reason, usedData: ids, unusedData: [] as Array<{ key: string; why: string }>, llm: call, claims: d.claims, citations: resolveCitations(d.claims, book), citationCheck: check };
+  const base = { reason, usedData: ids, unusedData: [] as Array<{ key: string; why: string }>, llm: call, claims: d.claims, citations: resolveCitations(d.claims, book), citationCheck: check, prompt: { fields: fields?.version ?? "all", shown: book.counts.shown, hidden: book.counts.hidden } };
   if (d.action === "none") return { action: "none", token: null, symbol: null, sizeUsd: 0, ...base };
   const want = d.token.trim();
   const c = cands.find((x) => x.pool.base.address === want) ?? cands.find((x) => x.pool.base.address.toLowerCase() === want.toLowerCase() && /^0x/i.test(want));

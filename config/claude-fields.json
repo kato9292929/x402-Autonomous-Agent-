@@ -1,0 +1,1714 @@
+{
+ "_about": "Which bought values Claude is shown (src/trading/fields.ts). Every value bought is still kept, checked when cited, and stored; only the lines sent to Claude are cut. `show`: field paths after <kind>.<symbol or ticker> (`*` one segment or part of one, `#` an array index, `**` any number of segments, `@q` the latest XBRL quarter or the one a year before it). Chosen 2026-12-24 from the live records: every field Claude had cited, plus what a trade decision needs (price, 24h change, volume, liquidity, round trip, Nansen's net buying, EDINET402's latest filings). `hidden`: the fields seen in the live inputs and no longer shown, with how often Claude had cited them before (from 15 live inputs and every decision with claims since 2026-12-22).",
+ "version": "2026-12-24",
+ "kinds": {
+  "coingecko.trending": {
+   "show": [
+    "attributes.name",
+    "attributes.pool_created_at",
+    "attributes.reserve_in_usd",
+    "attributes.market_cap_usd",
+    "attributes.fdv_usd",
+    "attributes.base_token_price_usd",
+    "attributes.price_change_percentage.*",
+    "attributes.volume_usd.h1",
+    "attributes.volume_usd.h6",
+    "attributes.volume_usd.h24",
+    "attributes.transactions.*.buys",
+    "attributes.transactions.*.sells",
+    "attributes.transactions.h24.buyers",
+    "attributes.transactions.h24.sellers",
+    "attributes.community_sus_report",
+    "attributes.sentiment_vote_*",
+    "relationships.dex.data.id"
+   ],
+   "hidden": [
+    {
+     "field": "relationships.quote_token.data.id",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    },
+    {
+     "field": "relationships.base_token.data.id",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    },
+    {
+     "field": "attributes.base_token_price_native_currency",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    },
+    {
+     "field": "attributes.address",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    },
+    {
+     "field": "attributes.quote_token_price_native_currency",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    },
+    {
+     "field": "attributes.quote_token_price_usd",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    },
+    {
+     "field": "id",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    },
+    {
+     "field": "attributes.base_token_price_quote_token",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    },
+    {
+     "field": "attributes.quote_token_price_base_token",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    },
+    {
+     "field": "attributes.transactions.h24.unique_traders",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    },
+    {
+     "field": "attributes.transactions.m30.unique_traders",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    },
+    {
+     "field": "attributes.transactions.m15.unique_traders",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    },
+    {
+     "field": "attributes.transactions.h6.unique_traders",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    },
+    {
+     "field": "attributes.transactions.h1.unique_traders",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    },
+    {
+     "field": "attributes.transactions.m5.unique_traders",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    },
+    {
+     "field": "attributes.volume_usd.m30",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    },
+    {
+     "field": "attributes.volume_usd.m15",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    },
+    {
+     "field": "relationships.quote_token.data.type",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    },
+    {
+     "field": "attributes.volume_usd.m5",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    },
+    {
+     "field": "relationships.base_token.data.type",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    },
+    {
+     "field": "attributes.transactions.m30.sellers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    },
+    {
+     "field": "attributes.transactions.h6.sellers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    },
+    {
+     "field": "attributes.transactions.m15.sellers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    },
+    {
+     "field": "attributes.transactions.h1.sellers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    },
+    {
+     "field": "attributes.transactions.m30.buyers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    },
+    {
+     "field": "attributes.transactions.h6.buyers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    },
+    {
+     "field": "attributes.transactions.m15.buyers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    },
+    {
+     "field": "attributes.transactions.h1.buyers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    },
+    {
+     "field": "attributes.transactions.m5.sellers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    },
+    {
+     "field": "attributes.transactions.m5.buyers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    },
+    {
+     "field": "relationships.dex.data.type",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    },
+    {
+     "field": "type",
+     "citedBefore": 0,
+     "linesIn15Inputs": 15
+    }
+   ]
+  },
+  "coingecko.pool": {
+   "show": [
+    "attributes.name",
+    "attributes.pool_created_at",
+    "attributes.reserve_in_usd",
+    "attributes.market_cap_usd",
+    "attributes.fdv_usd",
+    "attributes.base_token_price_usd",
+    "attributes.price_change_percentage.*",
+    "attributes.volume_usd.h1",
+    "attributes.volume_usd.h6",
+    "attributes.volume_usd.h24",
+    "attributes.transactions.*.buys",
+    "attributes.transactions.*.sells",
+    "attributes.transactions.h24.buyers",
+    "attributes.transactions.h24.sellers",
+    "attributes.community_sus_report",
+    "attributes.sentiment_vote_*",
+    "relationships.dex.data.id"
+   ],
+   "hidden": [
+    {
+     "field": "relationships.quote_token.data.id",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "relationships.base_token.data.id",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "attributes.address",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "attributes.base_token_price_native_currency",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "attributes.token_price_usd",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "attributes.quote_token_price_usd",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "attributes.base_token_price_quote_token",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "attributes.quote_token_price_base_token",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "attributes.quote_token_price_native_currency",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "id",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "attributes.transactions.h24.unique_traders",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "attributes.transactions.m30.unique_traders",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "attributes.transactions.m15.unique_traders",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "attributes.transactions.h6.unique_traders",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "attributes.transactions.h1.unique_traders",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "attributes.transactions.m5.unique_traders",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "attributes.volume_usd.m30",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "relationships.quote_token.data.type",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "attributes.volume_usd.m15",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "relationships.base_token.data.type",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "attributes.volume_usd.m5",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "attributes.transactions.m30.sellers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "attributes.transactions.h6.sellers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "attributes.transactions.m15.sellers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "attributes.transactions.h1.sellers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "attributes.transactions.m30.buyers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "attributes.transactions.m15.buyers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "attributes.transactions.h6.buyers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "attributes.transactions.m5.sellers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "attributes.transactions.h1.buyers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "attributes.transactions.m5.buyers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "relationships.dex.data.type",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "type",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    }
+   ]
+  },
+  "coingecko.token_info": {
+   "show": [
+    "data.attributes.symbol",
+    "data.attributes.name",
+    "data.attributes.price_usd",
+    "data.attributes.market_cap_usd",
+    "data.attributes.fdv_usd",
+    "data.attributes.total_reserve_in_usd",
+    "data.attributes.volume_usd.h24",
+    "data.attributes.launchpad_details.*"
+   ],
+   "hidden": [
+    {
+     "field": "included.#.relationships.quote_token.data.id",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.relationships.base_token.data.id",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "data.relationships.top_pools.data.#.id",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.base_token_price_native_currency",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.address",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.base_token_price_usd",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.quote_token_price_native_currency",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.token_price_usd",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.quote_token_price_usd",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.base_token_price_quote_token",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.quote_token_price_base_token",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.id",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.pool_created_at",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.transactions.h24.unique_traders",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.price_change_percentage.h24",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.transactions.m30.unique_traders",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.price_change_percentage.m30",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.price_change_percentage.m15",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.transactions.m15.unique_traders",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.transactions.h6.unique_traders",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.transactions.h1.unique_traders",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.price_change_percentage.h6",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.price_change_percentage.h1",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.volume_usd.h24",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.transactions.m5.unique_traders",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.price_change_percentage.m5",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.relationships.quote_token.data.type",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.volume_usd.h6",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.volume_usd.m30",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.relationships.dex.data.id",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.volume_usd.m15",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.volume_usd.h1",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.relationships.base_token.data.type",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.market_cap_usd",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.volume_usd.m5",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.transactions.h24.sellers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.reserve_in_usd",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.transactions.h24.buyers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.transactions.m30.sellers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.transactions.h24.sells",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.transactions.h6.sellers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.transactions.m15.sellers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.transactions.h1.sellers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.transactions.m30.buyers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.transactions.h24.buys",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.fdv_usd",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.transactions.m15.buyers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.transactions.h6.buyers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.transactions.m5.sellers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.transactions.h6.sells",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.transactions.m30.sells",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.transactions.h1.buyers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "data.relationships.top_pools.data.#.type",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.transactions.m15.sells",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.transactions.h1.sells",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.transactions.m5.buyers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.transactions.m30.buys",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.transactions.h6.buys",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.transactions.m15.buys",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.transactions.h1.buys",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.transactions.m5.sells",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.transactions.m5.buys",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.relationships.dex.data.type",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.attributes.name",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "included.#.type",
+     "citedBefore": 0,
+     "linesIn15Inputs": 93
+    },
+    {
+     "field": "data.attributes.image_url",
+     "citedBefore": 0,
+     "linesIn15Inputs": 32
+    },
+    {
+     "field": "data.attributes.address",
+     "citedBefore": 0,
+     "linesIn15Inputs": 32
+    },
+    {
+     "field": "data.id",
+     "citedBefore": 0,
+     "linesIn15Inputs": 32
+    },
+    {
+     "field": "data.attributes.normalized_total_supply",
+     "citedBefore": 0,
+     "linesIn15Inputs": 32
+    },
+    {
+     "field": "data.attributes.total_supply",
+     "citedBefore": 0,
+     "linesIn15Inputs": 32
+    },
+    {
+     "field": "data.attributes.coingecko_coin_id",
+     "citedBefore": 0,
+     "linesIn15Inputs": 32
+    },
+    {
+     "field": "data.attributes.decimals",
+     "citedBefore": 0,
+     "linesIn15Inputs": 32
+    },
+    {
+     "field": "data.type",
+     "citedBefore": 0,
+     "linesIn15Inputs": 32
+    }
+   ]
+  },
+  "coingecko.token_price": {
+   "show": [
+    "token_prices",
+    "market_cap_usd",
+    "h24_volume_usd",
+    "h24_price_change_percentage",
+    "total_reserve_in_usd"
+   ]
+  },
+  "nansen.who_bought_sold": {
+   "show": [
+    "data.#.address_label",
+    "data.#.bought_volume_usd",
+    "data.#.sold_volume_usd",
+    "data.#.net_volume_usd",
+    "data"
+   ],
+   "hidden": [
+    {
+     "field": "data.#.address",
+     "citedBefore": 0,
+     "linesIn15Inputs": 310
+    },
+    {
+     "field": "data.#.bought_token_volume",
+     "citedBefore": 0,
+     "linesIn15Inputs": 310
+    },
+    {
+     "field": "data.#.trade_volume_usd",
+     "citedBefore": 0,
+     "linesIn15Inputs": 310
+    },
+    {
+     "field": "data.#.token_trade_volume",
+     "citedBefore": 0,
+     "linesIn15Inputs": 310
+    },
+    {
+     "field": "data.#.net_token_volume",
+     "citedBefore": 0,
+     "linesIn15Inputs": 310
+    },
+    {
+     "field": "data.#.sold_token_volume",
+     "citedBefore": 0,
+     "linesIn15Inputs": 310
+    },
+    {
+     "field": "pagination.is_last_page",
+     "citedBefore": 0,
+     "linesIn15Inputs": 31
+    },
+    {
+     "field": "pagination.per_page",
+     "citedBefore": 0,
+     "linesIn15Inputs": 31
+    },
+    {
+     "field": "pagination.page",
+     "citedBefore": 0,
+     "linesIn15Inputs": 31
+    }
+   ]
+  },
+  "nansen.flow_intelligence": {
+   "show": [
+    "data.#.*_net_flow_usd",
+    "data.#.*_wallet_count",
+    "data"
+   ],
+   "hidden": [
+    {
+     "field": "warnings.#",
+     "citedBefore": 0,
+     "linesIn15Inputs": 42
+    },
+    {
+     "field": "data.#.fresh_wallets_avg_flow_usd",
+     "citedBefore": 0,
+     "linesIn15Inputs": 21
+    },
+    {
+     "field": "data.#.exchange_avg_flow_usd",
+     "citedBefore": 0,
+     "linesIn15Inputs": 21
+    },
+    {
+     "field": "data.#.top_pnl_avg_flow_usd",
+     "citedBefore": 0,
+     "linesIn15Inputs": 21
+    },
+    {
+     "field": "data.#.public_figure_avg_flow_usd",
+     "citedBefore": 0,
+     "linesIn15Inputs": 21
+    },
+    {
+     "field": "data.#.smart_trader_avg_flow_usd",
+     "citedBefore": 0,
+     "linesIn15Inputs": 21
+    },
+    {
+     "field": "data.#.whale_avg_flow_usd",
+     "citedBefore": 0,
+     "linesIn15Inputs": 21
+    }
+   ]
+  },
+  "edinet402.company": {
+   "show": [
+    "filings",
+    "name",
+    "company.name",
+    "financials",
+    "current_reports",
+    "current_reports.#.form",
+    "current_reports.#.filing_date",
+    "current_reports.#.accepted",
+    "current_reports.#.accepted_at",
+    "current_reports.#.market.state",
+    "current_reports.#.items.#.item",
+    "current_reports.#.items.#.name",
+    "large_holdings.filings",
+    "large_holdings.filings.#.form",
+    "large_holdings.filings.#.filing_date",
+    "large_holdings.filings.#.event_date",
+    "large_holdings.filings.#.change_from_previous",
+    "large_holdings.filings.#.market.state",
+    "large_holdings.filings.#.reporting_persons.#.name",
+    "large_holdings.filings.#.reporting_persons.#.percent_of_class",
+    "tender_offers",
+    "tender_offers.**",
+    "older_tender_offers",
+    "next_earnings.date",
+    "next_earnings.status",
+    "financials.*.quarterly.@q.value",
+    "financials.*.quarterly.@q.end",
+    "financials.*.quarterly.@q.form",
+    "financials.*.quarterly.@q.filed",
+    "tokens.#.symbol"
+   ],
+   "hidden": [
+    {
+     "field": "financials.operating_income.quarterly.#.accession",
+     "citedBefore": 0,
+     "linesIn15Inputs": 484,
+     "note": "other quarters (the latest and the one a year before are shown)"
+    },
+    {
+     "field": "financials.eps_diluted.quarterly.#.accession",
+     "citedBefore": 0,
+     "linesIn15Inputs": 496,
+     "note": "other quarters (the latest and the one a year before are shown)"
+    },
+    {
+     "field": "financials.net_income.quarterly.#.accession",
+     "citedBefore": 0,
+     "linesIn15Inputs": 496,
+     "note": "other quarters (the latest and the one a year before are shown)"
+    },
+    {
+     "field": "financials.operating_income.quarterly.#.start",
+     "citedBefore": 0,
+     "linesIn15Inputs": 486,
+     "note": "other quarters (the latest and the one a year before are shown)"
+    },
+    {
+     "field": "financials.eps_diluted.quarterly.#.start",
+     "citedBefore": 0,
+     "linesIn15Inputs": 496,
+     "note": "other quarters (the latest and the one a year before are shown)"
+    },
+    {
+     "field": "financials.net_income.quarterly.#.start",
+     "citedBefore": 0,
+     "linesIn15Inputs": 496,
+     "note": "other quarters (the latest and the one a year before are shown)"
+    },
+    {
+     "field": "financials.operating_income.quarterly.#.filed",
+     "citedBefore": 0,
+     "linesIn15Inputs": 354,
+     "note": "other quarters (the latest and the one a year before are shown)"
+    },
+    {
+     "field": "financials.operating_income.quarterly.#.value",
+     "citedBefore": 0,
+     "linesIn15Inputs": 354,
+     "note": "other quarters (the latest and the one a year before are shown)"
+    },
+    {
+     "field": "financials.operating_income.quarterly.#.end",
+     "citedBefore": 0,
+     "linesIn15Inputs": 354,
+     "note": "other quarters (the latest and the one a year before are shown)"
+    },
+    {
+     "field": "financials.eps_diluted.quarterly.#.filed",
+     "citedBefore": 0,
+     "linesIn15Inputs": 364,
+     "note": "other quarters (the latest and the one a year before are shown)"
+    },
+    {
+     "field": "financials.net_income.quarterly.#.filed",
+     "citedBefore": 0,
+     "linesIn15Inputs": 364,
+     "note": "other quarters (the latest and the one a year before are shown)"
+    },
+    {
+     "field": "financials.eps_diluted.quarterly.#.end",
+     "citedBefore": 0,
+     "linesIn15Inputs": 364,
+     "note": "other quarters (the latest and the one a year before are shown)"
+    },
+    {
+     "field": "financials.net_income.quarterly.#.value",
+     "citedBefore": 0,
+     "linesIn15Inputs": 364,
+     "note": "other quarters (the latest and the one a year before are shown)"
+    },
+    {
+     "field": "financials.net_income.quarterly.#.end",
+     "citedBefore": 0,
+     "linesIn15Inputs": 364,
+     "note": "other quarters (the latest and the one a year before are shown)"
+    },
+    {
+     "field": "financials.operating_income.quarterly.#.form",
+     "citedBefore": 0,
+     "linesIn15Inputs": 354,
+     "note": "other quarters (the latest and the one a year before are shown)"
+    },
+    {
+     "field": "financials.eps_diluted.quarterly.#.form",
+     "citedBefore": 0,
+     "linesIn15Inputs": 364,
+     "note": "other quarters (the latest and the one a year before are shown)"
+    },
+    {
+     "field": "financials.eps_diluted.quarterly.#.value",
+     "citedBefore": 0,
+     "linesIn15Inputs": 364,
+     "note": "other quarters (the latest and the one a year before are shown)"
+    },
+    {
+     "field": "financials.net_income.quarterly.#.form",
+     "citedBefore": 0,
+     "linesIn15Inputs": 364,
+     "note": "other quarters (the latest and the one a year before are shown)"
+    },
+    {
+     "field": "financials.operating_income.annual.#.accession",
+     "citedBefore": 0,
+     "linesIn15Inputs": 221
+    },
+    {
+     "field": "tokens.#.solana_mint",
+     "citedBefore": 0,
+     "linesIn15Inputs": 215
+    },
+    {
+     "field": "financials.net_income.annual.#.accession",
+     "citedBefore": 0,
+     "linesIn15Inputs": 223
+    },
+    {
+     "field": "tokens.#.source_url",
+     "citedBefore": 0,
+     "linesIn15Inputs": 215
+    },
+    {
+     "field": "financials.operating_income.annual.#.start",
+     "citedBefore": 0,
+     "linesIn15Inputs": 221
+    },
+    {
+     "field": "financials.operating_income.annual.#.filed",
+     "citedBefore": 0,
+     "linesIn15Inputs": 221
+    },
+    {
+     "field": "financials.operating_income.annual.#.value",
+     "citedBefore": 0,
+     "linesIn15Inputs": 221
+    },
+    {
+     "field": "financials.operating_income.annual.#.end",
+     "citedBefore": 0,
+     "linesIn15Inputs": 221
+    },
+    {
+     "field": "financials.net_income.annual.#.start",
+     "citedBefore": 0,
+     "linesIn15Inputs": 227
+    },
+    {
+     "field": "financials.net_income.annual.#.filed",
+     "citedBefore": 0,
+     "linesIn15Inputs": 225
+    },
+    {
+     "field": "financials.net_income.annual.#.value",
+     "citedBefore": 0,
+     "linesIn15Inputs": 225
+    },
+    {
+     "field": "financials.net_income.annual.#.end",
+     "citedBefore": 0,
+     "linesIn15Inputs": 225
+    },
+    {
+     "field": "financials.operating_income.annual.#.form",
+     "citedBefore": 0,
+     "linesIn15Inputs": 221
+    },
+    {
+     "field": "financials.eps_diluted.annual.#.start",
+     "citedBefore": 0,
+     "linesIn15Inputs": 214
+    },
+    {
+     "field": "financials.net_income.annual.#.form",
+     "citedBefore": 0,
+     "linesIn15Inputs": 225
+    },
+    {
+     "field": "financials.eps_diluted.annual.#.accession",
+     "citedBefore": 0,
+     "linesIn15Inputs": 165
+    },
+    {
+     "field": "tokens.#.issuer",
+     "citedBefore": 0,
+     "linesIn15Inputs": 215
+    },
+    {
+     "field": "financials.eps_diluted.annual.#.filed",
+     "citedBefore": 0,
+     "linesIn15Inputs": 180
+    },
+    {
+     "field": "financials.eps_diluted.annual.#.end",
+     "citedBefore": 0,
+     "linesIn15Inputs": 180
+    },
+    {
+     "field": "financials.eps_diluted.annual.#.form",
+     "citedBefore": 0,
+     "linesIn15Inputs": 180
+    },
+    {
+     "field": "financials.eps_diluted.annual.#.value",
+     "citedBefore": 0,
+     "linesIn15Inputs": 180
+    },
+    {
+     "field": "tokens.#.fetched_at",
+     "citedBefore": 0,
+     "linesIn15Inputs": 215
+    },
+    {
+     "field": "tokens.#.asset_type",
+     "citedBefore": 0,
+     "linesIn15Inputs": 215
+    },
+    {
+     "field": "financials.operating_income.tag",
+     "citedBefore": 0,
+     "linesIn15Inputs": 66
+    },
+    {
+     "field": "financials.eps_diluted.tag",
+     "citedBefore": 0,
+     "linesIn15Inputs": 66
+    },
+    {
+     "field": "next_earnings.checked_at",
+     "citedBefore": 0,
+     "linesIn15Inputs": 73
+    },
+    {
+     "field": "token_list_updated_at",
+     "citedBefore": 0,
+     "linesIn15Inputs": 73
+    },
+    {
+     "field": "financials.net_income.tag",
+     "citedBefore": 0,
+     "linesIn15Inputs": 66
+    },
+    {
+     "field": "financials.operating_income.instant",
+     "citedBefore": 0,
+     "linesIn15Inputs": 64
+    },
+    {
+     "field": "tokens.#.sunrise_listed_at",
+     "citedBefore": 0,
+     "linesIn15Inputs": 73
+    },
+    {
+     "field": "financials.net_income.instant",
+     "citedBefore": 0,
+     "linesIn15Inputs": 62
+    },
+    {
+     "field": "financials.eps_diluted.unit",
+     "citedBefore": 0,
+     "linesIn15Inputs": 66
+    },
+    {
+     "field": "financials.operating_income.unit",
+     "citedBefore": 0,
+     "linesIn15Inputs": 66
+    },
+    {
+     "field": "resolved.matched_by",
+     "citedBefore": 0,
+     "linesIn15Inputs": 73
+    },
+    {
+     "field": "next_earnings.source_url",
+     "citedBefore": 0,
+     "linesIn15Inputs": 73
+    },
+    {
+     "field": "financials.net_income.unit",
+     "citedBefore": 0,
+     "linesIn15Inputs": 66
+    },
+    {
+     "field": "financials.cash.instant.#.accession",
+     "citedBefore": 0,
+     "linesIn15Inputs": 43
+    },
+    {
+     "field": "resolved.cik",
+     "citedBefore": 0,
+     "linesIn15Inputs": 73
+    },
+    {
+     "field": "resolved.ticker",
+     "citedBefore": 0,
+     "linesIn15Inputs": 73
+    },
+    {
+     "field": "resolved.input",
+     "citedBefore": 0,
+     "linesIn15Inputs": 73
+    },
+    {
+     "field": "large_holdings.filings.#.reporting_persons.#.shared_dispositive",
+     "citedBefore": 0,
+     "linesIn15Inputs": 32
+    },
+    {
+     "field": "large_holdings.filings.#.reporting_persons.#.shared_voting",
+     "citedBefore": 0,
+     "linesIn15Inputs": 32
+    },
+    {
+     "field": "financials.cash.instant.#.filed",
+     "citedBefore": 0,
+     "linesIn15Inputs": 43
+    },
+    {
+     "field": "large_holdings.filings.#.reporting_persons.#.sole_dispositive",
+     "citedBefore": 0,
+     "linesIn15Inputs": 32
+    },
+    {
+     "field": "financials.cash.instant.#.value",
+     "citedBefore": 0,
+     "linesIn15Inputs": 43
+    },
+    {
+     "field": "resolved.token.solana_mint",
+     "citedBefore": 0,
+     "linesIn15Inputs": 29
+    },
+    {
+     "field": "financials.cash.instant.#.end",
+     "citedBefore": 0,
+     "linesIn15Inputs": 43
+    },
+    {
+     "field": "financials.revenue.quarterly.#.accession",
+     "citedBefore": 0,
+     "linesIn15Inputs": 32,
+     "note": "other quarters (the latest and the one a year before are shown)"
+    },
+    {
+     "field": "large_holdings.filings.#.reporting_persons.#.cik",
+     "citedBefore": 0,
+     "linesIn15Inputs": 36
+    },
+    {
+     "field": "large_holdings.filings.#.reporting_persons.#.shares",
+     "citedBefore": 0,
+     "linesIn15Inputs": 32
+    },
+    {
+     "field": "large_holdings.filings.#.reporting_persons.#.sole_voting",
+     "citedBefore": 0,
+     "linesIn15Inputs": 32
+    },
+    {
+     "field": "financials.cash.instant.#.form",
+     "citedBefore": 0,
+     "linesIn15Inputs": 43
+    },
+    {
+     "field": "large_holdings.filings.#.url",
+     "citedBefore": 0,
+     "linesIn15Inputs": 16
+    },
+    {
+     "field": "ticker",
+     "citedBefore": 0,
+     "linesIn15Inputs": 73
+    },
+    {
+     "field": "financials.cash.instant.#.start",
+     "citedBefore": 0,
+     "linesIn15Inputs": 43
+    },
+    {
+     "field": "large_holdings.filings.#.reporting_persons.#.type",
+     "citedBefore": 0,
+     "linesIn15Inputs": 32
+    },
+    {
+     "field": "financials.revenue.quarterly.#.start",
+     "citedBefore": 0,
+     "linesIn15Inputs": 32,
+     "note": "other quarters (the latest and the one a year before are shown)"
+    },
+    {
+     "field": "large_holdings.filings.#.xml_url",
+     "citedBefore": 0,
+     "linesIn15Inputs": 16
+    },
+    {
+     "field": "resolved.token.issuer",
+     "citedBefore": 0,
+     "linesIn15Inputs": 29
+    },
+    {
+     "field": "resolved.token",
+     "citedBefore": 0,
+     "linesIn15Inputs": 44
+    },
+    {
+     "field": "large_holdings.filings.#.issuer.name",
+     "citedBefore": 0,
+     "linesIn15Inputs": 16
+    },
+    {
+     "field": "large_holdings.filings.#.class_title",
+     "citedBefore": 0,
+     "linesIn15Inputs": 16
+    },
+    {
+     "field": "resolved.token.symbol",
+     "citedBefore": 0,
+     "linesIn15Inputs": 29
+    },
+    {
+     "field": "large_holdings.filings.#.published_at",
+     "citedBefore": 0,
+     "linesIn15Inputs": 16
+    },
+    {
+     "field": "large_holdings.filings.#.accepted_at",
+     "citedBefore": 0,
+     "linesIn15Inputs": 16
+    },
+    {
+     "field": "large_holdings.filings.#.market.reason",
+     "citedBefore": 0,
+     "linesIn15Inputs": 16
+    },
+    {
+     "field": "large_holdings.filings.#.published_basis",
+     "citedBefore": 0,
+     "linesIn15Inputs": 16
+    },
+    {
+     "field": "large_holdings.filings.#.accession",
+     "citedBefore": 0,
+     "linesIn15Inputs": 16
+    },
+    {
+     "field": "financials.cash.tag",
+     "citedBefore": 0,
+     "linesIn15Inputs": 13
+    },
+    {
+     "field": "source.times",
+     "citedBefore": 0,
+     "linesIn15Inputs": 4
+    },
+    {
+     "field": "financials.eps_diluted.instant",
+     "citedBefore": 0,
+     "linesIn15Inputs": 17
+    },
+    {
+     "field": "financials.revenue.quarterly.#.filed",
+     "citedBefore": 0,
+     "linesIn15Inputs": 16,
+     "note": "other quarters (the latest and the one a year before are shown)"
+    },
+    {
+     "field": "large_holdings.filings.#.issuer.cusip",
+     "citedBefore": 0,
+     "linesIn15Inputs": 16
+    },
+    {
+     "field": "large_holdings.filings.#.issuer.cik",
+     "citedBefore": 0,
+     "linesIn15Inputs": 16
+    },
+    {
+     "field": "financials.revenue.quarterly.#.end",
+     "citedBefore": 0,
+     "linesIn15Inputs": 16,
+     "note": "other quarters (the latest and the one a year before are shown)"
+    },
+    {
+     "field": "financials.revenue.quarterly.#.value",
+     "citedBefore": 0,
+     "linesIn15Inputs": 16,
+     "note": "other quarters (the latest and the one a year before are shown)"
+    },
+    {
+     "field": "financials.revenue.quarterly.#.form",
+     "citedBefore": 0,
+     "linesIn15Inputs": 16,
+     "note": "other quarters (the latest and the one a year before are shown)"
+    },
+    {
+     "field": "large_holdings.filings.#.amendment_no",
+     "citedBefore": 0,
+     "linesIn15Inputs": 16
+    },
+    {
+     "field": "source.processed_by",
+     "citedBefore": 0,
+     "linesIn15Inputs": 4
+    },
+    {
+     "field": "large_holdings.filings.#.schedule",
+     "citedBefore": 0,
+     "linesIn15Inputs": 16
+    },
+    {
+     "field": "large_holdings.filings.#.read",
+     "citedBefore": 0,
+     "linesIn15Inputs": 16
+    },
+    {
+     "field": "financials.revenue.tag",
+     "citedBefore": 0,
+     "linesIn15Inputs": 8
+    },
+    {
+     "field": "large_holdings.filings.#.previous_note",
+     "citedBefore": 0,
+     "linesIn15Inputs": 8
+    },
+    {
+     "field": "financials.cash.quarterly",
+     "citedBefore": 0,
+     "linesIn15Inputs": 13
+    },
+    {
+     "field": "financials.cash.annual",
+     "citedBefore": 0,
+     "linesIn15Inputs": 13
+    },
+    {
+     "field": "notice",
+     "citedBefore": 0,
+     "linesIn15Inputs": 3
+    },
+    {
+     "field": "large_holdings.since",
+     "citedBefore": 0,
+     "linesIn15Inputs": 12
+    },
+    {
+     "field": "financials.cash.unit",
+     "citedBefore": 0,
+     "linesIn15Inputs": 13
+    },
+    {
+     "field": "current_reports.#.index_url",
+     "citedBefore": 0,
+     "linesIn15Inputs": 4
+    },
+    {
+     "field": "large_holdings.total_since",
+     "citedBefore": 0,
+     "linesIn15Inputs": 12
+    },
+    {
+     "field": "financials.operating_income.annual",
+     "citedBefore": 0,
+     "linesIn15Inputs": 8
+    },
+    {
+     "field": "large_holdings.filings.#.previous_accession",
+     "citedBefore": 0,
+     "linesIn15Inputs": 8
+    },
+    {
+     "field": "large_holdings.filings.#.rule.#",
+     "citedBefore": 0,
+     "linesIn15Inputs": 8
+    },
+    {
+     "field": "company.cik",
+     "citedBefore": 0,
+     "linesIn15Inputs": 12
+    },
+    {
+     "field": "company.tickers.#",
+     "citedBefore": 0,
+     "linesIn15Inputs": 12
+    },
+    {
+     "field": "financials.eps_diluted.annual",
+     "citedBefore": 0,
+     "linesIn15Inputs": 8
+    },
+    {
+     "field": "financials.net_income.annual",
+     "citedBefore": 0,
+     "linesIn15Inputs": 8
+    },
+    {
+     "field": "current_reports.#.url",
+     "citedBefore": 0,
+     "linesIn15Inputs": 4
+    },
+    {
+     "field": "financials.revenue.instant",
+     "citedBefore": 0,
+     "linesIn15Inputs": 8
+    },
+    {
+     "field": "financials.revenue.annual",
+     "citedBefore": 0,
+     "linesIn15Inputs": 8
+    },
+    {
+     "field": "full.contains",
+     "citedBefore": 0,
+     "linesIn15Inputs": 3
+    },
+    {
+     "field": "financials.revenue.unit",
+     "citedBefore": 0,
+     "linesIn15Inputs": 8
+    },
+    {
+     "field": "source.filing_list",
+     "citedBefore": 0,
+     "linesIn15Inputs": 4
+    },
+    {
+     "field": "current_reports.#.published_at",
+     "citedBefore": 0,
+     "linesIn15Inputs": 4
+    },
+    {
+     "field": "full.charged",
+     "citedBefore": 0,
+     "linesIn15Inputs": 3
+    },
+    {
+     "field": "current_reports.#.market.reason",
+     "citedBefore": 0,
+     "linesIn15Inputs": 4
+    },
+    {
+     "field": "current_reports.#.published_basis",
+     "citedBefore": 0,
+     "linesIn15Inputs": 4
+    },
+    {
+     "field": "source.provider",
+     "citedBefore": 0,
+     "linesIn15Inputs": 4
+    },
+    {
+     "field": "current_reports.#.accession",
+     "citedBefore": 0,
+     "linesIn15Inputs": 4
+    },
+    {
+     "field": "full.url",
+     "citedBefore": 0,
+     "linesIn15Inputs": 3
+    },
+    {
+     "field": "source.pipeline",
+     "citedBefore": 0,
+     "linesIn15Inputs": 4
+    },
+    {
+     "field": "source.limits.large_holdings_listed",
+     "citedBefore": 0,
+     "linesIn15Inputs": 4
+    },
+    {
+     "field": "source.limits.large_holdings_read",
+     "citedBefore": 0,
+     "linesIn15Inputs": 4
+    },
+    {
+     "field": "source.limits.current_reports",
+     "citedBefore": 0,
+     "linesIn15Inputs": 4
+    },
+    {
+     "field": "source.limits.tender_offers",
+     "citedBefore": 0,
+     "linesIn15Inputs": 4
+    },
+    {
+     "field": "last_updated",
+     "citedBefore": 0,
+     "linesIn15Inputs": 3
+    },
+    {
+     "field": "full.jpyc_network",
+     "citedBefore": 0,
+     "linesIn15Inputs": 3
+    },
+    {
+     "field": "result_counts.excluded",
+     "citedBefore": 0,
+     "linesIn15Inputs": 3
+    },
+    {
+     "field": "result_counts.partial",
+     "citedBefore": 0,
+     "linesIn15Inputs": 3
+    },
+    {
+     "field": "result_counts.pending",
+     "citedBefore": 0,
+     "linesIn15Inputs": 3
+    },
+    {
+     "field": "full.price_usdc",
+     "citedBefore": 0,
+     "linesIn15Inputs": 3
+    },
+    {
+     "field": "full.price_jpyc",
+     "citedBefore": 0,
+     "linesIn15Inputs": 3
+    },
+    {
+     "field": "full.network",
+     "citedBefore": 0,
+     "linesIn15Inputs": 3
+    },
+    {
+     "field": "result_counts.miss",
+     "citedBefore": 0,
+     "linesIn15Inputs": 3
+    },
+    {
+     "field": "result_counts.hit",
+     "citedBefore": 0,
+     "linesIn15Inputs": 3
+    },
+    {
+     "field": "latest_verdict",
+     "citedBefore": 0,
+     "linesIn15Inputs": 3
+    },
+    {
+     "field": "full.scheme",
+     "citedBefore": 0,
+     "linesIn15Inputs": 3
+    },
+    {
+     "field": "result_counts.na",
+     "citedBefore": 0,
+     "linesIn15Inputs": 3
+    },
+    {
+     "field": "condition_count",
+     "citedBefore": 0,
+     "linesIn15Inputs": 3
+    }
+   ]
+  },
+  "edinet402.signals": {
+   "show": [
+    "**"
+   ]
+  },
+  "aa.roundtrip": {
+   "show": [
+    "test_usd",
+    "usdc_back",
+    "loss_pct"
+   ],
+   "hidden": [
+    {
+     "field": "route_buy",
+     "citedBefore": 0,
+     "linesIn15Inputs": 109
+    },
+    {
+     "field": "route_sell",
+     "citedBefore": 0,
+     "linesIn15Inputs": 109
+    }
+   ]
+  },
+  "aa.positions": {
+   "show": [
+    "",
+    "#.chain",
+    "#.symbol",
+    "#.costUsd",
+    "#.valueUsd",
+    "#.openedAt"
+   ],
+   "hidden": [
+    {
+     "field": "#.token",
+     "citedBefore": 0,
+     "linesIn15Inputs": 9
+    }
+   ]
+  },
+  "aa.limits": {
+   "show": [
+    "**"
+   ]
+  }
+ },
+ "_hiddenFrom": {
+  "inputs": 15,
+  "decisionsWithClaims": 13,
+  "citations": 210,
+  "citationsNowHidden": 0,
+  "charsBefore": 2441563,
+  "charsAfter": 578162
+ }
+}

@@ -5,7 +5,10 @@
  *   1. A candidate that is the same as a position held (the same token, or the
  *      same stock on the other chain: NVDAc on Base and NVDAx on Solana) is left out.
  *   2. The rest are ranked by 24h volume ÷ liquidity, highest first; a tie goes
- *      to the smaller round-trip loss. No volume or liquidity: ranked last.
+ *      to the smaller round-trip loss. No volume or liquidity: ranked last. A token
+ *      already up TRADING_SURGE_DEPRIORITIZE_PCT (30%) or more in 24h (CoinGecko's
+ *      24h change) goes after every other one: not left out, so it still reaches
+ *      Claude when nothing else does.
  *   3. Each source with a candidate (tokenized stocks, xStocks, trending, major
  *      tokens, Nansen's) gets its best one in first, then the places left go by rank.
  *
@@ -15,7 +18,7 @@
 import type { Candidate } from "./pick";
 
 export const RANK_RULE =
-  "after the safety filters and the round trip: candidates the same as a held position left out (the same token, or the same stock on the other chain); ranked by 24h volume ÷ liquidity, highest first, a tie to the smaller round-trip loss, no volume or liquidity last; the best of each source first (tokenized stocks, xStocks, trending, major tokens, Nansen), then the places left by rank";
+  "after the safety filters and the round trip: candidates the same as a held position left out (the same token, or the same stock on the other chain); a token already up the surge threshold or more in 24h goes after every other one; then by 24h volume ÷ liquidity, highest first, a tie to the smaller round-trip loss, no volume or liquidity last; the best of each source first (tokenized stocks, xStocks, trending, major tokens, Nansen), then the places left by rank";
 
 export type SourceGroup = "stocks" | "xstocks" | "trending" | "major" | "nansen" | "manual";
 
@@ -29,6 +32,9 @@ export interface RankRow {
   /** 24h volume ÷ liquidity (null when either is missing). */
   turnover: number | null;
   lossPct: number | null;
+  /** CoinGecko's 24h change, and whether it put the token after the rest (≥ the surge threshold). */
+  h24Pct: number | null;
+  surged: boolean;
   /** Why it is in ("best of its source", "by rank"), or out ("over the limit", "same as held X"). */
   why: string;
 }
@@ -36,6 +42,8 @@ export interface RankRow {
 export interface Ranking {
   rule: string;
   max: number;
+  /** The 24h change at or above which a token goes after the rest. */
+  surgePct: number;
   /** Candidates that passed every filter and the round trip. */
   passed: number;
   given: RankRow[];
@@ -55,14 +63,17 @@ export function assetKey(symbol: string | null, stock: boolean): string | null {
 
 export function rankCandidates(
   cands: Candidate[],
-  o: { max: number; chain: "base" | "solana"; held: Array<{ token: string; symbol: string | null; stock?: boolean }>; isStock: (c: Candidate) => boolean }
+  o: { max: number; chain: "base" | "solana"; held: Array<{ token: string; symbol: string | null; stock?: boolean }>; isStock: (c: Candidate) => boolean; surgePct?: number }
 ): { chosen: Candidate[]; ranking: Ranking } {
+  const surge = o.surgePct ?? 30;
   const heldTokens = new Set(o.held.map((p) => p.token.toLowerCase()));
   const heldKeys = new Map(o.held.map((p) => [assetKey(p.symbol, !!p.stock), p.symbol ?? p.token] as const).filter(([k]) => k));
   const row = (c: Candidate, why: string, rank = 0): RankRow => {
     const vol = c.pool.volume24hUsd ?? null;
     const liq = c.pool.reserveUsd ?? null;
-    return { rank, token: c.pool.base.address, symbol: c.pool.base.symbol, source: sourceGroup(c, o.chain), volume24hUsd: vol, liquidityUsd: liq, turnover: vol !== null && liq ? Math.round((vol / liq) * 10_000) / 10_000 : null, lossPct: c.sell?.lossPct ?? null, why };
+    const h24 = c.pool.priceChangePct?.h24;
+    const h24Pct = h24 === undefined || h24 === null || !Number.isFinite(Number(h24)) ? null : Number(h24);
+    return { rank, token: c.pool.base.address, symbol: c.pool.base.symbol, source: sourceGroup(c, o.chain), volume24hUsd: vol, liquidityUsd: liq, turnover: vol !== null && liq ? Math.round((vol / liq) * 10_000) / 10_000 : null, lossPct: c.sell?.lossPct ?? null, h24Pct, surged: h24Pct !== null && h24Pct >= surge, why };
   };
   const held: RankRow[] = [];
   const open: Candidate[] = [];
@@ -74,6 +85,7 @@ export function rankCandidates(
   }
   const scored = open.map((c, i) => ({ c, r: row(c, ""), i }));
   scored.sort((a, b) => {
+    if (a.r.surged !== b.r.surged) return a.r.surged ? 1 : -1;
     const ta = a.r.turnover ?? -1;
     const tb = b.r.turnover ?? -1;
     if (tb !== ta) return tb - ta;
@@ -92,18 +104,18 @@ export function rankCandidates(
     if (seen.has(s.r.source)) continue;
     seen.add(s.r.source);
     taken.add(s.r.rank);
-    s.r.why = "best of its source";
+    s.r.why = s.r.surged ? `best of its source (24h +${s.r.h24Pct}%: moved back, nothing else from this source)` : "best of its source";
   }
   for (const s of scored) {
     if (taken.size >= max) break;
     if (taken.has(s.r.rank)) continue;
     taken.add(s.r.rank);
-    s.r.why = "by rank";
+    s.r.why = s.r.surged ? `by rank (24h +${s.r.h24Pct}%: moved back)` : "by rank";
   }
-  for (const s of scored) if (!taken.has(s.r.rank)) s.r.why = `over the limit of ${max}`;
+  for (const s of scored) if (!taken.has(s.r.rank)) s.r.why = s.r.surged ? `24h +${s.r.h24Pct}%: moved back, over the limit of ${max}` : `over the limit of ${max}`;
   const given = scored.filter((s) => taken.has(s.r.rank));
   return {
     chosen: given.map((s) => s.c),
-    ranking: { rule: RANK_RULE, max, passed: cands.length, given: given.map((s) => s.r), cut: scored.filter((s) => !taken.has(s.r.rank)).map((s) => s.r), held },
+    ranking: { rule: RANK_RULE, max, surgePct: surge, passed: cands.length, given: given.map((s) => s.r), cut: scored.filter((s) => !taken.has(s.r.rank)).map((s) => s.r), held },
   };
 }

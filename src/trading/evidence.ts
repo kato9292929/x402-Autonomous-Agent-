@@ -37,34 +37,56 @@ const MAX_LEAVES = 250;
 const MAX_TEXT = 300;
 const safeKey = (k: string) => k.replace(/[\s.`=]+/g, "_");
 
+/** Which ids are sent to Claude (config/claude-fields.json); `root` is the answer the id belongs to. */
+export type ShowFilter = (id: string, root?: unknown) => boolean;
+
+/** Every leaf kept and checkable, however many are shown (a guard against a runaway answer). */
+const MAX_KEPT = 20_000;
+
 export class EvidenceBook {
   readonly items = new Map<string, EvidenceItem>();
+  /** Lines sent to Claude, and values kept but not sent. */
+  readonly counts = { shown: 0, hidden: 0 };
 
-  /** One value; returns its line. */
-  put(id: string, value: unknown, source: EvidenceSource): string {
+  constructor(private readonly show: ShowFilter = () => true) {}
+
+  /** One value, always kept; returns its line, or "" when it is not sent to Claude. */
+  put(id: string, value: unknown, source: EvidenceSource, root?: unknown): string {
     const v: EvidenceItem["value"] =
       value === null || value === undefined ? null : typeof value === "number" || typeof value === "boolean" ? value : String(value).slice(0, MAX_TEXT);
     this.items.set(id, { id, value: v, source });
+    if (!this.show(id, root)) {
+      this.counts.hidden++;
+      return "";
+    }
+    this.counts.shown++;
     return `\`${id}\` = ${typeof v === "string" ? JSON.stringify(v) : String(v)}`;
   }
 
-  /** Every leaf of a JSON answer under `prefix` (field names kept); returns its lines. */
+  /** Every leaf of a JSON answer under `prefix` (field names kept), all kept; returns the lines sent to Claude (at most `max`). */
   add(prefix: string, json: unknown, source: EvidenceSource, max = MAX_LEAVES): string[] {
     const lines: string[] = [];
+    let kept = 0;
     let cut = 0;
-    const walk = (x: unknown, path: string) => {
+    const one = (path: string, v: unknown) => {
+      if (kept++ >= MAX_KEPT) return;
+      const line = this.put(path, v, source, json);
+      if (!line) return;
       if (lines.length >= max) {
         cut++;
         return;
       }
+      lines.push(line);
+    };
+    const walk = (x: unknown, path: string) => {
       if (Array.isArray(x)) {
-        if (!x.length) lines.push(this.put(path, "(empty list)", source));
+        if (!x.length) one(path, "(empty list)");
         x.forEach((v, i) => walk(v, `${path}.${i}`));
       } else if (x && typeof x === "object") {
         const e = Object.entries(x as Record<string, unknown>);
-        if (!e.length) lines.push(this.put(path, "(empty)", source));
+        if (!e.length) one(path, "(empty)");
         for (const [k, v] of e) walk(v, `${path}.${safeKey(k)}`);
-      } else lines.push(this.put(path, x, source));
+      } else one(path, x);
     };
     walk(json, prefix);
     if (cut) lines.push(`(${cut} more values under ${prefix} not shown)`);

@@ -111,7 +111,7 @@ export interface Performance {
   /** Idle Base USDC in Morpho: put in, taken out, the value now and the interest (value − what is still in). */
   morpho: MorphoSummary | null;
   /** Claude's cost and the data per cycle, by JST day and chain (oldest first): how the candidate limit shows. */
-  perCycle: Array<{ day: string; chain: Chain; cycles: number; decisions: number; claudeUsd: number; dataUsd: number; claudePerDecisionUsd: number | null; dataPerDecisionUsd: number | null; candidatesGiven: number | null }>;
+  perCycle: Array<{ day: string; chain: Chain; cycles: number; decisions: number; claudeUsd: number; dataUsd: number; claudePerDecisionUsd: number | null; dataPerDecisionUsd: number | null; candidatesGiven: number | null; inputTokensPerDecision: number | null; retried: number; retryRate: number | null }>;
   autonomous: Tally;
   manual: Tally;
   byChainKind: Array<{ chain: Chain; kind: TradeKind } & Tally>;
@@ -197,7 +197,7 @@ export function buildPerformance(input: {
   const trades: Trade[] = [];
   const earlier = { trades: 0, realizedUsd: 0 };
   const costsByChain: Record<Chain, Costs> = { base: emptyCosts(), solana: emptyCosts() };
-  const perCycle = new Map<string, Performance["perCycle"][number] & { dataOfDecisions: number; given: number; givenN: number }>();
+  const perCycle = new Map<string, Performance["perCycle"][number] & { dataOfDecisions: number; given: number; givenN: number; inputTokens: number }>();
 
   for (const r of live) {
     const chain = chainOf(r.chain);
@@ -209,7 +209,7 @@ export function buildPerformance(input: {
       c.dataUsd += data;
       const day = new Date(Date.parse(r.at) + 9 * 3_600_000).toISOString().slice(0, 10);
       const k = `${day}|${chain}`;
-      if (!perCycle.has(k)) perCycle.set(k, { day, chain, cycles: 0, decisions: 0, claudeUsd: 0, dataUsd: 0, claudePerDecisionUsd: null, dataPerDecisionUsd: null, candidatesGiven: null, dataOfDecisions: 0, given: 0, givenN: 0 });
+      if (!perCycle.has(k)) perCycle.set(k, { day, chain, cycles: 0, decisions: 0, claudeUsd: 0, dataUsd: 0, claudePerDecisionUsd: null, dataPerDecisionUsd: null, candidatesGiven: null, inputTokensPerDecision: null, retried: 0, retryRate: null, dataOfDecisions: 0, given: 0, givenN: 0, inputTokens: 0 });
       const g = perCycle.get(k)!;
       g.cycles++;
       g.dataUsd += data;
@@ -217,6 +217,8 @@ export function buildPerformance(input: {
         g.decisions++;
         g.claudeUsd += claudeCostUsd(r.decision.llm) ?? 0;
         g.dataOfDecisions += data;
+        g.inputTokens += r.decision.llm.usage?.inputTokens ?? 0;
+        if ((r.decision as { citationCheck?: { retried?: boolean } }).citationCheck?.retried) g.retried++;
         const given = (r as { ranking?: { given: unknown[] } | null }).ranking?.given.length ?? (r as { candidates?: unknown[] }).candidates?.length;
         if (given !== undefined) {
           g.given += given;
@@ -357,13 +359,15 @@ export function buildPerformance(input: {
     morpho: mo,
     perCycle: [...perCycle.values()]
       .sort((a, b) => (a.day === b.day ? (a.chain < b.chain ? -1 : 1) : a.day < b.day ? -1 : 1))
-      .map(({ dataOfDecisions, given, givenN, ...g }) => ({
+      .map(({ dataOfDecisions, given, givenN, inputTokens, ...g }) => ({
         ...g,
         claudeUsd: r6(g.claudeUsd),
         dataUsd: r6(g.dataUsd),
         claudePerDecisionUsd: g.decisions ? r6(g.claudeUsd / g.decisions) : null,
         dataPerDecisionUsd: g.decisions ? r6(dataOfDecisions / g.decisions) : null,
         candidatesGiven: givenN ? Math.round((given / givenN) * 10) / 10 : null,
+        inputTokensPerDecision: g.decisions ? Math.round(inputTokens / g.decisions) : null,
+        retryRate: g.decisions ? Math.round((g.retried / g.decisions) * 1000) / 1000 : null,
       })),
     costsByChain,
     trades,

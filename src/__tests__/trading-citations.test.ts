@@ -79,22 +79,81 @@ const llm = { model: "claude-opus-5-5", effort: "medium" as const };
 const good = (q: string) => ({ action: "buy", token: "XsNVDA", amount_usd: 10, claims: [claimFrom(q, "NVDA reported results, an 8-K with item 2.02", "edinet402.NVDAx.current_reports.0.form", "edinet402.NVDAx.current_reports.0.items.0.item"), claimFrom(q, "the round trip loses 0.2%", "aa.roundtrip.NVDAx.loss_pct")] });
 const uncitedNumber = (q: string) => ({ action: "buy", token: "XsNVDA", amount_usd: 10, claims: [claimFrom(q, "NVDA reported results and should rise 9% this week", "edinet402.NVDAx.current_reports.0.form")] });
 
-test("pick: a failed answer is sent back once with what failed; the second, correct answer is bought", async () => {
-  const c = claude([uncitedNumber, good]);
+test("pick: only the failed claim goes back, with the ids it may cite; the fix replaces that claim and the rest stay", async () => {
+  const twoClaims = (q: string) => ({ action: "buy", token: "XsNVDA", amount_usd: 10, claims: [claimFrom(q, "the round trip loses 0.2%", "aa.roundtrip.NVDAx.loss_pct"), claimFrom(q, "NVDA reported results and should rise 9% this week", "edinet402.NVDAx.current_reports.0.form")] });
+  const fix = (q: string) => ({ claims: [{ number: 2, ...claimFrom(q, "NVDA reported results in an 8-K, and the take profit is 5%", "edinet402.NVDAx.current_reports.0.form", "aa.limits.exit_rules_tokenized_stocks.take_profit_pct") }] });
+  const c = claude([twoClaims, fix]);
   const d = await pick([stockCand()], limits, [], { client: c.client, ...llm }, null, undefined, "solana");
   assert.equal(c.prompts.length, 2);
-  assert.match(c.prompts[1], /## Your previous answer was rejected by the citation check\n- claim 1 writes 9%, which none of its citations hold/);
+  const retry = c.prompts[1];
+  assert.match(retry, /### Claim 2: "NVDA reported results and should rise 9% this week"\nCited: edinet402\.NVDAx\.current_reports\.0\.form = 8-K\nFailed:\n- claim 2 writes 9%, which none of its citations hold\nIds you may cite for it:\n`edinet402\.NVDAx\.current_reports\.0\.form` = "8-K"/);
+  assert.ok(retry.includes("`aa.limits.exit_rules_tokenized_stocks.take_profit_pct` = 5"), "the conditions are offered");
+  assert.ok(!retry.includes("Claim 1") && !retry.includes("## Candidates") && !retry.includes("aa.roundtrip.NVDAx.usdc_back"), "not the whole input again, and not the claim that passed");
+  assert.ok(retry.length < c.prompts[0].length, `the retry (${retry.length} chars) is shorter than the first input (${c.prompts[0].length})`);
   assert.equal(d.action, "buy");
-  assert.equal(d.citationCheck!.retried, true);
+  assert.deepEqual(d.claims!.map((x) => x.claim), ["the round trip loses 0.2%", "NVDA reported results in an 8-K, and the take profit is 5%"]);
   assert.deepEqual(d.citationCheck!.attempts.map((a) => a.ok), [false, true]);
   assert.equal(d.citationCheck!.result, "ok");
-  const filing = d.citations!.find((x) => x.id === "edinet402.NVDAx.current_reports.0.items.0.item")!;
-  assert.deepEqual([filing.seller, filing.endpoint, filing.tx, filing.stored], ["EDINET402", "/api/solana-stocks/NVDAx", "5edinetTx", "2.02"]);
+  assert.deepEqual(d.citationCheck!.retry, { claims: [2], ids: d.citationCheck!.retry!.ids, replaced: [2], dropped: [], added: 0 });
   assert.equal(d.llm!.usage!.inputTokens, 2000, "both calls are counted in Claude's cost");
 });
 
+test("pick: a retry may drop a claim it cannot fix, and a buy with no value that is not a price gets the token's Nansen / EDINET402 ids for one new claim", async () => {
+  const priceOnly = (q: string) => ({ action: "buy", token: "XsNVDA", amount_usd: 10, claims: [claimFrom(q, "the round trip is cheap", "aa.roundtrip.NVDAx.loss_pct")] });
+  const add = (q: string) => ({ claims: [{ number: 0, ...claimFrom(q, "NVDA filed an 8-K", "edinet402.NVDAx.current_reports.0.form") }] });
+  const c = claude([priceOnly, add]);
+  const d = await pick([stockCand()], limits, [], { client: c.client, ...llm }, null, undefined, "solana");
+  assert.match(c.prompts[1], /### The answer as a whole \(add it as claim number 0\)\n- a buy must cite at least one value that is not a price/);
+  assert.equal(d.action, "buy");
+  assert.equal(d.citationCheck!.retry!.added, 1);
+  const drop = (q: string) => ({ action: "none", token: "", amount_usd: 0, claims: [claimFrom(q, "the round trip is cheap", "aa.roundtrip.NVDAx.loss_pct"), claimFrom(q, "it could rise 9%", "aa.roundtrip.NVDAx.loss_pct")] });
+  const n = await pick([stockCand()], limits, [], { client: claude([drop, () => ({ claims: [{ number: 2, claim: "", citations: [] }] })]).client, ...llm }, null, undefined, "solana");
+  assert.equal(n.citationCheck!.result, "ok");
+  assert.deepEqual(n.citationCheck!.retry!.dropped, [2]);
+  assert.deepEqual(n.claims!.map((x) => x.claim), ["the round trip is cheap"]);
+});
+
+test("the prompt: only config/claude-fields.json's fields are sent; every value is kept and a cited hidden value still checks; XBRL: the latest quarter and the year before", async () => {
+  const { shown, fieldOf, quartersShown, fieldsConfig } = await import("../trading/fields");
+  const cfg = fieldsConfig()!;
+  assert.ok(cfg && cfg.version);
+  assert.deepEqual(fieldOf("coingecko.trending.REPPO.attributes.volume_usd.h24"), { kind: "coingecko.trending", owner: "REPPO", rest: ["attributes", "volume_usd", "h24"] });
+  assert.equal(shown("coingecko.trending.REPPO.attributes.price_change_percentage.h24", cfg), true);
+  assert.equal(shown("coingecko.trending.REPPO.attributes.base_token_price_native_currency", cfg), false);
+  assert.equal(shown("coingecko.token_info.X.included.0.attributes.transactions.h1.buys", cfg), false, "the token info's pools are not sent");
+  assert.equal(shown("nansen.who_bought_sold.X.data.3.address", cfg), false);
+  assert.equal(shown("nansen.who_bought_sold.X.data.3.address_label", cfg), true);
+  assert.equal(shown("nansen.flow_intelligence.X.data.0.whale_net_flow_usd", cfg), true);
+  assert.equal(shown("nansen.flow_intelligence.X.data.0.whale_avg_flow_usd", cfg), false);
+  assert.equal(shown("aa.roundtrip.X.route_buy", cfg), false);
+  assert.equal(shown("aa.limits.exit_rules.max_hold_hours", cfg), true);
+  assert.equal(shown("aa.positions", cfg), true);
+  assert.equal(shown("edinet402.signals.NVDAx", cfg), true);
+  const company = { financials: { operating_income: { quarterly: [{ end: "2026-10-25", value: 77520000000, accession: "a" }, { end: "2026-07-26", value: 1 }, { end: "2026-04-26", value: 2 }, { end: "2025-10-26", value: 36010000000 }, { end: "2025-07-27", value: 3 }] } } };
+  assert.deepEqual([...quartersShown(company).get("operating_income")!], [0, 3]);
+  assert.equal(shown("edinet402.NVDA.financials.operating_income.quarterly.0.value", cfg, company), true);
+  assert.equal(shown("edinet402.NVDA.financials.operating_income.quarterly.3.value", cfg, company), true, "the same quarter a year before");
+  assert.equal(shown("edinet402.NVDA.financials.operating_income.quarterly.1.value", cfg, company), false);
+  assert.equal(shown("edinet402.NVDA.financials.operating_income.quarterly.0.accession", cfg, company), false);
+  // In a pick: the hidden values are kept and checkable.
+  const big = stockCand();
+  big.edinet = { ...big.edinet!, body: JSON.stringify({ current_reports: [{ form: "8-K", accepted: "2026-12-21T16:05:00-05:00", accession: "0001-26-1", items: [{ item: "2.02" }] }], ...company }) };
+  let sent = "";
+  const hiddenCite = (q: string) => {
+    sent = q;
+    return { action: "none", token: "", amount_usd: 0, claims: [{ claim: "an older quarter's operating income was 1", citations: [{ id: "edinet402.NVDAx.financials.operating_income.quarterly.1.value", value: "1" }] }] };
+  };
+  const d = await pick([big], limits, [], { client: claude([hiddenCite]).client, ...llm }, null, undefined, "solana");
+  assert.ok(sent.includes("`edinet402.NVDAx.financials.operating_income.quarterly.3.value` = 36010000000"));
+  assert.ok(!sent.includes("quarterly.1.value") && !sent.includes("accession"), "hidden fields are not sent");
+  assert.equal(d.citationCheck!.result, "ok", "a cited value Claude was not shown still checks against what was bought");
+  assert.ok(d.prompt!.hidden > 0 && d.prompt!.shown > 0);
+  assert.equal(d.prompt!.fields, cfg.version);
+});
+
 test("pick: two failed answers are not bought (見送り（引用不一致）), and there is no third call", async () => {
-  const c = claude([uncitedNumber, uncitedNumber, good]);
+  const stillBad = (q: string) => ({ claims: [{ number: 1, ...claimFrom(q, "NVDA filed and should rise 9% this week", "edinet402.NVDAx.current_reports.0.form") }] });
+  const c = claude([uncitedNumber, stillBad, good]);
   const d = await pick([stockCand()], limits, [], { client: c.client, ...llm }, null, undefined, "solana");
   assert.equal(c.prompts.length, 2);
   assert.equal(d.action, "none");

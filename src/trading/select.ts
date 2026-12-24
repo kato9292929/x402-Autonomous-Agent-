@@ -191,7 +191,7 @@ export interface SelectRun {
   /** The candidates given to Claude and those left out (over the limit, or the same as a held position), with the values they were ranked by. */
   ranking?: Ranking | null;
   /** Claude this cycle: tokens in and out (both calls when the answer was sent back) and their cost. */
-  claude?: { calls: number; inputTokens: number; outputTokens: number; costUsd: number | null } | null;
+  claude?: { calls: number; inputTokens: number; outputTokens: number; costUsd: number | null; fields?: string; linesShown?: number; valuesHidden?: number; retry?: { claims: number[]; ids: number } | null } | null;
   notes: string[];
   errors: string[];
 }
@@ -638,7 +638,7 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
   // 4c. At most TRADING_CLAUDE_MAX_CANDIDATES go to Claude, chosen in code (rank.ts); Nansen and
   //     EDINET402 below are bought only for them.
   if (!opts.force) {
-    const rk = rankCandidates(cands, { max: cfg.claudeMaxCandidates, chain: chain.id, held: heldAll.map((p) => ({ token: p.token, symbol: p.symbol, stock: p.stock })), isStock: (c) => c.source === "stocks" || chain.isStock(c.pool.base) });
+    const rk = rankCandidates(cands, { max: cfg.claudeMaxCandidates, chain: chain.id, held: heldAll.map((p) => ({ token: p.token, symbol: p.symbol, stock: p.stock })), isStock: (c) => c.source === "stocks" || chain.isStock(c.pool.base), surgePct: cfg.surgeDeprioritizePct });
     r.ranking = rk.ranking;
     cands.splice(0, cands.length, ...rk.chosen);
     r.candidates = rk.chosen.map((c) => r.candidates.find((x) => x.token === c.pool.base.address)).filter((x): x is SelectRun["candidates"][number] => !!x);
@@ -714,7 +714,15 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
     const u = d.llm.usage;
     const price = CLAUDE_USD_PER_MTOK[d.llm.modelServed ?? d.llm.modelRequested];
     const calls = (d as { citationCheck?: { retried?: boolean } }).citationCheck?.retried ? 2 : 1;
-    r.claude = { calls, inputTokens: u?.inputTokens ?? 0, outputTokens: u?.outputTokens ?? 0, costUsd: u ? (price ? r6((u.inputTokens * price[0] + u.outputTokens * price[1]) / 1e6) : null) : 0 };
+    const cc = (d as { citationCheck?: { retry?: { claims: number[]; ids: number } | null } }).citationCheck;
+    r.claude = {
+      calls,
+      inputTokens: u?.inputTokens ?? 0,
+      outputTokens: u?.outputTokens ?? 0,
+      costUsd: u ? (price ? r6((u.inputTokens * price[0] + u.outputTokens * price[1]) / 1e6) : null) : 0,
+      ...(d.prompt ? { fields: d.prompt.fields, linesShown: d.prompt.shown, valuesHidden: d.prompt.hidden } : {}),
+      retry: cc?.retry ? { claims: cc.retry.claims, ids: cc.retry.ids } : null,
+    };
   }
   const { llm, ...rest } = d;
   r.decision = { ...rest, llm: await keepLlm(r.id, llm), ...(llm ? { usedNansen: usedNansen(d.usedData), usedEdinet: usedEdinet(d.usedData) } : {}) };

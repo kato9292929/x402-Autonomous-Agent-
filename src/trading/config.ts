@@ -75,6 +75,7 @@
  *   TRADING_CLAUDE_MAX_CANDIDATES (5) are given to Claude, chosen in code (rank.ts):
  *   not the same as a held position, by 24h volume ÷ liquidity, the best of each source first.
  *   Nansen and EDINET402 are bought only for those.
+ *   TRADING_SURGE_DEPRIORITIZE_PCT (30): a token already up this much in 24h goes after the rest.
  */
 
 /** base.org/stocks, 2026-12-07 (+ ANTc, 2026-12-22). */
@@ -159,6 +160,8 @@ export interface Settings {
   morpho: { enabled: boolean; minUsd: number };
   /** The most candidates Claude is given in one cycle (rank.ts chooses them). */
   claudeMaxCandidates: number;
+  /** A token up this much or more in 24h goes after the other candidates (not left out). */
+  surgeDeprioritizePct: number;
   /** A buy must cite a value that is not a price (Nansen or EDINET402); TRADING_CITE_NONPRICE=false drops it. */
   citeNonPrice: boolean;
   selectEveryMs: number;
@@ -238,6 +241,7 @@ export function settings(env: Env = process.env): Settings {
     majorTokens: MAJOR_TOKENS,
     morpho: { enabled: env.TRADING_MORPHO !== "false", minUsd: num(env.TRADING_MORPHO_MIN_USD, 1, 0) },
     claudeMaxCandidates: Math.max(1, Math.floor(num(env.TRADING_CLAUDE_MAX_CANDIDATES, 5, 1))),
+    surgeDeprioritizePct: num(env.TRADING_SURGE_DEPRIORITIZE_PCT, 30, 0),
     citeNonPrice: env.TRADING_CITE_NONPRICE !== "false",
     selectEveryMs: num(env.TRADING_SELECT_EVERY_MIN, 180, 5) * 60_000,
     exitEveryMs: num(env.TRADING_EXIT_EVERY_MIN, 5, 1) * 60_000,
