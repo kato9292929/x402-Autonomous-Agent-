@@ -1016,6 +1016,10 @@ async function loadPerf() {
     const list = p.trades.length
       ? `<div class="perf__scroll"><table class="perf__table perf__trades"><thead><tr><th>${L('日時', 'When')}</th><th>${L('チェーン', 'Chain')}</th><th>${L('銘柄', 'Token')}</th><th class="num">${L('買い', 'Buy')}</th><th class="num">${L('売り', 'Sell')}</th><th class="num">${L('損益', 'P&L')}</th><th>${L('売った理由', 'Exit')}</th><th>tx</th><th>${L('Claude の判断理由', "Claude's reason")}</th></tr></thead><tbody>${trades}</tbody></table></div>`
       : '';
+    const pc = (p.perCycle || []).slice(-14);
+    const perCycle = pc.length
+      ? `<h4 class="perf__sub-title">${esc(L('1 回の判断あたりの Claude 代とデータ代', 'Claude and data per decision'))}</h4><div class="perf__scroll"><table class="perf__table"><thead><tr><th>${L('日付 (JST)', 'Day (JST)')}</th><th>${L('チェーン', 'Chain')}</th><th class="num">${L('選定', 'Cycles')}</th><th class="num">${L('判断', 'Decisions')}</th><th class="num">${L('渡した候補', 'Candidates given')}</th><th class="num">${L('Claude / 判断', 'Claude / decision')}</th><th class="num">${L('データ / 判断', 'Data / decision')}</th></tr></thead><tbody>${pc.map((g) => `<tr><td class="mono">${esc(g.day)}</td><td>${chainName(g.chain)}</td><td class="num">${g.cycles}</td><td class="num">${g.decisions}</td><td class="num">${g.candidatesGiven == null ? '—' : g.candidatesGiven}</td><td class="num">${g.claudePerDecisionUsd == null ? '—' : '$' + g.claudePerDecisionUsd.toFixed(3)}</td><td class="num">${g.dataPerDecisionUsd == null ? '—' : '$' + g.dataPerDecisionUsd.toFixed(3)}</td></tr>`).join('')}</tbody></table></div>`
+      : '';
     const mo = p.morpho;
     const morphoLine = mo
       ? `<p class="perf__line">${esc(L(
@@ -1039,6 +1043,7 @@ async function loadPerf() {
       ${bySource}
       ${list}
       ${declined}
+      ${perCycle}
       ${morphoLine}
       <p class="settle__note">${esc(L(
         `差し引き = 実現損益 + 含み損益（保有中の銘柄を売るときの見積りで評価、5 分ごとに更新）+ Morpho の利息 − データ代 − Claude 代 − ガス代（Morpho の分を含む）。起点より前の本番の売買（${p.earlier.trades} 件、実現 ${sgn(p.earlier.realizedUsd, 4)}）と dry-run は含めません。`,

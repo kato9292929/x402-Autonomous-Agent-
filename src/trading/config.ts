@@ -70,6 +70,11 @@
  * USDC vault, fixed in config/morpho.json (deposits and withdrawals only, never a borrow).
  *   TRADING_MORPHO             "false" stops the deposits (withdrawals before a buy still run)
  *   TRADING_MORPHO_MIN_USD     1   no deposit below this, nor below the gas it would cost
+ *
+ * Candidates for Claude (2026-12-24): after every filter and round trip, at most
+ *   TRADING_CLAUDE_MAX_CANDIDATES (5) are given to Claude, chosen in code (rank.ts):
+ *   not the same as a held position, by 24h volume ÷ liquidity, the best of each source first.
+ *   Nansen and EDINET402 are bought only for those.
  */
 
 /** base.org/stocks, 2026-12-07 (+ ANTc, 2026-12-22). */
@@ -152,6 +157,8 @@ export interface Settings {
   majorTokens: typeof MAJOR_TOKENS;
   /** Idle USDC in Morpho (Base). */
   morpho: { enabled: boolean; minUsd: number };
+  /** The most candidates Claude is given in one cycle (rank.ts chooses them). */
+  claudeMaxCandidates: number;
   /** A buy must cite a value that is not a price (Nansen or EDINET402); TRADING_CITE_NONPRICE=false drops it. */
   citeNonPrice: boolean;
   selectEveryMs: number;
@@ -230,6 +237,7 @@ export function settings(env: Env = process.env): Settings {
     majorTop: Math.floor(num(env.TRADING_MAJORS_TOP, 3, 0)),
     majorTokens: MAJOR_TOKENS,
     morpho: { enabled: env.TRADING_MORPHO !== "false", minUsd: num(env.TRADING_MORPHO_MIN_USD, 1, 0) },
+    claudeMaxCandidates: Math.max(1, Math.floor(num(env.TRADING_CLAUDE_MAX_CANDIDATES, 5, 1))),
     citeNonPrice: env.TRADING_CITE_NONPRICE !== "false",
     selectEveryMs: num(env.TRADING_SELECT_EVERY_MIN, 180, 5) * 60_000,
     exitEveryMs: num(env.TRADING_EXIT_EVERY_MIN, 5, 1) * 60_000,

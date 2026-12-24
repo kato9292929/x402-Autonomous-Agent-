@@ -48,6 +48,21 @@ export interface LogEntry {
   morpho?: { action: string; amountUsd: number; ok: boolean; reason: string; vault: string; apy: number | null; interestUsd: number | null; txs: Array<{ description: string; hash: string | null; url: string | null }>; why: string | null };
   /** The Morpho moves a select made (before the buy, after the cycle). */
   morphoNote?: string | null;
+  /** The candidate limit: who was given to Claude and who was left out, with the values they were ranked by. */
+  ranking?: { max: number; rule: string; given: LogRankRow[]; cut: LogRankRow[]; held: LogRankRow[] } | null;
+  /** Claude this cycle: calls, tokens and cost. */
+  claude?: { calls: number; inputTokens: number; outputTokens: number; costUsd: number | null } | null;
+}
+
+export interface LogRankRow {
+  rank: number;
+  symbol: string;
+  source: string;
+  turnover: number | null;
+  volume24hUsd: number | null;
+  liquidityUsd: number | null;
+  lossPct: number | null;
+  why: string;
 }
 
 export const jstDayOf = (at: string) => new Date(Date.parse(at) + 9 * 3_600_000).toISOString().slice(0, 10);
@@ -71,6 +86,8 @@ function fromSelect(r: SelectRunRecord): LogEntry {
     }),
   }));
   const f = (r as { funnel?: import("../trading/select").Funnel }).funnel ?? null;
+  const rk = (r as { ranking?: import("../trading/rank").Ranking | null }).ranking ?? null;
+  const rr = (x: import("../trading/rank").RankRow): LogRankRow => ({ rank: x.rank, symbol: x.symbol ?? x.token.slice(0, 8), source: sourceLabel(x.source === "xstocks" ? "stocks" : x.source === "nansen" ? "tracked" : x.source, x.source === "xstocks" ? "solana" : chain), turnover: x.turnover, volume24hUsd: x.volume24hUsd, liquidityUsd: x.liquidityUsd, lossPct: x.lossPct, why: x.why });
   const claude = !!d.llm || claims.length > 0;
   const lastNote = [...(r.notes ?? [])].reverse().find((n) => !/^CoinGecko purchases|^Morpho:|^trending tokens off/.test(n)) ?? "";
   const sw = r.swap;
@@ -92,7 +109,7 @@ function fromSelect(r: SelectRunRecord): LogEntry {
       claude,
       text: claude ? "Claude が判断" : f?.stage ?? (lastNote || "Claude を呼ぶ前に停止"),
       counts: f
-        ? { trending: f.trending, filters_passed: f.filtersPassed, majors_ranked: f.majorsRanked, stocks_seen: f.stocksSeen, stocks_passed: f.stocksPassed, nansen_added: f.nansenAdded, round_trips: f.roundTrips, round_trips_passed: f.roundTripsPassed, candidates: f.candidates }
+        ? { seen: f.seen ?? null, trending: f.trending, filters_passed: f.filtersPassed, majors_ranked: f.majorsRanked, stocks_seen: f.stocksSeen, stocks_passed: f.stocksPassed, nansen_added: f.nansenAdded, round_trips: f.roundTrips, round_trips_passed: f.roundTripsPassed, passed: f.passed ?? null, given: f.given ?? f.candidates }
         : { trending: r.trending ? r.trending.length : null, filters_passed: r.filters?.passed ?? null, round_trips: (r.sellability ?? []).length || null, candidates: (r.candidates ?? []).length },
     },
     decision: { action: d.action, symbol: d.symbol, usd: r.position?.costUsd ?? d.sizeUsd ?? 0, reason: d.reason ?? "", refused: r.plan?.refused ?? null },
@@ -100,6 +117,8 @@ function fromSelect(r: SelectRunRecord): LogEntry {
     check: d.citationCheck ? { result: d.citationCheck.result, retried: d.citationCheck.retried, failures: d.citationCheck.attempts.flatMap((a) => a.failures) } : null,
     trade: sw ? { side: "buy", usd: r.position?.costUsd ?? sw.usd ?? null, tx: swTx, txUrl: txLink(swTx), error: sw.error ?? null } : null,
     morphoNote: mNote,
+    ranking: rk ? { max: rk.max, rule: rk.rule, given: rk.given.map(rr), cut: rk.cut.map(rr), held: rk.held.map(rr) } : null,
+    claude: (r as { claude?: LogEntry["claude"] }).claude ?? null,
   };
 }
 
@@ -155,12 +174,19 @@ const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "
 const short = (tx: string) => (tx.length > 20 ? `${tx.slice(0, 10)}…${tx.slice(-6)}` : tx);
 const link = (url: string | null, text: string) => (url ? `<a href="${esc(url)}" rel="noopener">${esc(text)}</a>` : esc(text));
 const time = (at: string) => new Date(Date.parse(at) + 9 * 3_600_000).toISOString().slice(11, 16) + " JST";
-const COUNT_LABEL: Record<string, string> = { trending: "トレンド一覧", filters_passed: "絞り込み通過", majors_ranked: "主要銘柄", stocks_seen: "株式トークン", stocks_passed: "株式の基準通過", nansen_added: "Nansen 由来", round_trips: "往復見積り", round_trips_passed: "往復見積り通過", candidates: "候補" };
+const COUNT_LABEL: Record<string, string> = { seen: "見た銘柄", trending: "トレンド一覧", filters_passed: "トレンドの絞り込み通過", majors_ranked: "主要銘柄", stocks_seen: "株式トークン", stocks_passed: "株式の基準通過", nansen_added: "Nansen 由来", round_trips: "往復見積り", round_trips_passed: "往復見積り通過", passed: "絞り込み後の候補", given: "Claude に渡した候補", candidates: "候補" };
+const pct = (n: number | null) => (n === null ? "—" : `${n}%`);
+const big = (n: number | null) => (n === null ? "—" : n >= 1e6 ? `$${(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `$${(n / 1e3).toFixed(1)}K` : `$${n.toFixed(0)}`);
+const rankLi = (x: LogRankRow) => `<li>${x.rank ? `${x.rank}. ` : ""}<b>${esc(x.symbol)}</b> <small>${esc(x.source)}</small> 出来高÷流動性 ${esc(x.turnover ?? "—")}（${esc(big(x.volume24hUsd))} ÷ ${esc(big(x.liquidityUsd))}）· 往復 ${esc(pct(x.lossPct))}${x.why ? ` <small>${esc(x.why === "best of its source" ? "出どころの最上位" : x.why === "by rank" ? "順位で" : /^over the limit/.test(x.why) ? "上限で外れた" : x.why === "already held" ? "保有中" : x.why.replace(/^same as held /, "保有中と同じ: "))}</small>` : ""}</li>`;
 
 function entryHtml(e: LogEntry): string {
   const parts: string[] = [`<article class="e e--${e.kind}" id="${esc(e.id)}"><header><time datetime="${esc(e.at)}">${esc(time(e.at))}</time><h2>${esc(e.title)}</h2></header>`];
   if (e.kind === "select") {
-    if (e.candidates?.length) parts.push(`<p class="cands"><b>候補</b> ${e.candidates.map((c) => `<span class="c">${esc(c.symbol)}<small>${esc(c.source)}</small></span>`).join(" ")}</p>`);
+    if (e.ranking) {
+      parts.push(`<p class="cands"><b>Claude に渡した候補</b>（上限 ${esc(e.ranking.max)}）</p><ol class="rank">${e.ranking.given.map(rankLi).join("")}</ol>`);
+      if (e.ranking.cut.length) parts.push(`<details class="cut"><summary>上限で外れた候補 ${e.ranking.cut.length}</summary><ol class="rank">${e.ranking.cut.map(rankLi).join("")}</ol></details>`);
+      if (e.ranking.held.length) parts.push(`<p class="counts">保有中と同じで外した：${e.ranking.held.map((x) => esc(`${x.symbol}（${x.why.replace(/^same as held /, "")}）`)).join("、")}</p>`);
+    } else if (e.candidates?.length) parts.push(`<p class="cands"><b>候補</b> ${e.candidates.map((c) => `<span class="c">${esc(c.symbol)}<small>${esc(c.source)}</small></span>`).join(" ")}</p>`);
     const counts = Object.entries(e.stage?.counts ?? {}).filter(([, v]) => v !== null && v !== undefined);
     if (!e.stage?.claude) parts.push(`<p class="stop"><b>止まった段</b> ${esc(e.stage?.text ?? "")}</p>`);
     if (counts.length) parts.push(`<p class="counts">${counts.map(([k, v]) => `${esc(COUNT_LABEL[k] ?? k)} ${esc(v)}`).join(" · ")}</p>`);
@@ -169,6 +195,7 @@ function entryHtml(e: LogEntry): string {
         .map((c) => `<li><p>${esc(c.claim)}</p><ul>${c.cites.map((x) => `<li><code>${esc(x.id)}</code> = <b>${esc(x.value)}</b> <span class="src">${x.paid === "computed" ? "AA の計算（見積り・上限）" : `${esc(x.seller ?? "")}${x.tx ? ` · 決済 ${link(x.txUrl, short(x.tx))}` : x.paid === "free" ? " · 無料" : ""}`}</span></li>`).join("")}</ul></li>`)
         .join("")}</ol>`);
     } else if (e.decision?.reason && e.stage?.claude) parts.push(`<p>${esc(e.decision.reason)}</p>`);
+    if (e.claude) parts.push(`<p class="counts">Claude：${esc(e.claude.calls)} 回・入力 ${esc(e.claude.inputTokens.toLocaleString("en-US"))} トークン・出力 ${esc(e.claude.outputTokens.toLocaleString("en-US"))} トークン・${esc(e.claude.costUsd === null ? "—" : `$${e.claude.costUsd.toFixed(3)}`)}</p>`);
     if (e.check) parts.push(`<p class="check"><b>引用の照合</b> ${e.check.result === "ok" ? "一致" : "不一致（買わず）"}${e.check.retried ? "・出し直しあり" : ""}${e.check.failures.length ? `：${e.check.failures.map((f) => esc(`${f.kind} ${f.detail}`)).join(" / ")}` : ""}</p>`);
     if (e.decision?.refused) parts.push(`<p class="stop"><b>送らなかった理由</b> ${esc(e.decision.refused)}</p>`);
   }
@@ -193,6 +220,7 @@ main{max-width:860px;margin:0 auto;padding:24px 16px 64px}h1{font-size:22px;marg
 .e{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:0 0 12px;overflow-wrap:anywhere}.e header{display:flex;gap:10px;align-items:baseline}.e h2{font-size:16px;margin:0}.e time{color:var(--mut);font-size:13px;white-space:nowrap}
 .e p{margin:6px 0}.cands .c{display:inline-block;margin:0 6px 4px 0;padding:1px 6px;border:1px solid var(--line);border-radius:5px}.cands small{color:var(--mut);margin-left:4px}
 .counts,.src,.tx,.mo{color:var(--mut);font-size:13px}.stop b,.check b{color:var(--warn)}.claims{margin:6px 0;padding-left:20px}.claims ul{margin:2px 0 8px;padding-left:16px;font-size:13px}
+.rank{margin:4px 0 6px;padding-left:22px;font-size:13px}.rank small{color:var(--mut);margin-left:4px}.cut summary{cursor:pointer;color:var(--mut);font-size:13px}
 code{font-size:12px;background:color-mix(in srgb,var(--line) 50%,transparent);padding:0 3px;border-radius:3px}.e--morpho{border-left:3px solid var(--acc)}.e--exit{border-left:3px solid var(--warn)}`;
 
 function page(title: string, body: string): string {
@@ -216,7 +244,7 @@ export const daysOf = (entries: LogEntry[]) => [...new Set(entries.map((e) => e.
 
 const summary = (e: LogEntry) =>
   e.kind === "select"
-    ? [e.candidates?.length ? `候補 ${e.candidates.map((c) => `${c.symbol}（${c.source}）`).join("、")}` : null, e.stage?.claude ? null : `止まった段：${e.stage?.text}`, ...(e.claims ?? []).map((c) => `・${c.claim}`), e.check ? `引用の照合：${e.check.result === "ok" ? "一致" : "不一致"}${e.check.retried ? "（出し直しあり）" : ""}` : null, e.trade?.tx ? `買いの tx ${e.trade.tx}` : null, e.morphoNote]
+    ? [e.candidates?.length ? `候補 ${e.candidates.map((c) => `${c.symbol}（${c.source}）`).join("、")}` : null, e.ranking?.cut.length ? `上限で外れた候補 ${e.ranking.cut.map((x) => `${x.rank}. ${x.symbol}`).join("、")}` : null, e.claude ? `Claude 入力 ${e.claude.inputTokens} / 出力 ${e.claude.outputTokens} トークン・$${e.claude.costUsd?.toFixed(3) ?? "—"}` : null, e.stage?.claude ? null : `止まった段：${e.stage?.text}`, ...(e.claims ?? []).map((c) => `・${c.claim}`), e.check ? `引用の照合：${e.check.result === "ok" ? "一致" : "不一致"}${e.check.retried ? "（出し直しあり）" : ""}` : null, e.trade?.tx ? `買いの tx ${e.trade.tx}` : null, e.morphoNote]
         .filter(Boolean)
         .join("\n")
     : e.kind === "exit"
