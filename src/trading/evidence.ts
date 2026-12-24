@@ -126,7 +126,11 @@ export function numbersIn(text: string): string[] {
   const out: string[] = [];
   const dateRe = /\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?/g;
   for (const m of text.matchAll(dateRe)) out.push(m[0]);
-  const rest = text.replace(dateRe, " ");
+  // A clock time (13:00, 16:05:00) is one value, not two numbers.
+  const timeRe = /(?<![\d:])\d{1,2}:\d{2}(?::\d{2})?(?![\d:])/g;
+  const noDates = text.replace(dateRe, " ");
+  for (const m of noDates.matchAll(timeRe)) out.push(m[0]);
+  const rest = noDates.replace(timeRe, " ");
   const re = /[-+−]?\$?\d[\d,]*(?:\.\d+)?/g;
   for (const m of rest.matchAll(re)) {
     const start = m.index!;
@@ -178,7 +182,7 @@ export function checkCitations(answer: { action: string; claims: Claim[] }, book
       values.push(x.value, String(item.value));
     }
     for (const n of numbersIn(c.claim)) {
-      const ok = values.some((v) => valueMatches(n, v) || (/^\d{4}-\d{2}-\d{2}/.test(n) && String(v).includes(n.slice(0, 10))));
+      const ok = values.some((v) => valueMatches(n, v) || (/^\d{4}-\d{2}-\d{2}/.test(n) && String(v).includes(n.slice(0, 10))) || (/^\d{1,2}:\d{2}/.test(n) && String(v).includes(n)));
       if (!ok) out.push({ kind: "uncited_number", claim: i, detail: `claim ${i + 1} writes ${n}, which none of its citations hold` });
     }
   });

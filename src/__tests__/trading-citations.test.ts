@@ -20,6 +20,11 @@ const book = () => {
 test("numbers in a claim: prices, changes, volumes and dates count; 8-K, 13D, h24, 24h, 2x do not", () => {
   assert.deepEqual(numbersIn("NVDAx is down 7.1% over h24 with $3.9M of 24h volume; an 8-K (item 2.02) on 2026-12-21; 13D filers; a 2x move"), ["2026-12-21", "7.1%", "$3.9M", "2.02"]);
   assert.deepEqual(numbersIn("−3% stop within 5 trading days"), ["−3%", "5"]);
+  assert.deepEqual(numbersIn("the market closes at 13:00 ET today"), ["13:00"], "a clock time is one value");
+  const b = new EvidenceBook();
+  b.put("aa.limits.us_market", "US market open (closes 13:00 ET)", { seller: "AA", endpoint: "computed", tx: null, paid: "computed", usd: null });
+  assert.deepEqual(checkCitations({ action: "none", claims: [{ claim: "the market closes at 13:00 ET", citations: [{ id: "aa.limits.us_market", value: "US market open (closes 13:00 ET)" }] }] }, b, { requireNonPrice: true }), []);
+  assert.deepEqual(checkCitations({ action: "none", claims: [{ claim: "the market closes at 13:00 ET", citations: [] }] }, b, { requireNonPrice: true }).map((f) => f.detail), ["claim 1 cites nothing: \"the market closes at 13:00 ET\"", "claim 1 writes 13:00, which none of its citations hold"]);
 });
 
 test("values: equal within the rounding written, K/M/B and %, sign ignored; text equal or a prefix", () => {
