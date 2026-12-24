@@ -137,7 +137,8 @@ test("a cycle with more candidates than the limit: Claude sees the limit, each s
     assert.ok(nansen.every((k) => /:(AAPLc|cbBTC)$/.test(k)), `Nansen only for the given (${nansen.join(", ")})`);
     assert.deepEqual(bought.filter((k) => k.startsWith("edinet_sec:")), ["edinet_sec:AAPLc"], "EDINET402 only for the given stock");
     assert.ok(bought.includes("token_info:WETH") && bought.includes("stocks"), "CoinGecko's data, which the ranking needs, is bought for all");
-    assert.deepEqual(r.claude, { calls: 1, inputTokens: 12000, outputTokens: 800, costUsd: 0.064 });
+    assert.deepEqual({ calls: r.claude!.calls, inputTokens: r.claude!.inputTokens, outputTokens: r.claude!.outputTokens, costUsd: r.claude!.costUsd, retry: r.claude!.retry }, { calls: 1, inputTokens: 12000, outputTokens: 800, costUsd: 0.064, retry: null });
+    assert.ok(r.claude!.linesShown! > 0 && r.claude!.fields);
     assert.equal(r.funnel!.passed, 4);
     assert.equal(r.funnel!.given, 2);
     // The public log: given and left out, with the values.
@@ -157,4 +158,30 @@ test("a cycle with more candidates than the limit: Claude sees the limit, each s
     delete process.env.ANTHROPIC_API_KEY;
     delete process.env.TRADING_CLAUDE_MAX_CANDIDATES;
   }
+});
+
+test("a token already up 30% or more in 24h goes after the rest (the best of its source too), and still reaches Claude when nothing else does", () => {
+  assert.equal(settings({}).surgeDeprioritizePct, 30);
+  assert.equal(settings({ TRADING_SURGE_DEPRIORITIZE_PCT: "50" }).surgeDeprioritizePct, 50);
+  const h = (c: Candidate, h24: number) => ((c.pool as any).priceChangePct = { h24 }, c);
+  const cands = [
+    h(cand("SOLC", "trending", 13e6, 1e6), 85.7), // highest turnover, but up 86%
+    h(cand("GTR", "trending", 0.32e6, 1e6), 73.9),
+    h(cand("ZEC", "trending", 2.4e6, 1e6), 12),
+    h(cand("PYTH", "major", 0.33e6, 1e6), 1),
+    h(cand("JUP", "major", 0.27e6, 1e6), -2),
+    h(cand("RAY", "major", 0.06e6, 1e6), 0.5),
+  ];
+  const { ranking } = rankCandidates(cands, { max: 5, chain: "solana", held: [], isStock, surgePct: 30 });
+  assert.deepEqual(ranking.given.map((r) => [r.rank, r.symbol]), [[1, "ZEC"], [2, "PYTH"], [3, "JUP"], [4, "RAY"], [5, "SOLC"]], "ZEC is trending's best below +30%");
+  assert.deepEqual(ranking.cut.map((r) => [r.rank, r.symbol, r.surged]), [[6, "GTR", true]]);
+  assert.match(ranking.cut[0].why, /^24h \+73\.9%: moved back, over the limit of 5$/);
+  assert.equal(ranking.given[4].surged, true);
+  // Only surged candidates: they still go to Claude.
+  const only = rankCandidates([cands[0], cands[1]], { max: 5, chain: "solana", held: [], isStock, surgePct: 30 });
+  assert.deepEqual(only.chosen.map((c) => c.pool.base.symbol), ["SOLC", "GTR"]);
+  assert.match(only.ranking.given[0].why, /^best of its source \(24h \+85\.7%: moved back, nothing else from this source\)$/);
+  const log = buildLog({ selects: [{ id: "s", at: "2026-12-24T08:30:00.000Z", kind: "select", chain: "solana", dryRun: false, research: { bought: [] }, candidates: [], notes: [], sellability: [], decision: { action: "none", reason: "", llm: { model: "m" }, claims: [] }, ranking } as any], exits: [], morpho: [] });
+  const html = dayPage(log[0].day, log, [log[0].day]);
+  assert.ok(html.includes("24時間で+73.9%のため後ろに回した"));
 });
