@@ -105,6 +105,8 @@ export interface Performance {
   since: string | null;
   started: boolean;
   generatedAt: string;
+  /** The trades' P&L: realized + unrealized (the costs of the trial are counted apart, under totals). */
+  tradingPnlUsd: number;
   caps: { buyMaxUsd: number; heldMaxUsd: number; maxTokens: number } | null;
   /** netUsd = realized + unrealized + Morpho's interest − data − Claude − gas (Morpho's gas included). */
   totals: Tally & Costs & { netUsd: number; costPerDecisionUsd: number | null; pnlPerTradeUsd: number | null; morphoInterestUsd: number };
@@ -340,6 +342,7 @@ export function buildPerformance(input: {
     since,
     started: since !== null,
     generatedAt: (input.now ?? new Date()).toISOString(),
+    tradingPnlUsd: r6(totals.realizedUsd + totals.unrealizedUsd),
     caps: input.caps ?? null,
     totals: round({
       ...totals,

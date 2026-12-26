@@ -855,16 +855,13 @@ const sellerSplit = (m) => {
 
 /** One chain's net: the same formula; Base adds V1 (USDC ⇄ WETH on a large swap). */
 function chainBlock(label, total, v1, v2, live) {
-  const tone = total.netUsd == null ? '' : total.netUsd >= 0 ? ' pnl__net--up' : ' pnl__net--down';
+  const tone = total.tradeUsd == null ? '' : total.tradeUsd >= 0 ? ' pnl__net--up' : ' pnl__net--down';
   const buys = (v2.buys || 0) + (v1 ? v1.swaps || 0 : 0);
   const exits = Object.entries(v2.exits || {}).map(([k, n]) => `${n} ${EXIT_LABEL[k] || k}`).join(', ');
   return `
     <div class="pnl__side">
       <div class="pnl__label">${esc(label)}${live ? '' : ' · dry run'}</div>
-      <div class="pnl__net${tone}">${usdSigned(total.netUsd, 3)}</div>
-      <div class="pnl__eq mono">
-        <span>trades ${usdSigned(total.tradeUsd, 3)}</span><span>− data ${usdPlain(total.dataUsd)}</span><span>− gas ${usdPlain(total.gasUsd, 4)}</span><span>− Claude ${usdPlain(total.claudeUsd)}</span>
-      </div>
+      <div class="pnl__net${tone}">${usdSigned(total.tradeUsd, 3)}</div>
       <div class="pnl__sub">${(v2.cycles || 0) + (v1 ? v1.runs || 0 : 0)} cycles · ${buys} ${live ? '' : 'paper '}buy${buys === 1 ? '' : 's'} · ${v2.sells || 0} sold${exits ? ` (${exits})` : ''}</div>
     </div>`;
 }
@@ -897,12 +894,11 @@ async function loadTrading() {
           'each keeps $10 USDC',
         ].filter(Boolean).join(' · ')}</div>`
       : '';
-    const tone = all[k].netUsd == null ? '' : all[k].netUsd >= 0 ? ' pnl__net--up' : ' pnl__net--down';
+    const tone = all[k].tradeUsd == null ? '' : all[k].tradeUsd >= 0 ? ' pnl__net--up' : ' pnl__net--down';
     box.innerHTML = `
       <div class="pnl__side pnl__side--main">
-        <div class="pnl__label">${live ? 'Net, live trading, all chains' : 'Net, dry run, all chains (paper trades — nothing sent yet)'}</div>
-        <div class="pnl__net${tone}">${usdSigned(all[k].netUsd, 2)}</div>
-        <div class="pnl__eq mono"><span>trades ${usdSigned(all[k].tradeUsd, 3)}</span><span>− data ${usdPlain(all[k].dataUsd)}${sellerSplit(all[k].dataBySellerUsd) ? ` (${sellerSplit(all[k].dataBySellerUsd)})` : ''}</span><span>− gas ${usdPlain(all[k].gasUsd, 4)}</span><span>− Claude ${usdPlain(all[k].claudeUsd)}</span></div>
+        <div class="pnl__label">${live ? L('売買の損益（本番・全チェーン）', 'Trading P&L, live, all chains') : L('売買の損益（dry run・全チェーン）', 'Trading P&L, dry run, all chains')}</div>
+        <div class="pnl__net${tone}">${usdSigned(all[k].tradeUsd, 2)}</div>
       </div>
       <div class="pnl__chains">
         ${chainBlock('Base', chains.base.total[k], v1[k], chains.base.pnl[k], live)}
@@ -981,17 +977,16 @@ async function loadPerf() {
     }
     const stat = (n, l, cls = '') => `<div class="stat"><span class="stat__n${cls}">${n}</span><span class="stat__l">${esc(l)}</span></div>`;
     const tally = (x) => `${x.trades} ${L('件', x.trades === 1 ? 'trade' : 'trades')} · ${L('勝ち', 'won')} ${x.wins} · ${L('負け', 'lost')} ${x.losses}${x.open ? ` · ${L('保有中', 'open')} ${x.open}` : ''}`;
+    const trading = p.tradingPnlUsd ?? (t.realizedUsd + t.unrealizedUsd);
     const stats = [
-      stat(sgn(t.netUsd), L('差し引き', 'Net'), tone(t.netUsd)),
+      stat(sgn(trading), L('売買の損益', 'Trading P&L'), tone(trading)),
       stat(sgn(t.realizedUsd), L('実現損益', 'Realized'), tone(t.realizedUsd)),
       stat(sgn(t.unrealizedUsd), L('含み損益', 'Unrealized'), tone(t.unrealizedUsd)),
-      ...(p.morpho ? [stat(sgn(t.morphoInterestUsd, 4), L('Morpho の利息', 'Morpho interest'), tone(t.morphoInterestUsd))] : []),
-      stat('$' + t.dataUsd.toFixed(3), L('データ代', 'Data') + (sellerSplit(t.dataBySellerUsd) ? ` (${sellerSplit(t.dataBySellerUsd)})` : '')),
-      stat('$' + t.claudeUsd.toFixed(3), L('Claude 代', 'Claude')),
-      stat('$' + t.gasUsd.toFixed(3), L('ガス代', 'Gas')),
-      stat(t.costPerDecisionUsd == null ? '—' : '$' + t.costPerDecisionUsd.toFixed(3), L('判断 1 回の費用', 'Cost per decision')),
+      stat(String(t.trades), L('売買の件数', 'Trades')),
       stat(sgn(t.pnlPerTradeUsd, 3), L('売買 1 回の損益', 'P&L per trade'), tone(t.pnlPerTradeUsd)),
+      ...(p.morpho ? [stat(sgn(t.morphoInterestUsd, 4), L('Morpho の利息', 'Morpho interest'), tone(t.morphoInterestUsd))] : []),
     ].join('');
+    const costLine = `<p class="perf__line">${esc(L('実証の費用（売買の損益とは別に集計）', 'Costs of the trial (counted apart from the trading P&L)'))}: ${esc(L('データ', 'data'))} $${t.dataUsd.toFixed(2)}${sellerSplit(t.dataBySellerUsd) ? ` (${sellerSplit(t.dataBySellerUsd)})` : ''} · ${esc(L('AI の利用料', 'AI'))} $${t.claudeUsd.toFixed(2)} · ${esc(L('ガス', 'gas'))} $${t.gasUsd.toFixed(3)}</p>`;
     const rows = p.byChainKind.map((g) => `<tr><td>${chainName(g.chain)}</td><td>${esc(KIND_LABEL[g.kind]())}</td><td class="num">${g.trades}</td><td class="num">${g.wins} / ${g.losses}</td><td class="num${tone(g.realizedUsd)}">${sgn(g.realizedUsd)}</td><td class="num${tone(g.unrealizedUsd)}">${sgn(g.unrealizedUsd)}</td></tr>`).join('');
     const group = rows
       ? `<table class="perf__table"><thead><tr><th>${L('チェーン', 'Chain')}</th><th>${L('対象', 'Kind')}</th><th class="num">${L('件数', 'Trades')}</th><th class="num">${L('勝ち / 負け', 'Won / lost')}</th><th class="num">${L('実現', 'Realized')}</th><th class="num">${L('含み', 'Unrealized')}</th></tr></thead><tbody>${rows}</tbody></table>`
@@ -1045,9 +1040,10 @@ async function loadPerf() {
       ${declined}
       ${perCycle}
       ${morphoLine}
+      ${costLine}
       <p class="settle__note">${esc(L(
-        `差し引き = 実現損益 + 含み損益（保有中の銘柄を売るときの見積りで評価、5 分ごとに更新）+ Morpho の利息 − データ代 − Claude 代 − ガス代（Morpho の分を含む）。起点より前の本番の売買（${p.earlier.trades} 件、実現 ${sgn(p.earlier.realizedUsd, 4)}）と dry-run は含めません。`,
-        `Net = realized + unrealized (each open position valued at its sell quote, refreshed every 5 minutes) + Morpho interest − data − Claude − gas (Morpho's included). Live trades before the start (${p.earlier.trades}, realized ${sgn(p.earlier.realizedUsd, 4)}) and dry runs are not included.`))} ${esc(L('JSON:', 'JSON:'))} <a class="settle__tx" href="/api/trading/performance" target="_blank" rel="noopener">/api/trading/performance</a> · ${esc(L('判断の記録（判断ごとに公開）:', 'Every decision as it happens:'))} <a class="settle__tx" href="/decisions" target="_blank" rel="noopener">/decisions</a> (<a class="settle__tx" href="/decisions/feed.json" target="_blank" rel="noopener">JSON Feed</a> · <a class="settle__tx" href="/decisions/feed.xml" target="_blank" rel="noopener">RSS</a>)</p>`;
+        `売買の損益 = 実現損益 + 含み損益（保有中の銘柄を売るときの見積りで評価、5 分ごとに更新）。起点より前の本番の売買（${p.earlier.trades} 件、実現 ${sgn(p.earlier.realizedUsd, 4)}）と dry-run は含めません。`,
+        `Trading P&L = realized + unrealized (each open position valued at its sell quote, refreshed every 5 minutes). Live trades before the start (${p.earlier.trades}, realized ${sgn(p.earlier.realizedUsd, 4)}) and dry runs are not included.`))} ${esc(L('JSON:', 'JSON:'))} <a class="settle__tx" href="/api/trading/performance" target="_blank" rel="noopener">/api/trading/performance</a> · ${esc(L('判断の記録（判断ごとに公開）:', 'Every decision as it happens:'))} <a class="settle__tx" href="/decisions" target="_blank" rel="noopener">/decisions</a> (<a class="settle__tx" href="/decisions/feed.json" target="_blank" rel="noopener">JSON Feed</a> · <a class="settle__tx" href="/decisions/feed.xml" target="_blank" rel="noopener">RSS</a>)</p>`;
   } catch (e) {
     body.innerHTML = `<p class="empty">${esc(L(`読み込めなかった (${e})`, `Could not load (${e})`))}</p>`;
   }
