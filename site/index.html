@@ -62,8 +62,8 @@
           <span class="holo">Autonomous Agent</span>
         </h1>
         <p class="hero__lead rise rise--2"
-           data-ja="オンチェーンの ID を持つエージェントが、必要なデータを 1 コールずつ買い、そのたびに USDC で決済します。人の承認なしに、毎朝決まった時刻に。"
-           data-en="An agent with an on-chain identity that buys the data it needs, one call at a time, and settles every call in USDC. No human approval; every morning, on schedule.">
+           data-ja="オンチェーンの ID を持つエージェントが、必要なデータを 1 コールずつ買い、そのたびに USDC で決済します。人の承認なしに、決まった時刻に。"
+           data-en="An agent with an on-chain identity that buys the data it needs, one call at a time, and settles every call in USDC. No human approval; on schedule.">
           An agent with an on-chain identity that buys the data it needs, one call at a time, and settles every call in USDC.
         </p>
         <p class="hero__via mono rise rise--3">&gt; Circle wallets × Base / Solana × x402</p>
@@ -126,6 +126,8 @@
            data-en="Only payments with a settlement transaction in the production records, one row per endpoint. “Paid ↗” opens the transfer. Third-party sellers and our own x402jp services are counted apart.">
         </p>
 
+        <p class="sec__stopped" data-stopped hidden data-stopped-ja="定期購入の分は、停止前の最後の 7 日間の記録です。取引のためのデータは今も買っています。" data-stopped-en="Scheduled purchases show the last 7 days before they stopped; data for trading is still bought."></p>
+
         <div class="tabs" role="tablist" id="paid-tabs">
           <button class="tab is-on" type="button" role="tab" data-scope="third" aria-selected="true">
             <span data-ja="他社" data-en="Third-party">Third-party</span> <span class="tab__n" id="tab-third-n"></span>
@@ -151,6 +153,7 @@
            data-ja="Seller Probe が「説明どおり」と判定した外部の x402 エンドポイントを、同じ要求で毎朝 1 回ずつ買い、届いた中身を同じ 5 つの確認で判定します。週に一度は、外部の売り手への実費も測っています。"
            data-en="External x402 endpoints that Seller Probe judged “as described” are bought once every morning with the same request, and what comes back is judged with the same five checks. Once a week it also measures what third-party sellers actually charge.">
         </p>
+        <p class="sec__stopped" data-stopped hidden data-stopped-ja="下は最後に実行したときの記録です。" data-stopped-en="Below is the record of the last run."></p>
         <article class="panel" id="panel-probe">
           <div class="panel__head">
             <div class="stats" id="probe-stats"></div>
@@ -170,6 +173,7 @@
            data-ja="x402jp の各サービスに毎朝支払い、返ってきた本文に中身があるかを確かめます。劣化したデータや空の応答が続く API は、買うのを止めます。"
            data-en="Each x402jp service is paid every morning and the body that comes back is checked for content. An API that keeps returning fallback or empty data stops being bought.">
         </p>
+        <p class="sec__stopped" data-stopped hidden data-stopped-ja="下は最後に実行したときの記録です。" data-stopped-en="Below is the record of the last run."></p>
         <article class="panel" id="panel-run">
           <div class="panel__head">
             <div class="stats">

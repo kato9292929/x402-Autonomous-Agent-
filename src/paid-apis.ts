@@ -49,6 +49,8 @@ export interface PaidApi {
   contentOk: boolean | null;
   /** For sweeps: payments in the latest sweep (one per company). */
   sweepCount?: number;
+  /** Bought by a schedule that is stopped: its figures are the last days it ran. */
+  stopped?: boolean;
 }
 
 const chainOf = (network: string | null | undefined, tx?: string): PaidApi["chain"] => {
@@ -127,7 +129,7 @@ export const foldAddresses = (path: string) =>
     .map((seg) => (ADDR_SEGMENT.test(seg) ? "{address}" : seg))
     .join("/");
 
-export function buildPaidApis(input: {
+export interface PaidInput {
   runs: RunLog[];
   spbuyRuns: SpBuyRun[];
   probeRuns: ProbeRunSummary[];
@@ -139,7 +141,9 @@ export function buildPaidApis(input: {
   now?: Date;
   days?: number;
   eventRuns?: EventRunRecord[];
-}): { since: string; apis: PaidApi[] } {
+}
+
+export function buildPaidApis(input: PaidInput): { since: string; apis: PaidApi[] } {
   const now = input.now ?? new Date();
   const days = input.days ?? 7;
   const since = new Date(now.getTime() - days * 86_400_000).toISOString();
@@ -292,4 +296,28 @@ export function buildPaidApis(input: {
   const apis = oneOperatorPerHost([...byKey.values()].map(({ _days, ...a }) => a))
     .sort((a, b) => Number(a.ours) - Number(b.ours) || a.operator.localeCompare(b.operator) || a.path.localeCompare(b.path));
   return { since, apis };
+}
+
+/**
+ * The list for the page. While the scheduled purchases are stopped
+ * (scheduled-buys.ts), their rows are the last `days` days they ran, marked
+ * `stopped`, so the record stays on show; the trading's rows are the last `days`
+ * days as always. `totals` is what was really paid in the last `days` days,
+ * whichever job paid it, so a stopped row is never counted as current spending.
+ */
+export function buildPaidList(
+  input: PaidInput,
+  stoppedAt: string | null
+): { since: string; apis: PaidApi[]; totals: { thirdUsd: number; oursUsd: number } } {
+  const current = buildPaidApis(input);
+  const sum = (ours: boolean) => Math.round(current.apis.filter((a) => a.ours === ours).reduce((x, a) => x + a.spentUsd, 0) * 1e6) / 1e6;
+  const totals = { thirdUsd: sum(false), oursUsd: sum(true) };
+  if (!stoppedAt) return { ...current, totals };
+  const trading = buildPaidApis({ ...input, runs: [], spbuyRuns: [], probeRuns: [], sweeps: [] });
+  const frozen = buildPaidApis({ ...input, eventRuns: [], now: new Date(stoppedAt) });
+  const key = (a: PaidApi) => `${a.host}|${a.method}|${a.path}`;
+  const live = new Set(trading.apis.map(key));
+  const apis = oneOperatorPerHost([...trading.apis, ...frozen.apis.filter((a) => !live.has(key(a))).map((a) => ({ ...a, stopped: true }))])
+    .sort((a, b) => Number(a.ours) - Number(b.ours) || a.operator.localeCompare(b.operator) || a.path.localeCompare(b.path));
+  return { since: current.since, apis, totals };
 }
