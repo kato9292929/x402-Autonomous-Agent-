@@ -116,11 +116,6 @@ code, .mono { font-family: var(--mono); }
   font-size: 0.56rem; line-height: 1; font-weight: 500; letter-spacing: 0.14em; text-transform: uppercase;
   color: var(--muted);
 }
-.nav__mark {
-  width: 9px; height: 9px; border-radius: 2px; background: var(--cyan);
-  box-shadow: 0 0 10px var(--cyan-glow), 0 0 2px #fff;
-  animation: blink 2.4s steps(1) infinite;
-}
 .nav__links { display: none; gap: 1.5rem; font-size: 0.875rem; }
 .nav__links a { text-decoration: none; color: var(--muted); transition: color 0.2s, text-shadow 0.2s; }
 .nav__links a:hover, .nav__links a.is-active { color: var(--text); text-shadow: 0 0 12px var(--cyan-glow); }

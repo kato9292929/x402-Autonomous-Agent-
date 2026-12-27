@@ -21,7 +21,6 @@
 
   <header class="nav" id="nav">
     <a class="nav__brand" href="#top" aria-label="x402 Autonomous Agent">
-      <span class="nav__mark" aria-hidden="true"></span>
       <span class="brand__x holo-sm" aria-hidden="true">x402</span>
       <span class="brand__stack" aria-hidden="true"><span>Autonomous</span><span>Agent</span></span>
     </a>
@@ -92,7 +91,7 @@
     <!-- ── Autonomous Trading (src/trading) ───────────────────────────────── -->
     <section class="sec reveal" id="trading" aria-labelledby="trading-title">
       <div class="wrap">
-        <p class="eyebrow">AUTONOMOUS TRADING · α · BASE + SOLANA</p>
+        <p class="eyebrow">AUTONOMOUS TRADING · <span style="text-transform:none">α</span> · BASE + SOLANA</p>
         <h2 class="h2 holo" id="trading-title" data-ja="買ったデータで判断し、売買する。" data-en="It buys the data, decides on it, and trades.">It buys the data, decides on it, and trades.</h2>
         <p class="sec__lead"
            data-ja="x402 Autonomous Agent α版。Base と Solana でそれぞれ 3 時間ごとに、4 つの出どころ（CoinGecko のトレンド銘柄、時価総額上位の主要銘柄、株式連動トークン〈Base の Coinbase Tokenized Stocks・Solana の xStocks〉、Nansen）から候補を集めます。流動性 10 万ドル以上・24 時間の出来高 5 万ドル以上・プール作成から 24 時間以上・ステーブルコインと CoinGecko の不審報告の除外・実際に送る金額での往復見積り 1.5% 以内（Solana の Token-2022 は一時停止も確認）で絞り込み、出来高÷流動性の順に最大 5 銘柄を Claude に渡します。その銘柄について Nansen の資金の動きと EDINET402 の米国企業の開示を x402 で USDC で買い、Claude は買ったデータを引用して 0〜1 銘柄を選び、プログラムがすべての引用を照合します。株式連動トークンは米国市場の取引時間中だけ買います。購入は Base で Uniswap・KyberSwap、Solana で Jupiter。上限は 1 回 50 ドル・保有合計 100 ドル・4 銘柄で、売却はプログラムが +20%・−10%・48 時間（株式連動トークンは +5%・−3%・米国 5 営業日）で行います。各チェーンで USDC 10 ドルを残し、Base で使っていない USDC は Morpho の vault に預けます。判断はすべて /decisions に公開しています。"
