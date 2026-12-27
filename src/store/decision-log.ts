@@ -178,7 +178,7 @@ export function buildLog(input: { selects: SelectRunRecord[]; exits: ExitRunReco
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const short = (tx: string) => (tx.length > 20 ? `${tx.slice(0, 10)}…${tx.slice(-6)}` : tx);
 const link = (url: string | null, text: string) => (url ? `<a href="${esc(url)}" rel="noopener">${esc(text)}</a>` : esc(text));
-const time = (at: string) => new Date(Date.parse(at) + 9 * 3_600_000).toISOString().slice(11, 16) + " JST";
+const time = (at: string) => { const x = new Date(Date.parse(at) + 9 * 3_600_000).toISOString(); return `${x.slice(0, 10)} ${x.slice(11, 16)} JST`; };
 const COUNT_LABEL: Record<string, string> = { seen: "見た銘柄", trending: "トレンド一覧", filters_passed: "トレンドの絞り込み通過", majors_ranked: "主要銘柄", stocks_seen: "株式トークン", stocks_passed: "株式の基準通過", nansen_added: "Nansen 由来", round_trips: "往復見積り", round_trips_passed: "往復見積り通過", passed: "絞り込み後の候補", given: "Claude に渡した候補", candidates: "候補" };
 const pct = (n: number | null) => (n === null ? "—" : `${n}%`);
 const big = (n: number | null) => (n === null ? "—" : n >= 1e6 ? `$${(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `$${(n / 1e3).toFixed(1)}K` : `$${n.toFixed(0)}`);

@@ -1,3 +1,4 @@
+import { baseWallets } from "./store/base-wallets";
 import * as http from "http";
 import * as fs from "fs";
 import * as path from "path";
@@ -855,7 +856,8 @@ export function startHttpServer(): void {
           // Autonomous Trading: one P&L for the wallet that pays for the data and trades.
           const rpc = process.env.BASE_RPC_URL || "https://base-rpc.publicnode.com";
           const pool = runs[0]?.trigger.pool || "0x6c561b446416e1a00e8e93e221854d6ea4171372";
-          const wallets = selects.find((r) => r.wallets?.swap)?.wallets ?? runs.find((r) => r.wallets?.swap)?.wallets ?? runs[0]?.wallets ?? null;
+          // Base's wallet: from a Base select (a Solana select's wallets are the Solana wallet's) or V1's runs.
+          const wallets = baseWallets(selects, runs);
           const now = Date.now();
           if (!eventsMarket || now - eventsMarket.at > 60_000) {
             const [priceNow, x402, swap] = await Promise.all([
