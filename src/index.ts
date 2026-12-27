@@ -15,6 +15,7 @@ import { runCatalystAutopilot, runEdinetAutopilot } from "./jobs/catalyst-autopi
 import { runMxeJob } from "./jobs/mxe-trades";
 import { mxeJobEnabled } from "./mxe/flags";
 import { startHttpServer } from "./server";
+import { scheduledBuysOn, STOPPED_AT } from "./scheduled-buys";
 import { accept as acceptTrade, reviewDue as reviewDueTrades } from "./trading/agent";
 import { watchOnce } from "./trading/watch";
 import { tick as selectTick } from "./trading/select";
@@ -178,8 +179,12 @@ async function main(): Promise<void> {
     );
   }
 
+  // Every scheduled purchase below hangs on this one switch (scheduled-buys.ts).
+  // The trading loop above has its own switches and is not affected.
+  const buysOn = scheduledBuysOn();
+
   // Mode A + B + osd-consumption: every day at 06:00 JST (21:00 UTC)
-  cron.schedule("0 21 * * *", async () => {
+  if (buysOn) cron.schedule("0 21 * * *", async () => {
     if (!paymentsReady) {
       console.error("[AGENT] Daily run skipped — x402 payment layer is not initialised");
       return;
@@ -206,7 +211,7 @@ async function main(): Promise<void> {
 
   // External probe: every Monday at 09:00 JST (00:00 UTC). Off unless enabled,
   // so it cannot start spending on third parties by merely being deployed.
-  if (process.env.PROBE_ENABLED === "true") {
+  if (buysOn && process.env.PROBE_ENABLED === "true") {
     cron.schedule("0 0 * * 1", async () => {
       if (!paymentsReady) {
         console.error("[PROBE] Weekly sweep skipped — x402 payment layer is not initialised");
@@ -246,12 +251,12 @@ async function main(): Promise<void> {
   // and schedules the weekly sweep on success. Off unless CATALYST_AUTOPILOT=true
   // and payments initialised, so a deploy alone never starts paying. Runs in the
   // background so a slow/paid onboarding never blocks the HTTP server or crons.
-  if (process.env.CATALYST_AUTOPILOT === "true" && paymentsReady) {
+  if (buysOn && process.env.CATALYST_AUTOPILOT === "true" && paymentsReady) {
     console.log("[CATALYST-AUTOPILOT] armed — self-onboarding in the background");
     void runCatalystAutopilot({ onLive: scheduleCatalystWeekly }).catch((err) =>
       console.error("[CATALYST-AUTOPILOT] failed:", err)
     );
-  } else if (process.env.CATALYST_SWEEP_ENABLED === "true") {
+  } else if (buysOn && process.env.CATALYST_SWEEP_ENABLED === "true") {
     // Manual gate: a human confirmed the wiring and just wants the schedule.
     scheduleCatalystWeekly();
   }
@@ -276,12 +281,12 @@ async function main(): Promise<void> {
     console.log("[EDINET] Weekly sweep scheduled — Thu 09:00 JST (00:00 UTC)");
   };
 
-  if (process.env.EDINET_AUTOPILOT === "true" && paymentsReady) {
+  if (buysOn && process.env.EDINET_AUTOPILOT === "true" && paymentsReady) {
     console.log("[EDINET-AUTOPILOT] armed — self-onboarding in the background");
     void runEdinetAutopilot({ onLive: scheduleEdinetWeekly }).catch((err) =>
       console.error("[EDINET-AUTOPILOT] failed:", err)
     );
-  } else if (process.env.EDINET_SWEEP_ENABLED === "true") {
+  } else if (buysOn && process.env.EDINET_SWEEP_ENABLED === "true") {
     scheduleEdinetWeekly();
   }
 
@@ -298,6 +303,7 @@ async function main(): Promise<void> {
   }
 
   console.log("x402 Autonomous Agent started");
+  if (!buysOn) console.log(`  Scheduled purchases:       STOPPED since ${STOPPED_AT} (SCHEDULED_BUYS=true starts them): daily run, external probe, catalyst and EDINET sweeps`);
   console.log("  Mode A + B + D + osd:      daily   at 06:00 JST (21:00 UTC)");
   console.log("  Mode C:                    Mondays at 06:00 JST (21:00 UTC)");
   console.log(

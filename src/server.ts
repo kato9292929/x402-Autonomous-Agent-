@@ -20,7 +20,8 @@ import { loadSweepSummaries } from "./store/sweep-summary";
 import { EDINET_SURFACE, osdBase } from "./paycall/surface";
 import { loadSweepItems } from "./store/sweep-items";
 import { loadProbeRuns } from "./store/probe-store";
-import { buildPaidApis } from "./paid-apis";
+import { buildPaidList } from "./paid-apis";
+import { scheduledBuysStopped } from "./scheduled-buys";
 import { loadEventReviews, loadEventRuns, loadExitRuns, loadPerformanceRuns, loadPositions, loadSelectRuns, poolPriceUsd, summarizeEvents, walletHoldings } from "./store/event-store";
 import { buildPerformance } from "./store/performance";
 import { buildLog, dayPage, daysOf, indexPage, jsonFeed, rssFeed, type LogEntry } from "./store/decision-log";
@@ -928,7 +929,8 @@ export function startHttpServer(): void {
       Promise.all([loadRuns(days * 4 + 4), loadSpBuyRuns(days + 1), loadReconciliations(), loadProbeRuns(Math.ceil(days / 7) + 2), loadSweepSummaries(), loadEventRuns(500).catch(() => []), loadSelectRuns(500).catch(() => [])])
         .then(([runs, spbuy, stored, probes, sweeps, eventRuns, selectRuns]) => {
           const list = [...RECONCILED, ...stored];
-          const out = buildPaidApis({
+          const stopped = scheduledBuysStopped();
+          const out = buildPaidList({
             runs,
             spbuyRuns: spbuy.map((r) => applyReconciled(r, list)),
             probeRuns: probes,
@@ -940,11 +942,13 @@ export function startHttpServer(): void {
             days,
             // V2 select cycles carry the same research shape.
             eventRuns: [...eventRuns, ...(selectRuns as unknown as typeof eventRuns)],
-          });
+          }, stopped?.at ?? null);
           res.setHeader("Access-Control-Allow-Origin", "*");
           sendJson(res, 200, {
             days,
             ...out,
+            /** The scheduled purchases: null while they run, else the JST day they stopped. */
+            stopped: stopped ? { since: stopped.since } : null,
             wallets: {
               base: process.env.CIRCLE_EVM_WALLET_ADDRESS ?? null,
               solana: process.env.CIRCLE_SOLANA_WALLET_ADDRESS ?? null,

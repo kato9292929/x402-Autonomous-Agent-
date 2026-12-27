@@ -647,6 +647,7 @@ const shortAddr = (a) => (a ? a.slice(0, 6) + '…' + a.slice(-4) : '');
 const addrUrl = (chain, a) => (chain === 'solana' ? 'https://solscan.io/account/' + a : 'https://basescan.org/address/' + a);
 
 function freqOf(a, days) {
+  if (a.stopped) return L(`停止中 · 停止前 ${a.paidCount}/${days}日`, `stopped · ${a.paidCount}/${days} days before`);
   if (a.via === 'weekly-sweep') return L(`毎週 · ${a.sweepCount}社`, `weekly · ${a.sweepCount} companies`);
   if (a.via === 'weekly-probe') return L('毎週', 'weekly');
   if (a.via === 'event-research') return L(`取引の調査 ${a.paidCount}/${days}日`, `trading · ${a.paidCount}/${days} days`);
@@ -673,7 +674,7 @@ function opCard(op, xs, days) {
   const cat = cats.length === 1 ? cats[0] : '';
   const spent = xs.reduce((s, a) => s + (a.spentUsd || 0), 0);
   const eps = xs.map((a) => {
-    const meta = [trimUsd(a.priceUsd), freqOf(a, days), L(`7日 ${money(a.spentUsd)}`, `7d ${money(a.spentUsd)}`)];
+    const meta = [trimUsd(a.priceUsd), freqOf(a, days), a.stopped ? L(`停止前の7日 ${money(a.spentUsd)}`, `last 7d ${money(a.spentUsd)}`) : L(`7日 ${money(a.spentUsd)}`, `7d ${money(a.spentUsd)}`)];
     const tags = [
       a.contentOk === false && `<span class="tag tag--bad">${L('中身なし', 'empty')}</span>`,
       a.via === 'weekly-probe' && `<span class="tag">${L('週次プローブ', 'weekly probe')}</span>`,
@@ -699,16 +700,21 @@ function opCard(op, xs, days) {
     </article>`;
 }
 
+/** What was really paid in the last 7 days: a stopped row's own figure is from before the stop. */
+const windowSum = (ours, rows) => {
+  const t = paid.data && paid.data.totals;
+  return t ? (ours ? t.oursUsd : t.thirdUsd) : rows.reduce((s, a) => s + (a.spentUsd || 0), 0);
+};
+
 function renderPaid() {
   const box = document.getElementById('paid-cols');
   const d = paid.data;
   if (!box || !d) return;
   const rows = d.apis.filter((a) => (paid.scope === 'ours' ? a.ours : !a.ours));
-  const sum = (xs) => xs.reduce((s, a) => s + (a.spentUsd || 0), 0);
   const byOp = new Map();
   for (const a of rows) byOp.set(a.operator, [...(byOp.get(a.operator) || []), a]);
   document.getElementById('paid-sum').textContent =
-    L(`${rows.length} API · ${byOp.size} 事業者 · 7日 ${money(sum(rows))}`, `${rows.length} APIs · ${byOp.size} operators · ${money(sum(rows))} in 7 days`);
+    L(`${rows.length} API · ${byOp.size} 事業者 · 直近7日の支払い ${money(windowSum(paid.scope === 'ours', rows))}`, `${rows.length} APIs · ${byOp.size} operators · ${money(windowSum(paid.scope === 'ours', rows))} paid in the last 7 days`);
   if (!rows.length) { box.innerHTML = `<p class="empty">${esc(L('この期間の支払いはない。', 'No payments in this window.'))}</p>`; return; }
   box.innerHTML = [...byOp].map(([op, xs]) => opCard(op, xs, d.days)).join('');
 }
@@ -721,7 +727,12 @@ async function loadPaid() {
     paid.data = d;
     const third = d.apis.filter((a) => !a.ours);
     const ours = d.apis.filter((a) => a.ours);
-    const sum = (xs) => xs.reduce((s, a) => s + (a.spentUsd || 0), 0);
+    const thirdUsd = windowSum(false, third);
+    const oursUsd = windowSum(true, ours);
+    document.querySelectorAll('[data-stopped]').forEach((el) => {
+      el.hidden = !d.stopped;
+      if (d.stopped) el.textContent = L(`${d.stopped.since} から停止中。`, `Stopped since ${d.stopped.since}. `) + L(el.dataset.stoppedJa, el.dataset.stoppedEn);
+    });
     const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
     set('tab-third-n', String(third.length));
     set('tab-ours-n', String(ours.length));
@@ -730,10 +741,10 @@ async function loadPaid() {
     set('kpi-ops', String(new Set(third.map((a) => a.operator)).size));
     set('kpi-ops-sub', L(`Base ${third.filter((a) => a.chain !== 'solana').length} 本 · Solana ${third.filter((a) => a.chain === 'solana').length} 本`,
       `Base ${third.filter((a) => a.chain !== 'solana').length} · Solana ${third.filter((a) => a.chain === 'solana').length} endpoints`));
-    set('kpi-third', money(sum(third)));
-    set('kpi-third-sub', L(`1日あたり ${money(sum(third) / d.days)}`, `${money(sum(third) / d.days)} a day`));
-    set('kpi-own', money(sum(ours)));
-    set('kpi-own-sub', L(`${ours.length} API · x402jp`, `${ours.length} APIs · x402jp`));
+    set('kpi-third', money(thirdUsd));
+    set('kpi-third-sub', L(`1日あたり ${money(thirdUsd / d.days)}`, `${money(thirdUsd / d.days)} a day`));
+    set('kpi-own', money(oursUsd));
+    set('kpi-own-sub', d.stopped ? L(`定期購入は ${d.stopped.since} から停止`, `scheduled buys stopped ${d.stopped.since}`) : L(`${ours.length} API · x402jp`, `${ours.length} APIs · x402jp`));
     const w = d.wallets || {};
     const wl = document.getElementById('paid-wallets');
     if (wl) wl.innerHTML = L('支払い元（Circle）: ', 'Paid from (Circle): ') + [

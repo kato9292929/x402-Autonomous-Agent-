@@ -263,6 +263,7 @@ Signer backends: `SIGNER_BACKEND` (`circle` in production, `privatekey` for loca
 | `SOLANA_SIGNER_BACKEND`, `CIRCLE_SOLANA_WALLET_ID`, `CIRCLE_SOLANA_WALLET_ADDRESS` | Circle DCW Solana wallet that signs Solana payments. |
 | `SOLANA_RPC_URL` | Dedicated Solana RPC (the public one rate-limits). |
 | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Append-only store (falls back to local JSONL if unset). |
+| `SCHEDULED_BUYS` | **Scheduled purchases are stopped since 2026-12-28**; `true` starts them again: the 06:00 JST daily run, the daily external purchase, the weekly probe and the catalyst / EDINET sweeps (`src/scheduled-buys.ts`). Trading's data purchases are not affected. |
 | `SP_BUY_ENABLED`, `SP_BUY_DAILY_USD`, `SP_BUY_PER_OPERATOR`, `SP_BUY_MAX_AGE_DAYS` | Daily external purchase: on/off (default on), daily budget ($0.30), per-operator cap (2), verdict age (14 days). |
 | `FALLBACK_COOLDOWN_DAYS`, `FALLBACK_PROBE_INTERVAL_DAYS` | Cooldown for endpoints that answer fallback or empty data (3 / 3). |
 | `PROBE_URL`, `PROBE_EXEMPT_HOSTS` | Seller Probe location; hosts never looked up. |
