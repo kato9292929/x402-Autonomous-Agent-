@@ -7,7 +7,8 @@
  *                              quote, the Permit2 signature and /swap (default)
  *   TRADING_WATCH_POOLS        watched Uniswap v3 USDC/WETH pools on Base, comma separated
  *   TRADING_MIN_EVENT_USD      50000      TRADING_COOLDOWN_MIN        30
- *   TRADING_DATA_PER_TRIGGER_USD 0.05     TRADING_DATA_DAILY_USD      0.5
+ *   TRADING_DATA_PER_TRIGGER_USD 0.05     TRADING_DATA_DAILY_USD      2 (per chain; 0.5 until 2026-12-27:
+ *                              Nansen for every candidate given to Claude, and its tracked traders and netflow again)
  *   TRADING_SWAP_MAX_USD       5          TRADING_SWAP_DAILY_MAX_USD  20
  *   TRADING_SLIPPAGE_PCT       0.5        TRADING_QUOTE_MAX_AGE_SEC   30
  *   TRADING_REVIEW_AFTER_SEC   3600
@@ -221,7 +222,7 @@ export function settings(env: Env = process.env): Settings {
     minEventUsd: num(env.TRADING_MIN_EVENT_USD, 50_000),
     cooldownMs: num(env.TRADING_COOLDOWN_MIN, 30) * 60_000,
     dataPerTriggerUsd: num(env.TRADING_DATA_PER_TRIGGER_USD, 0.05),
-    dataDailyUsd: num(env.TRADING_DATA_DAILY_USD, 0.5),
+    dataDailyUsd: num(env.TRADING_DATA_DAILY_USD, 2),
     swapMaxUsd: num(env.TRADING_SWAP_MAX_USD, 5),
     swapDailyMaxUsd: num(env.TRADING_SWAP_DAILY_MAX_USD, 20),
     // Uniswap takes up to two decimals; never above 5% whatever the setting says.

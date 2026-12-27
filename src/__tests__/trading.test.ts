@@ -33,7 +33,7 @@ test("v3 Swap log: USDC into the pool is a WETH buy (+1), out of it a sell (-1);
 test("settings: defaults from the instructions; slippage never above 5%", () => {
   const s = settings({});
   assert.equal(s.dryRun, true);
-  assert.deepEqual([s.minEventUsd, s.cooldownMs, s.dataPerTriggerUsd, s.dataDailyUsd, s.swapMaxUsd, s.swapDailyMaxUsd, s.slippagePct, s.quoteMaxAgeMs, s.reviewAfterSec], [50000, 1_800_000, 0.05, 0.5, 5, 20, 0.5, 30_000, 3600]);
+  assert.deepEqual([s.minEventUsd, s.cooldownMs, s.dataPerTriggerUsd, s.dataDailyUsd, s.swapMaxUsd, s.swapDailyMaxUsd, s.slippagePct, s.quoteMaxAgeMs, s.reviewAfterSec], [50000, 1_800_000, 0.05, 2, 5, 20, 0.5, 30_000, 3600]);
   assert.deepEqual(s.pools, [POOL]);
   assert.equal(s.reserveUsdc, 10);
   assert.equal(settings({ TRADING_DRY_RUN: "false" }).dryRun, false);
