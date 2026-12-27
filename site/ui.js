@@ -654,6 +654,17 @@ function freqOf(a, days) {
 }
 
 /** One card per operator; its endpoints listed inside. */
+/* Operator logos by host (site/logos/index.json: Seller Probe's logos, else the site's favicon);
+   a host without one gets its initials, as on Seller Probe. */
+const logos = { map: {} };
+const logosReady = fetch('logos/index.json').then((r) => (r.ok ? r.json() : null)).then((j) => { logos.map = (j && j.logos) || {}; }).catch(() => {});
+function opLogo(op, hosts) {
+  const src = hosts.map((h) => logos.map[h]).find(Boolean);
+  if (src) return `<img class="oplogo" src="${esc(src)}" alt="" width="36" height="36" loading="lazy">`;
+  const ini = String(op).replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || '·';
+  return `<span class="oplogo oplogo--ini" aria-hidden="true">${esc(ini)}</span>`;
+}
+
 function opCard(op, xs, days) {
   const chains = [...new Set(xs.map((a) => (a.chain === 'solana' ? 'Solana' : 'Base')))];
   const hosts = [...new Set(xs.map((a) => a.host))];
@@ -680,7 +691,7 @@ function opCard(op, xs, days) {
   return `
     <article class="opcard">
       <div class="opcard__head">
-        <h3 class="opcard__name">${esc(op)}</h3>
+        <span class="opcard__id">${opLogo(op, hosts)}<h3 class="opcard__name">${esc(op)}</h3></span>
         <span class="opcard__chains">${chains.map((c) => `<span class="tag">${c}</span>`).join('')}</span>
       </div>
       <div class="opcard__host">${esc([hosts.length === 1 ? hosts[0] : L(`${hosts.length} ホスト`, `${hosts.length} hosts`), cat].filter(Boolean).join(' · '))}<span class="opcard__sum">${money(spent)}</span></div>
@@ -704,7 +715,7 @@ function renderPaid() {
 
 async function loadPaid() {
   try {
-    const res = await fetch('/api/paid-apis?days=7');
+    const [res] = await Promise.all([fetch('/api/paid-apis?days=7'), logosReady]);
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const d = await res.json();
     paid.data = d;

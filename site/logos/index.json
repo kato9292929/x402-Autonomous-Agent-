@@ -1,0 +1,31 @@
+{
+ "_about": "Operator logos by host. From Seller Probe's curated list (probe.x402jp.com/logos) where it has one, else the site's own favicon. A host not listed gets its initials.",
+ "logos": {
+  "2s.io": "logos/2s.ico",
+  "agent.pocket.network": "logos/agentic-portal.svg",
+  "agent402.tools": "logos/agent402.svg",
+  "api-xpay.com": "logos/x-pay.png",
+  "api.agents-trust.com": "logos/agents-trust.svg",
+  "api.exa.ai": "logos/exa.png",
+  "api.nansen.ai": "logos/nansen.png",
+  "api.onesource.io": "logos/onesource.ico",
+  "ask.singitai.app": "logos/singit.png",
+  "blockrun.ai": "logos/blockrun.png",
+  "claw402.ai": "logos/claw402.ico",
+  "company-x402.tbs-digital.com": "logos/tbs-digital-com.svg",
+  "docs.tanod.dev": "logos/tanod.svg",
+  "glim.sh": "logos/glim-sh.ico",
+  "jin.x402jp.com": "logos/jin-movers.ico",
+  "losbeto-production-dd7c.up.railway.app": "logos/losbeto.png",
+  "medien.halowerk.com": "logos/halowerk.svg",
+  "osd.x402jp.com": "logos/onchain-stock-data.svg",
+  "pro-api.coingecko.com": "logos/coingecko.ico",
+  "stableenrich.dev": "logos/stableenrich.png",
+  "win.oneshotagent.com": "logos/oneshot-agent-api.svg",
+  "x402.openwebninja.com": "logos/openwebninja.ico",
+  "x402.ottoai.services": "logos/otto-ai.png",
+  "x402.twit.sh": "logos/twit-sh.ico",
+  "x402engine.app": "logos/x402engine.svg",
+  "x402scan.com": "logos/x402scan.ico"
+ }
+}
