@@ -734,34 +734,13 @@ document.querySelectorAll('#paid-tabs .tab').forEach((t) => t.addEventListener('
 loadPaid();
 
 /* ── Autonomous Trading: the event-driven part of AA (src/trading) ─────────
-   One P&L for the wallet that pays for the data and trades: trade P&L (realized + unrealized) − x402
-   data − gas − Claude. Live trades and dry runs (paper fills from the quote)
-   are kept apart, each with its own costs. */
+   The trades' P&L (realized + unrealized), with the costs of the trial (data, gas, Claude)
+   shown apart and never netted against it. Live trades and dry runs (paper fills from the
+   quote) are kept apart. */
 const usdSigned = (v, d = 2) => (v == null ? '—' : (v >= 0 ? '+' : '−') + '$' + Math.abs(v).toFixed(d));
 const usdPlain = (v, d = 3) => (v == null ? '—' : '$' + Number(v).toFixed(d));
 
 const EXIT_LABEL = { take_profit: 'take profit', stop_loss: 'stop loss', expiry: 'expiry', manual: 'manual', transfer_fee: 'transfer fee' };
-
-/** One side's net: V1 (USDC ⇄ WETH on a large swap) + V2 (trending tokens), the same formula. */
-function pnlBlock(total, v1, v2, label, headline) {
-  const tone = total.netUsd == null ? '' : total.netUsd >= 0 ? ' pnl__net--up' : ' pnl__net--down';
-  const runs = (v1.runs || 0) + (v2.cycles || 0);
-  const exits = Object.entries(v2.exits || {}).map(([k, n]) => `${n} ${EXIT_LABEL[k] || k}`).join(', ');
-  const realized = (v1.realizedUsd || 0) + (v2.realizedUsd || 0);
-  const unrealized = v1.unrealizedUsd == null || v2.unrealizedUsd == null ? null : v1.unrealizedUsd + v2.unrealizedUsd;
-  return `
-    <div class="pnl__side${headline ? ' pnl__side--main' : ''}">
-      <div class="pnl__label">${esc(label)}</div>
-      <div class="pnl__net${tone}">${usdSigned(total.netUsd, headline ? 2 : 3)}</div>
-      <div class="pnl__eq mono">
-        <span title="realized ${usdSigned(realized, 4)} · unrealized ${usdSigned(unrealized, 4)}">trades ${usdSigned(total.tradeUsd, 3)}</span>
-        <span>− data ${usdPlain(total.dataUsd)}</span>
-        <span>− gas ${usdPlain(total.gasUsd, 4)}</span>
-        <span>− Claude ${usdPlain(total.claudeUsd)}</span>
-      </div>
-      <div class="pnl__sub">${runs} cycle${runs === 1 ? '' : 's'} · ${(v2.buys || 0) + (v1.swaps || 0)} ${headline ? '' : 'paper '}buy${(v2.buys || 0) + (v1.swaps || 0) === 1 ? '' : 's'} · ${v2.sells || 0} sold${exits ? ` (${exits})` : ''} · realized ${usdSigned(realized, 3)} · unrealized ${usdSigned(unrealized, 3)}${v1.wethHeld ? ` · ${v1.wethHeld.toFixed(6)} WETH held` : ''}</div>
-    </div>`;
-}
 
 const FILTER_LABEL = { stablecoin: 'stablecoin', stocks_off: 'stock, not traded on this chain', market_closed: 'stock, US market closed', network: 'not Base', quote_token: 'quote not USDC/WETH', token_is_usdc_or_weth: 'USDC/WETH itself', liquidity: 'liquidity', volume_24h: '24h volume', pool_age: 'pool age', suspicious_reports: 'suspicious reports', duplicate_token: 'duplicate', already_held: 'held', blocked: 'blocked' };
 
@@ -866,6 +845,33 @@ function chainBlock(label, total, v1, v2, live) {
     </div>`;
 }
 
+/* The headline is the track record's figure (/api/trading/performance: live, since the start),
+   so the top of the page and the track record show the same number. The trades before the
+   start (the $1 tests, a manual round trip) are in the all-time figure under it. */
+const headline = { events: null, perf: null };
+function headlineHtml() {
+  const e = headline.events;
+  const pf = headline.perf;
+  if (!e) return '';
+  if (!e.live) {
+    const tone = e.tradeUsd == null ? '' : e.tradeUsd >= 0 ? ' pnl__net--up' : ' pnl__net--down';
+    return `<div class="pnl__label">${L('売買の損益（dry run・全チェーン）', 'Trading P&L, dry run, all chains')}</div><div class="pnl__net${tone}">${usdSigned(e.tradeUsd, 2)}</div>`;
+  }
+  const v = pf && pf.started ? pf.tradingPnlUsd : e.tradeUsd;
+  const tone = v == null ? '' : v >= 0 ? ' pnl__net--up' : ' pnl__net--down';
+  const label = pf && pf.started
+    ? L(`売買の損益（本番・全チェーン・${when(pf.since)} から）`, `Trading P&L, live, all chains, since ${when(pf.since)}`)
+    : L('売買の損益（本番・全チェーン）', 'Trading P&L, live, all chains');
+  const allTime = pf && pf.started && e.tradeUsd != null
+    ? `<div class="pnl__sub">${esc(L(`起点より前の試験の売買も含めた全期間：${usdSigned(e.tradeUsd, 2)}`, `All time, with the trades before the start: ${usdSigned(e.tradeUsd, 2)}`))}</div>`
+    : '';
+  return `<div class="pnl__label">${label}</div><div class="pnl__net${tone}">${usdSigned(v, 2)}</div>${allTime}`;
+}
+function paintHeadline() {
+  const el = document.getElementById('pnl-headline');
+  if (el) el.innerHTML = headlineHtml();
+}
+
 async function loadTrading() {
   const list = document.getElementById('trading-list');
   const box = document.getElementById('trading-pnl');
@@ -894,12 +900,9 @@ async function loadTrading() {
           'each keeps $10 USDC',
         ].filter(Boolean).join(' · ')}</div>`
       : '';
-    const tone = all[k].tradeUsd == null ? '' : all[k].tradeUsd >= 0 ? ' pnl__net--up' : ' pnl__net--down';
+    headline.events = { live, tradeUsd: all[k].tradeUsd };
     box.innerHTML = `
-      <div class="pnl__side pnl__side--main">
-        <div class="pnl__label">${live ? L('売買の損益（本番・全チェーン）', 'Trading P&L, live, all chains') : L('売買の損益（dry run・全チェーン）', 'Trading P&L, dry run, all chains')}</div>
-        <div class="pnl__net${tone}">${usdSigned(all[k].tradeUsd, 2)}</div>
-      </div>
+      <div class="pnl__side pnl__side--main" id="pnl-headline">${headlineHtml()}</div>
       <div class="pnl__chains">
         ${chainBlock('Base', chains.base.total[k], v1[k], chains.base.pnl[k], live)}
         ${sol ? chainBlock('Solana', sol.total[k], null, sol.pnl[k], live) : ''}
@@ -970,6 +973,8 @@ async function loadPerf() {
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const p = await res.json();
     const t = p.totals;
+    headline.perf = { started: !!p.started, since: p.since, tradingPnlUsd: p.tradingPnlUsd ?? (t.realizedUsd + t.unrealizedUsd) };
+    paintHeadline();
     if (head) head.textContent = p.since ? L(`${when(p.since)} から（本番・上限 $${p.caps?.buyMaxUsd}/回・合計 $${p.caps?.heldMaxUsd}）`, `since ${when(p.since)} (live, $${p.caps?.buyMaxUsd} a buy, $${p.caps?.heldMaxUsd} held)`) : L('未開始', 'not started');
     if (!p.started) {
       body.innerHTML = `<p class="empty">${esc(L('両方のチェーンが本番になった時点から数え始めます。', 'Counting starts when both chains run live.'))}</p>`;

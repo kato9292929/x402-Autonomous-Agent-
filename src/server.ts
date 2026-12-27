@@ -213,8 +213,12 @@ async function decisionLog(): Promise<LogEntry[]> {
   return logCache.value;
 }
 
+/** The public JSON shows the trades' P&L and the costs of the trial side by side, never one netted
+ *  against the other: the ledgers' `netUsd` stays internal and is left out of every response. */
+const publicJson = (data: unknown) => JSON.stringify(data, (k, v) => (k === "netUsd" ? undefined : v));
+
 function sendJson(res: http.ServerResponse, status: number, data: unknown): void {
-  const body = JSON.stringify(data);
+  const body = publicJson(data);
   res.setHeader("Content-Type", "application/json");
   res.writeHead(status);
   res.end(body);

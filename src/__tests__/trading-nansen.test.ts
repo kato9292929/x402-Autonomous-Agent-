@@ -152,3 +152,13 @@ test("netflow: the largest 24h inflows at or above the floor, outside the candid
   const p = netflowPicks(json, { minUsd: 25000, max: 2, exclude: new Set(["B"]), quotes: new Set(), norm: (a) => a });
   assert.deepEqual(p.map((x) => x.token), ["A", "D"]);
 });
+
+test("a Nansen figure above the token's market cap is implausible; none, or no cap, is not", async () => {
+  const { implausibleNansen } = await import("../trading/nansen");
+  const rows = { data: [{ address_label: "Smart Trader", bought_volume_usd: 1200, sold_volume_usd: "300" }, { address_label: "Fund", bought_volume_usd: "9000000", net_volume_usd: -2 }] };
+  assert.deepEqual(implausibleNansen(rows, 5_000_000), { field: "data.1.bought_volume_usd", valueUsd: 9_000_000, capUsd: 5_000_000 });
+  assert.equal(implausibleNansen(rows, 50_000_000), null);
+  assert.equal(implausibleNansen(rows, null), null, "no market cap or FDV: nothing to compare with");
+  assert.deepEqual(implausibleNansen({ data: { top_pnl_net_flow_usd: -7e6 } }, 5e6), { field: "data.top_pnl_net_flow_usd", valueUsd: -7e6, capUsd: 5e6 }, "a net selling figure counts by its size");
+  assert.equal(implausibleNansen({ data: [{ top_pnl_wallet_count: 9e9 }] }, 5e6), null, "only USD figures");
+});

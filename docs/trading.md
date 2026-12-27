@@ -342,3 +342,10 @@ CoinGecko's prices and liquidity, which the ranking needs, are still bought for 
 **Surges.** A token already up `TRADING_SURGE_DEPRIORITIZE_PCT` (30%) or more in 24h (CoinGecko's 24h change) goes after every other candidate, also in the one-per-source places; it is not left out, so it still reaches Claude when nothing else does. The decision log shows it with 「24時間で+◯%のため後ろに回した」.
 
 `perCycle` in the track record adds input tokens per decision and the retry rate, by JST day and chain.
+
+## Implausible Nansen figures, and one P&L figure (2026-12-27)
+
+**Nansen above the market cap.** Before Claude is called, each candidate's Nansen answers (who-bought-sold, flow-intelligence) are checked against the token's market cap: CoinGecko's pool entry, the FDV when it has none, and for a major token the listing's market cap it is ranked by. An answer with any USD figure (`*_usd`) larger than that — one wallet or one group of wallets buying, selling or moving more than the whole token is worth — is not given to Claude and cannot be cited. It is still paid for, kept and stored as bought. The record keeps it under the candidate's `nansenDropped` (the answer, the field, the figure and the cap), and the decision log says 「Nansen の値が時価総額を超えたため Claude に渡さず」. No cap to compare with: nothing is held back.
+
+**No netted figure.** The public JSON (`/api/events`, `/api/trading/performance`) shows the trades' P&L (`tradingPnlUsd`, realized + unrealized) and the costs of the trial (data, Claude, gas) side by side; `netUsd`, the one netted against the other, is left out of every response. The top card on the page shows the track record's figure (live, since the start), with the all-time figure — which has the trades before the start, the $1 tests and a manual round trip — under it.
+
