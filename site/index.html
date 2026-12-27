@@ -26,12 +26,10 @@
       <span class="brand__stack" aria-hidden="true"><span>Autonomous</span><span>Agent</span></span>
     </a>
     <nav class="nav__links" aria-label="Sections">
+      <a href="#trading">Trading</a>
       <a href="#paid">Paid APIs</a>
       <a href="#external" data-ja="外部の購入" data-en="External">External</a>
       <a href="#run" data-ja="毎朝の実行" data-en="Daily run">Daily run</a>
-      <a href="#trading">Trading</a>
-      <a href="#mxe">Arcium MXE</a>
-      <a href="#edinet">EDINET</a>
     </nav>
     <div class="nav__right">
       <button class="nav__btn nav__cta" type="button" id="endpoints-open" aria-expanded="false" aria-controls="endpoints">
@@ -71,8 +69,8 @@
         <p class="hero__via mono rise rise--3">&gt; Circle wallets × Base / Solana × x402</p>
 
         <div class="hero__actions rise rise--3">
-          <a class="btn btn--solid" href="#paid">
-            <span data-ja="払った API を見る" data-en="See what it paid for">See what it paid for</span>
+          <a class="btn btn--solid" href="#trading">
+            <span data-ja="売買と判断を見る" data-en="See its trades and decisions">See its trades and decisions</span>
             <svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14" /><path d="m19 12-7 7-7-7" /></svg>
           </a>
           <button class="btn btn--ghost" type="button" data-open-endpoints>
@@ -88,6 +86,33 @@
           <div class="kpi"><dt data-ja="他社への支払い · 7日" data-en="Paid to third parties · 7 days">Paid to third parties · 7 days</dt><dd id="kpi-third">—</dd><span class="kpi__sub" id="kpi-third-sub"></span></div>
           <div class="kpi"><dt data-ja="自社への支払い · 7日" data-en="Paid to our own APIs · 7 days">Paid to our own APIs · 7 days</dt><dd id="kpi-own">—</dd><span class="kpi__sub" id="kpi-own-sub"></span></div>
         </dl>
+      </div>
+    </section>
+
+    <!-- ── Autonomous Trading (src/trading) ───────────────────────────────── -->
+    <section class="sec reveal" id="trading" aria-labelledby="trading-title">
+      <div class="wrap">
+        <p class="eyebrow">AUTONOMOUS TRADING · α · BASE + SOLANA</p>
+        <h2 class="h2 holo" id="trading-title" data-ja="買ったデータで判断し、売買する。" data-en="It buys the data, decides on it, and trades.">It buys the data, decides on it, and trades.</h2>
+        <p class="sec__lead"
+           data-ja="x402 Autonomous Agent α版。Base と Solana でそれぞれ 3 時間ごとに、4 つの出どころ（CoinGecko のトレンド銘柄、時価総額上位の主要銘柄、株式連動トークン〈Base の Coinbase Tokenized Stocks・Solana の xStocks〉、Nansen）から候補を集めます。流動性 10 万ドル以上・24 時間の出来高 5 万ドル以上・プール作成から 24 時間以上・ステーブルコインと CoinGecko の不審報告の除外・実際に送る金額での往復見積り 1.5% 以内（Solana の Token-2022 は一時停止も確認）で絞り込み、出来高÷流動性の順に最大 5 銘柄を Claude に渡します。その銘柄について Nansen の資金の動きと EDINET402 の米国企業の開示を x402 で USDC で買い、Claude は買ったデータを引用して 0〜1 銘柄を選び、プログラムがすべての引用を照合します。株式連動トークンは米国市場の取引時間中だけ買います。購入は Base で Uniswap・KyberSwap、Solana で Jupiter。上限は 1 回 50 ドル・保有合計 100 ドル・4 銘柄で、売却はプログラムが +20%・−10%・48 時間（株式連動トークンは +5%・−3%・米国 5 営業日）で行います。各チェーンで USDC 10 ドルを残し、Base で使っていない USDC は Morpho の vault に預けます。判断はすべて /decisions に公開しています。"
+           data-en="x402 Autonomous Agent α. Every three hours on Base and on Solana, it gathers candidates from four sources — CoinGecko's trending tokens, the largest tokens by market cap, tokenized stocks (Coinbase Tokenized Stocks on Base, xStocks on Solana) and Nansen — and keeps those with liquidity of $100K or more, $50K of 24h volume, a pool at least 24 hours old, no stablecoins and no CoinGecko suspicious reports, and a round trip at the amount it would send losing 1.5% or less (on Solana, a Token-2022 pause is checked too). The top five by 24h volume ÷ liquidity go to Claude; for those it buys Nansen's flows and the US companies' SEC filings (EDINET402) over x402 in USDC. Claude cites the data it bought to pick one or none, and the code checks every citation. Tokenized stocks are bought only while the US market is open. It buys on Uniswap or KyberSwap on Base and on Jupiter on Solana, within $50 a buy, $100 and 4 tokens held, and the code sells by fixed rules: +20%, −10% or 48 hours; tokenized stocks +5%, −3% or 5 US trading days. Each chain keeps $10 of USDC; USDC not in use on Base waits in a Morpho vault. Every decision is public at /decisions.">x402 Autonomous Agent α. Every three hours on Base and on Solana, it gathers candidates from four sources — CoinGecko's trending tokens, the largest tokens by market cap, tokenized stocks and Nansen — filters them, gives the top five to Claude, buys Nansen's flows and the US companies' SEC filings (EDINET402) over x402 for those, and Claude cites the data it bought to pick one or none. Every decision is public at /decisions.</p>
+        <p class="sec__lead"><a class="settle__tx" href="/decisions" data-ja="判断の記録（判断ごとに公開）" data-en="Every decision, as it happens">Every decision, as it happens</a> · <a class="settle__tx" href="/decisions/feed.json">JSON Feed</a> · <a class="settle__tx" href="/decisions/feed.xml">RSS</a></p>
+        <article class="panel" id="panel-trading">
+          <div class="pnl" id="trading-pnl"><p class="empty">Loading…</p></div>
+          <div class="panel__head">
+            <div class="stats" id="trading-stats"></div>
+            <span class="panel__when mono" id="trading-when">—</span>
+          </div>
+          <ul class="settle" id="trading-list"><li class="settle__empty">Loading…</li></ul>
+        </article>
+        <article class="panel perf" id="panel-perf" aria-labelledby="perf-title">
+          <div class="perf__head">
+            <h3 class="perf__title" id="perf-title">Track record</h3>
+            <span class="panel__when mono" id="perf-since">—</span>
+          </div>
+          <div id="perf-body"><p class="empty">Loading…</p></div>
+        </article>
       </div>
     </section>
 
@@ -160,35 +185,8 @@
       </div>
     </section>
 
-    <!-- ── Autonomous Trading (src/trading) ───────────────────────────────── -->
-    <section class="sec reveal" id="trading" aria-labelledby="trading-title">
-      <div class="wrap">
-        <p class="eyebrow">AUTONOMOUS TRADING · α · BASE + SOLANA</p>
-        <h2 class="h2 holo" id="trading-title" data-ja="買ったデータで判断し、売買する。" data-en="It buys the data, decides on it, and trades.">It buys the data, decides on it, and trades.</h2>
-        <p class="sec__lead"
-           data-ja="x402 Autonomous Agent α版。Base と Solana でそれぞれ 3 時間ごとに、4 つの出どころ（CoinGecko のトレンド銘柄、時価総額上位の主要銘柄、株式連動トークン〈Base の Coinbase Tokenized Stocks・Solana の xStocks〉、Nansen）から候補を集めます。流動性 10 万ドル以上・24 時間の出来高 5 万ドル以上・プール作成から 24 時間以上・ステーブルコインと CoinGecko の不審報告の除外・実際に送る金額での往復見積り 1.5% 以内（Solana の Token-2022 は一時停止も確認）で絞り込み、出来高÷流動性の順に最大 5 銘柄を Claude に渡します。その銘柄について Nansen の資金の動きと EDINET402 の米国企業の開示を x402 で USDC で買い、Claude は買ったデータを引用して 0〜1 銘柄を選び、プログラムがすべての引用を照合します。株式連動トークンは米国市場の取引時間中だけ買います。購入は Base で Uniswap・KyberSwap、Solana で Jupiter。上限は 1 回 50 ドル・保有合計 100 ドル・4 銘柄で、売却はプログラムが +20%・−10%・48 時間（株式連動トークンは +5%・−3%・米国 5 営業日）で行います。各チェーンで USDC 10 ドルを残し、Base で使っていない USDC は Morpho の vault に預けます。判断はすべて /decisions に公開しています。"
-           data-en="x402 Autonomous Agent α. Every three hours on Base and on Solana, it gathers candidates from four sources — CoinGecko's trending tokens, the largest tokens by market cap, tokenized stocks (Coinbase Tokenized Stocks on Base, xStocks on Solana) and Nansen — and keeps those with liquidity of $100K or more, $50K of 24h volume, a pool at least 24 hours old, no stablecoins and no CoinGecko suspicious reports, and a round trip at the amount it would send losing 1.5% or less (on Solana, a Token-2022 pause is checked too). The top five by 24h volume ÷ liquidity go to Claude; for those it buys Nansen's flows and the US companies' SEC filings (EDINET402) over x402 in USDC. Claude cites the data it bought to pick one or none, and the code checks every citation. Tokenized stocks are bought only while the US market is open. It buys on Uniswap or KyberSwap on Base and on Jupiter on Solana, within $50 a buy, $100 and 4 tokens held, and the code sells by fixed rules: +20%, −10% or 48 hours; tokenized stocks +5%, −3% or 5 US trading days. Each chain keeps $10 of USDC; USDC not in use on Base waits in a Morpho vault. Every decision is public at /decisions.">x402 Autonomous Agent α. Every three hours on Base and on Solana, it gathers candidates from four sources — CoinGecko's trending tokens, the largest tokens by market cap, tokenized stocks and Nansen — filters them, gives the top five to Claude, buys Nansen's flows and the US companies' SEC filings (EDINET402) over x402 for those, and Claude cites the data it bought to pick one or none. Every decision is public at /decisions.</p>
-        <p class="sec__lead"><a class="settle__tx" href="/decisions" data-ja="判断の記録（判断ごとに公開）" data-en="Every decision, as it happens">Every decision, as it happens</a> · <a class="settle__tx" href="/decisions/feed.json">JSON Feed</a> · <a class="settle__tx" href="/decisions/feed.xml">RSS</a></p>
-        <article class="panel" id="panel-trading">
-          <div class="pnl" id="trading-pnl"><p class="empty">Loading…</p></div>
-          <div class="panel__head">
-            <div class="stats" id="trading-stats"></div>
-            <span class="panel__when mono" id="trading-when">—</span>
-          </div>
-          <ul class="settle" id="trading-list"><li class="settle__empty">Loading…</li></ul>
-        </article>
-        <article class="panel perf" id="panel-perf" aria-labelledby="perf-title">
-          <div class="perf__head">
-            <h3 class="perf__title" id="perf-title">Track record</h3>
-            <span class="panel__when mono" id="perf-since">—</span>
-          </div>
-          <div id="perf-body"><p class="empty">Loading…</p></div>
-        </article>
-      </div>
-    </section>
-
     <!-- ── Arcium MXE ─────────────────────────────────────────────────────── -->
-    <section class="sec reveal" id="mxe" aria-labelledby="mxe-title">
+    <section class="sec reveal" id="mxe" aria-labelledby="mxe-title" hidden>
       <div class="wrap">
         <p class="eyebrow">ARCIUM MXE · SEALED COMPUTATION</p>
         <h2 class="h2 holo" id="mxe-title" data-ja="入力を明かさずに、エージェント同士で取引する。" data-en="Agents dealing with each other, without revealing their inputs.">Agents dealing with each other, without revealing their inputs.</h2>
@@ -207,7 +205,7 @@
     </section>
 
     <!-- ── EDINET weekly ──────────────────────────────────────────────────── -->
-    <section class="sec reveal" id="edinet" aria-labelledby="edinet-title">
+    <section class="sec reveal" id="edinet" aria-labelledby="edinet-title" hidden>
       <div class="wrap">
         <p class="eyebrow" data-ja="毎週 · EDINET" data-en="WEEKLY · EDINET">WEEKLY · EDINET</p>
         <h2 class="h2 holo" id="edinet-title" data-ja="日本の開示書類を、1 社 1 コールで。" data-en="Japanese disclosures, one company per call.">Japanese disclosures, one company per call.</h2>
@@ -275,12 +273,10 @@
       </button>
 
       <nav class="menu__nav">
+        <a class="menu__link" href="#trading"><span class="menu__linkText">Autonomous Trading</span></a>
         <a class="menu__link" href="#paid"><span class="menu__linkText">Paid APIs</span></a>
         <a class="menu__link" href="#external"><span class="menu__linkText" data-ja="外部の購入" data-en="External">External</span></a>
         <a class="menu__link" href="#run"><span class="menu__linkText" data-ja="毎朝の実行" data-en="Daily run">Daily run</span></a>
-        <a class="menu__link" href="#trading"><span class="menu__linkText">Autonomous Trading</span></a>
-        <a class="menu__link" href="#mxe"><span class="menu__linkText">Arcium MXE</span></a>
-        <a class="menu__link" href="#edinet"><span class="menu__linkText">EDINET</span></a>
         <a class="menu__link" href="#" data-open-endpoints><span class="menu__linkText">Endpoints</span></a>
       </nav>
 

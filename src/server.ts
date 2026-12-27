@@ -573,6 +573,8 @@ export function startHttpServer(): void {
       try {
         const body = fs.readFileSync(filePath);
         res.setHeader("Content-Type", types[path.extname(filePath)] ?? "application/octet-stream");
+        // The operators' logos (site/logos) come from other sites: an SVG opened on its own runs no script.
+        if (path.extname(filePath) === ".svg") res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:");
         res.setHeader("Cache-Control", "no-store");
         res.writeHead(200);
         res.end(body);
