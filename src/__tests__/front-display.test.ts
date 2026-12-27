@@ -2,7 +2,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { baseWallets } from "../store/base-wallets";
+import * as fs from "node:fs";
+import * as path from "node:path";
 import { oneOperatorPerHost } from "../paid-apis";
+import { isSiteAsset } from "../site-assets";
 
 const BASE = "0xae7c34b72d0f49605ee2448c5f0d0ecfb4fcfec8";
 const SOL = "7PVToVBASYgo7c7BfqdditPgud1xnDrSpCgCBaQyL6tY";
@@ -34,4 +37,14 @@ test("one operator per host: Nansen's rows found by two routes are one operator"
   ]);
   assert.deepEqual(rows.map((r) => r.operator), ["Nansen", "Nansen", "Acme Data", "Acme Data", "Other"]);
   assert.equal(new Set(rows.map((r) => r.operator)).size, 3);
+});
+
+test("the server serves every logo the page can ask for, and nothing outside the folder", () => {
+  const { logos } = JSON.parse(fs.readFileSync(path.join(process.cwd(), "site", "logos", "index.json"), "utf8")) as { logos: Record<string, string> };
+  assert.ok(isSiteAsset("/logos/index.json"));
+  for (const f of Object.values(logos)) {
+    assert.ok(isSiteAsset(`/${f}`), f);
+    assert.ok(fs.existsSync(path.join(process.cwd(), "site", f)), f);
+  }
+  for (const bad of ["/logos/../../package.json", "/logos/a/b.png", "/logos/", "/logos/.env", "/package.json"]) assert.equal(isSiteAsset(bad), false, bad);
 });
