@@ -85,7 +85,28 @@ const parse = (url: string) => {
 const isOurs = (host: string) => OWN_HOST.test(host);
 
 /** Operator names for hosts the trading research buys from (its records carry the host only). */
-const HOST_OPERATOR: Record<string, string> = { "pro-api.coingecko.com": "CoinGecko", "api.coingecko.com": "CoinGecko" };
+const HOST_OPERATOR: Record<string, string> = { "pro-api.coingecko.com": "CoinGecko", "api.coingecko.com": "CoinGecko", "api.nansen.ai": "Nansen" };
+
+/**
+ * One operator per host: rows found by different routes (the catalog's product name, a trading
+ * key's host) can name the same seller differently ("Nansen", "nansen.ai"). The host's name in
+ * HOST_OPERATOR wins, else a name that is not a host name, else the first.
+ */
+export function oneOperatorPerHost<T extends { operator: string; host?: string | null; ours: boolean }>(rows: T[]): T[] {
+  const names = new Map<string, string[]>();
+  const key = (r: T) => (r.host ? `${r.ours ? 1 : 0}|${r.host}` : null);
+  for (const r of rows) {
+    const k = key(r);
+    if (k) names.set(k, [...(names.get(k) ?? []), r.operator]);
+  }
+  return rows.map((r) => {
+    const k = key(r);
+    if (!k) return r;
+    const ns = names.get(k)!;
+    const name = HOST_OPERATOR[r.host!] ?? ns.find((n) => !/^[\w-]+(\.[\w-]+)+$/.test(n)) ?? ns[0];
+    return name === r.operator ? r : { ...r, operator: name };
+  });
+}
 
 /** What a trading research key buys, in a few words. */
 const RESEARCH_LABEL: Record<string, string> = {
@@ -268,8 +289,7 @@ export function buildPaidApis(input: {
     });
   }
 
-  const apis = [...byKey.values()]
-    .map(({ _days, ...a }) => a)
+  const apis = oneOperatorPerHost([...byKey.values()].map(({ _days, ...a }) => a))
     .sort((a, b) => Number(a.ours) - Number(b.ours) || a.operator.localeCompare(b.operator) || a.path.localeCompare(b.path));
   return { since, apis };
 }

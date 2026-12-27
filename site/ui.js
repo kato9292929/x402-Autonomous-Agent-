@@ -61,10 +61,15 @@ function setStats(id, stats) {
   document.getElementById(id).innerHTML = stats.map(([n, l, def]) =>
     `<div class="stat"${def ? ` title="${esc(def)}"` : ''}><span class="stat__n">${esc(n)}</span><span class="stat__l">${esc(l)}</span></div>`).join('');
 }
-const shortDate = (at) => {
-  const d = new Date(at);
-  return Number.isNaN(d.getTime()) ? '' : `${d.getMonth() + 1}/${d.getDate()}`;
+/* Every date on the page is the JST day (YYYY-MM-DD) and every time YYYY-MM-DD HH:mm JST,
+   whatever the browser's locale and time zone. */
+const jstIso = (at) => {
+  const t = typeof at === 'number' ? at : Date.parse(at);
+  return Number.isFinite(t) ? new Date(t + 9 * 3_600_000).toISOString() : null;
 };
+const jstDay = (at) => { const x = at ? jstIso(at) : null; return x ? x.slice(0, 10) : ''; };
+const jstTime = (at) => { const x = at ? jstIso(at) : null; return x ? `${x.slice(0, 10)} ${x.slice(11, 16)} JST` : ''; };
+const shortDate = jstDay;
 
 /** Path key used to match a catalog row against a captured sample. */
 function pathKey(p) {
@@ -137,7 +142,7 @@ async function loadSamples() {
       return;
     }
 
-    const when = new Date(s.at).toLocaleDateString(LOCALE);
+    const when = jstDay(s.at);
     const tx = s.txHash
       ? `<a class="sample__tx" href="${txUrl(s.txHash)}" target="_blank" rel="noopener">${esc(shortTx(s.txHash))}</a>`
       : '';
@@ -167,10 +172,7 @@ const txUrl = (t) => (t && t.startsWith('0x') ? 'https://basescan.org/tx/' + t :
 const pathOf = (u) => { try { return new URL(u.indexOf('://') >= 0 ? u : 'https://' + u).pathname; } catch { return u || ''; } };
 
 /** Local YYYY-MM-DD of a run timestamp, used to group one day's modes together. */
-function dayKey(ts) {
-  const d = new Date(ts);
-  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
-}
+const dayKey = (ts) => jstDay(ts);
 
 async function loadRun() {
   const settle = document.getElementById('settle');
@@ -201,7 +203,7 @@ async function loadRun() {
     const spend = today.reduce((a, r) => a + (Number(r.totalCostUsdc) || 0), 0);
 
     document.getElementById('run-when').textContent =
-      new Date(today[today.length - 1].timestamp).toLocaleDateString(LOCALE);
+      jstDay(today[today.length - 1].timestamp);
     // A cooled-down endpoint was intentionally not bought — don't count it as a
     // failed call in the OK ratio (it is neither success nor a real attempt).
     const isCooldown = (r) => r.status === 'degraded' && /^cooldown/.test(r.degradedReason || '');
@@ -252,8 +254,11 @@ async function loadRun() {
           : r.status === 'error' ? (r.error || 'failed')
           : hollow ? tr(r.content.reason || L('中身なし', 'empty')) : '';
         const facts = factsByPath.get(pathOf(r.endpoint || '')) || [];
+        // A failed call shows its status ("HTTP 404"); the host's own text (a deployment id and
+        // the like) is in the tooltip only.
+        const shownReason = r.status === 'error' ? errorHead(reason) : String(reason);
         const line = bad
-          ? `<div class="settle__reason">${esc(String(reason).slice(0, 90))}</div>`
+          ? `<div class="settle__reason"${shownReason !== String(reason) ? ` title="${esc(reason)}"` : ''}>${clipped(shownReason, 90)}</div>`
           : (facts.length
               ? `<div class="settle__facts">${facts.map((f) => `<span>${esc(f)}</span>`).join('')}</div>`
               : (r.responsePeek ? `<div class="settle__facts settle__facts--raw">${esc(String(r.responsePeek).slice(0, 70))}</div>` : ''));
@@ -304,7 +309,19 @@ const row = ({ name, badge, badgeOk, cost, tx, line, bad }) => `
     ${line ?? ''}
   </li>`;
 const facts = (xs) => `<div class="settle__facts">${xs.filter(Boolean).map((f) => `<span>${esc(f)}</span>`).join('')}</div>`;
-const reason = (t) => `<div class="settle__reason" title="${esc(t)}">${esc(String(t).slice(0, 120))}</div>`;
+/** An error's head: "HTTP 404" from "HTTP 404: The deployment could not be found …", else the text. */
+const errorHead = (t) => { const m = /^\s*(HTTP \d{3})\b/.exec(String(t)); return m ? m[1] : String(t); };
+
+/** A text cut at a word to about n characters: "…" where it was cut, and a link to the whole of it. */
+function clipped(t, n, href) {
+  const x = String(t);
+  if (x.length <= n) return esc(x);
+  const cut = x.slice(0, n);
+  const at = cut.lastIndexOf(' ');
+  const head = (at > n * 0.6 ? cut.slice(0, at) : cut).replace(/[\s,;:、。]+$/, '');
+  return `${esc(head)}…${href ? ` <a class="settle__tx" href="${esc(href)}" target="_blank" rel="noopener">${esc(L('判断の全文', 'full decision'))}</a>` : ''}`;
+}
+const reason = (t) => `<div class="settle__reason" title="${esc(t)}">${clipped(t, 120)}</div>`;
 const group = (t) => `<li class="settle__group">${esc(t)}</li>`;
 const note = (t) => `<li class="settle__note">${t}</li>`;
 const empty = (t) => `<li class="settle__empty">${esc(t)}</li>`;
@@ -654,7 +671,7 @@ function opCard(op, xs, days) {
       <li class="opep">
         <div class="opep__line">
           <code class="opep__path"><b>${esc(a.method)}</b>${hosts.length > 1 ? esc(a.host) : ''}${esc(a.path)}</code>
-          <a class="paidchip" href="${txUrl(a.lastTx)}" target="_blank" rel="noopener" title="${esc(L('直近の送金', 'Latest transfer'))} ${esc(a.lastPaidAt.slice(0, 10))}">Paid ↗</a>
+          <a class="paidchip" href="${txUrl(a.lastTx)}" target="_blank" rel="noopener" title="${esc(L('直近の送金', 'Latest transfer'))} ${esc(jstDay(a.lastPaidAt))}">Paid ↗</a>
         </div>
         ${a.label ? `<div class="opep__what">${esc(a.label)}</div>` : ''}
         <div class="opep__meta">${meta.map((m) => `<span>${esc(m)}</span>`).join('')}${tags}</div>
@@ -714,8 +731,8 @@ async function loadPaid() {
     ].filter(Boolean).join(' · ');
     const note = document.getElementById('paid-note');
     if (note) note.textContent = L(
-      `${d.since.slice(0, 10)} 以降。「7日」はその期間の支払い額の合計。「中身なし」は Seller Probe と同じ 5 つの確認に外れたもので、データとして使えるかまでは見ていない（毎週の分は判定していない）。外部の集計で x402 の実需を数えるときは、このエージェントのウォレット${w.base ? `（Base ${shortAddr(w.base)}` : ''}${w.solana ? `・Solana ${shortAddr(w.solana)}）` : w.base ? '）' : ''}を除いてください。`,
-      `Since ${d.since.slice(0, 10)}. “7d” is the sum paid in the window. “empty” failed Seller Probe's five checks; whether the data is useful is not judged (weekly rows are not judged). When counting real x402 demand from outside aggregates, leave out this agent's wallets${w.base ? ` (Base ${shortAddr(w.base)}` : ''}${w.solana ? `, Solana ${shortAddr(w.solana)})` : w.base ? ')' : ''}.`);
+      `${jstDay(d.since)} 以降。「7日」はその期間の支払い額の合計。「中身なし」は Seller Probe と同じ 5 つの確認に外れたもので、データとして使えるかまでは見ていない（毎週の分は判定していない）。外部の集計で x402 の実需を数えるときは、このエージェントのウォレット${w.base ? `（Base ${shortAddr(w.base)}` : ''}${w.solana ? `・Solana ${shortAddr(w.solana)}）` : w.base ? '）' : ''}を除いてください。`,
+      `Since ${jstDay(d.since)}. “7d” is the sum paid in the window. “empty” failed Seller Probe's five checks; whether the data is useful is not judged (weekly rows are not judged). When counting real x402 demand from outside aggregates, leave out this agent's wallets${w.base ? ` (Base ${shortAddr(w.base)}` : ''}${w.solana ? `, Solana ${shortAddr(w.solana)})` : w.base ? ')' : ''}.`);
     renderPaid();
   } catch (e) {
     const box = document.getElementById('paid-cols');
@@ -738,6 +755,7 @@ loadPaid();
    shown apart and never netted against it. Live trades and dry runs (paper fills from the
    quote) are kept apart. */
 const usdSigned = (v, d = 2) => (v == null ? '—' : (v >= 0 ? '+' : '−') + '$' + Math.abs(v).toFixed(d));
+const bal = (v, d) => (v == null ? '—' : Number(v).toFixed(d));
 const usdPlain = (v, d = 3) => (v == null ? '—' : '$' + Number(v).toFixed(d));
 
 const EXIT_LABEL = { take_profit: 'take profit', stop_loss: 'stop loss', expiry: 'expiry', manual: 'manual', transfer_fee: 'transfer fee' };
@@ -754,7 +772,7 @@ function positionRow(x) {
     badge: x.dryRun ? 'paper' : 'live', badgeOk: !x.dryRun,
     cost: last.pnlPct == null ? '—' : `${last.pnlPct >= 0 ? '+' : '−'}${Math.abs(last.pnlPct).toFixed(1)}%`,
     tx: `<a class="settle__tx" href="${x.chain === 'solana' ? 'https://solscan.io/token/' : 'https://basescan.org/token/'}${x.token}" target="_blank" rel="noopener">token</a>`,
-    line: facts([`cost ${usdPlain(x.costUsd, 2)}`, `value ${usdPlain(last.valueUsd, 2)} (${VENUE_LABEL[x.venue] || 'Uniswap'} quote${last.at ? `, ${new Date(last.at).toLocaleTimeString(LOCALE)}` : ''})`, `held ${ageH.toFixed(1)}h`,
+    line: facts([`cost ${usdPlain(x.costUsd, 2)}`, `value ${usdPlain(last.valueUsd, 2)} (${VENUE_LABEL[x.venue] || 'Uniswap'} quote${last.at ? `, ${jstTime(last.at)}` : ''})`, `held ${ageH.toFixed(1)}h`,
       x.token2022 && x.token2022.extensions && x.token2022.extensions.length ? `Token-2022: ${x.token2022.extensions.join(', ')}` : null, last.error ? `quote: ${last.error}` : null]),
     bad: !!last.error,
   });
@@ -781,10 +799,10 @@ function selectRow(r) {
     badge: r.dryRun ? 'dry run' : '', badgeOk: !r.dryRun,
     cost: usdPlain(data, 3),
     tx: swapTx ? txLink(swapTx, 'swap') : '',
-    line: facts([new Date(r.at).toLocaleString(LOCALE), ...funnel, ...(drops ? drops.split(', ').map((x) => `− ${x}`) : []),
+    line: facts([jstTime(r.at), ...funnel, ...(drops ? drops.split(', ').map((x) => `− ${x}`) : []),
         llm ? `Claude · ${llm.modelServed || llm.modelRequested}${llm.fallback ? ' (fallback)' : ''}` : null,
         sw && !sw.error && !swapTx ? `${VENUE_LABEL[sw.venue] || 'Uniswap'} ${(sw.quote && sw.quote.route) || ''}, ${sw.permitSigned ? 'signed, ' : ''}not sent` : null]) +
-      `<div class="settle__note">${esc(String(d.action === 'buy' || d.llm ? d.reason || '' : (r.notes || []).slice(-1)[0] || d.reason || '').slice(0, 260))}</div>` +
+      `<div class="settle__note">${clipped(String(d.action === 'buy' || d.llm ? d.reason || '' : (r.notes || []).slice(-1)[0] || d.reason || ''), 260, r.id ? `/decisions/${jstDay(r.at)}#${encodeURIComponent(r.id)}` : null)}</div>` +
       (sw && sw.error ? reason(`buy: ${sw.error}`) : ''),
     bad: !!(sw && sw.error) || !!(r.errors && r.errors.length),
   });
@@ -797,7 +815,7 @@ function exitRow(x) {
     badge: x.dryRun ? 'paper' : '', badgeOk: !x.dryRun,
     cost: x.realizedUsd == null ? 'failed' : usdSigned(x.realizedUsd, 3),
     tx: tx ? txLink(tx, 'swap') : '',
-    line: facts([new Date(x.at).toLocaleString(LOCALE), `cost ${usdPlain(x.position?.costUsd, 2)}`, x.proceedsUsd != null ? `got ${usdPlain(x.proceedsUsd, 2)}` : null, x.pnlPct != null ? `${x.pnlPct >= 0 ? '+' : ''}${x.pnlPct}% at the quote` : null, x.gasUsd ? `gas ${usdPlain(x.gasUsd, 4)}` : null]) +
+    line: facts([jstTime(x.at), `cost ${usdPlain(x.position?.costUsd, 2)}`, x.proceedsUsd != null ? `got ${usdPlain(x.proceedsUsd, 2)}` : null, x.pnlPct != null ? `${x.pnlPct >= 0 ? '+' : ''}${x.pnlPct}% at the quote` : null, x.gasUsd ? `gas ${usdPlain(x.gasUsd, 4)}` : null]) +
       ((x.errors || []).length ? reason(x.errors.join('; ')) : ''),
     bad: x.realizedUsd == null,
   });
@@ -819,7 +837,7 @@ function v1Row(r) {
     badge: r.dryRun ? 'dry run' : '', badgeOk: !r.dryRun,
     cost: usdSigned(a.costsUsd, 4),
     tx: sw && sw.circle && sw.circle.txHash ? txLink(sw.circle.txHash, 'swap') : '',
-    line: facts([new Date(r.at).toLocaleString(LOCALE), `data ${usdPlain(a.dataUsd, 3)}`, ...bought.map((b) => `${b.key}: ${b.verdict !== 'as_described' ? b.verdict : b.usedByLlm === false ? 'not used' : 'used'}`)]) +
+    line: facts([jstTime(r.at), `data ${usdPlain(a.dataUsd, 3)}`, ...bought.map((b) => `${b.key}: ${b.verdict !== 'as_described' ? b.verdict : b.usedByLlm === false ? 'not used' : 'used'}`)]) +
       `<div class="settle__note">${esc(String(d.reason || '').slice(0, 200))}</div>` + swapLine,
     bad: !!(sw && sw.error),
   });
@@ -833,13 +851,13 @@ const sellerSplit = (m) => {
 };
 
 /** One chain's net: the same formula; Base adds V1 (USDC ⇄ WETH on a large swap). */
-function chainBlock(label, total, v1, v2, live) {
+function chainBlock(label, total, v1, v2, live, allTime) {
   const tone = total.tradeUsd == null ? '' : total.tradeUsd >= 0 ? ' pnl__net--up' : ' pnl__net--down';
   const buys = (v2.buys || 0) + (v1 ? v1.swaps || 0 : 0);
   const exits = Object.entries(v2.exits || {}).map(([k, n]) => `${n} ${EXIT_LABEL[k] || k}`).join(', ');
   return `
     <div class="pnl__side">
-      <div class="pnl__label">${esc(label)}${live ? '' : ' · dry run'}</div>
+      <div class="pnl__label">${esc(label)}${live ? '' : ' · dry run'}${allTime ? esc(L('（全期間）', ' (all time)')) : ''}</div>
       <div class="pnl__net${tone}">${usdSigned(total.tradeUsd, 3)}</div>
       <div class="pnl__sub">${(v2.cycles || 0) + (v1 ? v1.runs || 0 : 0)} cycles · ${buys} ${live ? '' : 'paper '}buy${buys === 1 ? '' : 's'} · ${v2.sells || 0} sold${exits ? ` (${exits})` : ''}</div>
     </div>`;
@@ -867,9 +885,43 @@ function headlineHtml() {
     : '';
   return `<div class="pnl__label">${label}</div><div class="pnl__net${tone}">${usdSigned(v, 2)}</div>${allTime}`;
 }
+/** One chain's row from the track record: the same trades as the headline (live, since the start). */
+function perfChainBlock(label, pf, chain) {
+  const g = (pf.byChainKind || []).filter((x) => x.chain === chain);
+  if (!g.length && !(pf.costsByChain || {})[chain]) return '';
+  const sum = (f) => g.reduce((a, x) => a + (x[f] || 0), 0);
+  const v = sum('realizedUsd') + sum('unrealizedUsd');
+  const tone = v >= 0 ? ' pnl__net--up' : ' pnl__net--down';
+  const cycles = ((pf.costsByChain || {})[chain] || {}).cycles ?? 0;
+  const trades = sum('trades');
+  return `
+    <div class="pnl__side">
+      <div class="pnl__label">${esc(label)}</div>
+      <div class="pnl__net${tone}">${usdSigned(v, 3)}</div>
+      <div class="pnl__sub">${esc(L(`${cycles} 回の選定 · ${trades} 件購入 · ${sum('closed')} 件売却`, `${cycles} cycles · ${trades} buy${trades === 1 ? '' : 's'} · ${sum('closed')} sold`))}</div>
+    </div>`;
+}
 function paintHeadline() {
+  const e = headline.events;
+  const pf = headline.perf;
   const el = document.getElementById('pnl-headline');
   if (el) el.innerHTML = headlineHtml();
+  const ch = document.getElementById('pnl-chains');
+  if (!e || !ch) return;
+  // Live and started: every figure in the card is the track record's (live, since the start).
+  // Otherwise the events' figures, each marked "all time" on the screen.
+  if (e.live && pf && pf.started && pf.full) {
+    ch.innerHTML = perfChainBlock('Base', pf.full, 'base') + perfChainBlock('Solana', pf.full, 'solana');
+    const t = pf.full.totals;
+    setStats('trading-stats', [
+      [String(t.open), L('保有中', 'Held'), 'Tokens held now (live), all chains'],
+      [String(t.trades), L('購入（開始以降）', 'Bought (since the start)'), 'Live buys since the start, all chains'],
+      [String(t.closed), L('売却（開始以降）', 'Sold (since the start)'), 'By take profit, stop loss, expiry or a manual request'],
+    ]);
+  } else {
+    ch.innerHTML = e.chainsHtml();
+    setStats('trading-stats', e.stats);
+  }
 }
 
 async function loadTrading() {
@@ -895,27 +947,31 @@ async function loadTrading() {
     const h = p.wallets && p.wallets.holdings ? p.wallets.holdings : {};
     const walletLine = p.wallets && p.wallets.x402
       ? `<div class="pnl__wallets mono">${[
-          `Base ${txLink(p.wallets.x402, shortTx(p.wallets.x402)).replace('/tx/', '/address/')}${h.x402 ? ` ${(h.x402.usdc ?? 0).toFixed(2)} USDC · ${(h.x402.eth ?? 0).toFixed(5)} ETH` : ''}`,
-          p.wallets.solana ? `Solana <a class="settle__tx" href="https://solscan.io/account/${p.wallets.solana}" target="_blank" rel="noopener">${esc(shortTx(p.wallets.solana))}</a>${h.solana ? ` ${(h.solana.usdc ?? 0).toFixed(2)} USDC · ${(h.solana.sol ?? 0).toFixed(4)} SOL` : ''}` : null,
+          /^0x[0-9a-fA-F]{40}$/.test(p.wallets.x402)
+            ? `Base <a class="settle__tx" href="https://basescan.org/address/${p.wallets.x402}" target="_blank" rel="noopener">${esc(shortTx(p.wallets.x402))}</a>${h.x402 ? ` ${bal(h.x402.usdc, 2)} USDC · ${bal(h.x402.eth, 5)} ETH` : ''}`
+            : null,
+          p.wallets.solana ? `Solana <a class="settle__tx" href="https://solscan.io/account/${p.wallets.solana}" target="_blank" rel="noopener">${esc(shortTx(p.wallets.solana))}</a>${h.solana ? ` ${bal(h.solana.usdc, 2)} USDC · ${bal(h.solana.sol, 4)} SOL` : ''}` : null,
           'each keeps $10 USDC',
         ].filter(Boolean).join(' · ')}</div>`
       : '';
-    headline.events = { live, tradeUsd: all[k].tradeUsd };
-    box.innerHTML = `
-      <div class="pnl__side pnl__side--main" id="pnl-headline">${headlineHtml()}</div>
-      <div class="pnl__chains">
-        ${chainBlock('Base', chains.base.total[k], v1[k], chains.base.pnl[k], live)}
-        ${sol ? chainBlock('Solana', sol.total[k], null, sol.pnl[k], live) : ''}
-      </div>` + walletLine;
     const pos = tk.positions || [];
     const allExits = tk.exits || [];
-    setStats('trading-stats', [
-      [String(pos.filter((x) => !x.dryRun).length), 'Held', `Tokens held now (live), all chains. Paper: ${pos.filter((x) => x.dryRun).length}`],
-      [String(Object.values(chains).reduce((a, c) => a + ((c.pnl.live.buys || 0) + (c.pnl.paper.buys || 0)), 0)), 'Bought', 'Live and paper, all chains'],
-      [String(allExits.filter((x) => x.realizedUsd != null).length), 'Sold', 'By take profit, stop loss, expiry or a manual request'],
-    ]);
+    headline.events = {
+      live,
+      tradeUsd: all[k].tradeUsd,
+      chainsHtml: () => `${chainBlock('Base', chains.base.total[k], v1[k], chains.base.pnl[k], live, true)}${sol ? chainBlock('Solana', sol.total[k], null, sol.pnl[k], live, true) : ''}`,
+      stats: [
+        [String(pos.filter((x) => !x.dryRun).length), L('保有中（全期間）', 'Held (all time)'), 'Tokens held now (live), all chains'],
+        [String(Object.values(chains).reduce((a, c) => a + ((c.pnl.live.buys || 0) + (c.pnl.paper.buys || 0)), 0)), L('購入（全期間・dry run 含む）', 'Bought (all time, with dry runs)'), 'Live and paper, all chains'],
+        [String(allExits.filter((x) => x.realizedUsd != null).length), L('売却（全期間）', 'Sold (all time)'), 'By take profit, stop loss, expiry or a manual request'],
+      ],
+    };
+    box.innerHTML = `
+      <div class="pnl__side pnl__side--main" id="pnl-headline"></div>
+      <div class="pnl__chains" id="pnl-chains"></div>` + walletLine;
+    paintHeadline();
     const last = tk.selects && tk.selects[0];
-    document.getElementById('trading-when').innerHTML = `${esc(last ? new Date(last.at).toLocaleString(LOCALE) : runs[0] ? new Date(runs[0].at).toLocaleString(LOCALE) : 'not started')} · ${CG_ATTR}`;
+    document.getElementById('trading-when').innerHTML = `${esc(last ? jstTime(last.at) : runs[0] ? jstTime(runs[0].at) : 'not started')} · ${CG_ATTR}`;
     const parts = [];
     for (const [id, label] of [['base', 'Base'], ['solana', 'Solana']]) {
       const held = pos.filter((x) => chainOf(x) === id);
@@ -932,7 +988,7 @@ async function loadTrading() {
       list.innerHTML = empty('No runs yet. It starts in dry-run mode (buys the data, asks Claude, quotes and signs, sends nothing).');
       return;
     }
-    list.innerHTML = parts.join('') + note('Net = trade P&amp;L (realized on sells; unrealized = each held token quoted back to USDC where it was bought — Uniswap or KyberSwap on Base, Jupiter on Solana — refreshed every 5 minutes) − x402 data bought for these decisions (the 06:00 purchases from the same wallet are not counted) − gas and fees (approvals, buys and sells) − Claude (tokens at the list price of the model that answered). Sells are made by code, not Claude: +20% take profit, −10% stop loss, or after 48 hours; tokenized stocks +5%, −3% or after 5 US trading days, and only the stop loss while the US market is closed (new stock buys wait for the open). Dry runs: paper fills from the quote, paper gas from its estimate; their data and Claude costs are real. Market data: ' + CG_ATTR + '.');
+    list.innerHTML = parts.join('') + note('Trading P&amp;L = realized on sells + unrealized (each held token quoted back to USDC where it was bought — Uniswap or KyberSwap on Base, Jupiter on Solana — refreshed every 5 minutes). The costs of the trial (x402 data, gas, Claude) are counted apart, in the track record. Sells are made by code, not Claude: +20% take profit, −10% stop loss, or after 48 hours; tokenized stocks +5%, −3% or after 5 US trading days, and only the stop loss while the US market is closed (new stock buys wait for the open). Dry runs: paper fills from the quote, paper gas from its estimate; their data and Claude costs are real. Market data: ' + CG_ATTR + '.');
   } catch (e) { list.innerHTML = empty(`Could not load (${e})`); }
 }
 loadTrading();
@@ -946,7 +1002,7 @@ const REASON_LABEL = { take_profit: () => L('利確', 'take profit'), stop_loss:
 const sgn = (v, d = 2) => (v == null ? '—' : (v > 0 ? '+' : v < 0 ? '−' : '') + '$' + Math.abs(v).toFixed(d));
 const tone = (v) => (v == null || v === 0 ? '' : v > 0 ? ' perf--up' : ' perf--down');
 const chainName = (c) => (c === 'solana' ? 'Solana' : 'Base');
-const when = (iso) => (iso ? new Date(iso).toLocaleString(LOCALE, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
+const when = (iso) => (iso ? jstTime(iso) : '—');
 
 /** Claude's claims, each with the data it cites: seller, id, value, and the payment behind it. */
 function claimsHtml(x) {
@@ -973,7 +1029,7 @@ async function loadPerf() {
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const p = await res.json();
     const t = p.totals;
-    headline.perf = { started: !!p.started, since: p.since, tradingPnlUsd: p.tradingPnlUsd ?? (t.realizedUsd + t.unrealizedUsd) };
+    headline.perf = { started: !!p.started, since: p.since, tradingPnlUsd: p.tradingPnlUsd ?? (t.realizedUsd + t.unrealizedUsd), full: p };
     paintHeadline();
     if (head) head.textContent = p.since ? L(`${when(p.since)} から（本番・上限 $${p.caps?.buyMaxUsd}/回・合計 $${p.caps?.heldMaxUsd}）`, `since ${when(p.since)} (live, $${p.caps?.buyMaxUsd} a buy, $${p.caps?.heldMaxUsd} held)`) : L('未開始', 'not started');
     if (!p.started) {
