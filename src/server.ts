@@ -22,6 +22,7 @@ import { loadSweepItems } from "./store/sweep-items";
 import { loadProbeRuns } from "./store/probe-store";
 import { buildPaidList } from "./paid-apis";
 import { scheduledBuysStopped } from "./scheduled-buys";
+import { isSiteAsset as siteAsset } from "./site-assets";
 import { loadEventReviews, loadEventRuns, loadExitRuns, loadPerformanceRuns, loadPositions, loadSelectRuns, poolPriceUsd, summarizeEvents, walletHoldings } from "./store/event-store";
 import { buildPerformance } from "./store/performance";
 import { buildLog, dayPage, daysOf, indexPage, jsonFeed, rssFeed, type LogEntry } from "./store/decision-log";
@@ -179,22 +180,9 @@ function readBody(req: http.IncomingMessage): Promise<string> {
   });
 }
 
-/**
- * Assets the landing page requests from the root. The page is served at "/", so
- * its relative "./styles.css" resolves to "/styles.css" — these must be served
- * from site/ rather than falling through to 404.
- */
 /** Pool price and wallet holdings for /api/events, refreshed at most once a minute. */
 let eventsMarket: { at: number; priceNow: number | null; holdings: Record<string, unknown> } | null = null;
 
-const SITE_ASSETS = new Set([
-  "/styles.css",
-  "/ui.js",
-  "/i18n.js",
-  "/favicon.ico",
-  "/favicon-32.png",
-  "/apple-touch-icon.png",
-]);
 
 /** Morpho's runs and the position's value now (read on chain, kept a minute). */
 let morphoCache: { at: number; value: { runs: morpho.MorphoRun[]; assetsUsd: number | null } } | null = null;
@@ -537,7 +525,7 @@ export function startHttpServer(): void {
     // URLs, so the agent serves the candidate design itself at /preview.
     // Landing page (site/) at "/", plus its assets. /preview/ is kept as an
     // alias. The daily-records dashboard moves to /dashboard.
-    const isSiteAsset = SITE_ASSETS.has(urlPath);
+    const isSiteAsset = siteAsset(urlPath);
     if (
       req.method === "GET" &&
       (urlPath === "/" || isSiteAsset || urlPath.startsWith("/preview"))
@@ -568,6 +556,7 @@ export function startHttpServer(): void {
         ".js": "text/javascript; charset=utf-8",
         ".mjs": "text/javascript; charset=utf-8",
         ".svg": "image/svg+xml",
+        ".json": "application/json; charset=utf-8",
         ".png": "image/png",
         ".ico": "image/x-icon",
       };
