@@ -11,8 +11,8 @@
     "minTrades": 10,
     "minWinRate": null,
     "orderBy": "realized_pnl_usd",
-    "enabled": false,
-    "_off": "Off since 2026-12-22: in the live records it had put forward no tokenized-stock candidate (AA buys tokenized stocks only). Set enabled to true to buy it again; with trending tokens off it may only add tokenized stocks."
+    "enabled": true,
+    "_on": "On again since 2026-12-27 (off 2026-12-22 to 27, while AA bought tokenized stocks only): the tokens the tracked wallets buy are candidates next to trending, major tokens and stocks, through the same filters and round trip."
   },
   "trackedBuys": {
     "_about": "Every select cycle per chain: Smart Money DEX trades of the tracked wallets since the last cycle; tokens they bought become candidates. When the tracked wallets are not in the result, Profiler DEX trades of up to `profilerFallbackMax` wallets fill in.",
@@ -25,12 +25,12 @@
     "perPage": 10,
     "minNetflow24hUsd": 25000,
     "maxAdded": 3,
-    "enabled": false,
-    "_off": "Off since 2026-12-22, as trackedTraders."
+    "enabled": true,
+    "_on": "On again since 2026-12-27, as trackedTraders."
   },
   "perCandidate": {
-    "_about": "For each candidate that passed the filters and the round trip (at most `max`): who-bought-sold and flow-intelligence.",
-    "max": 4,
+    "_about": "For each candidate given to Claude (at most `max`, the same as TRADING_CLAUDE_MAX_CANDIDATES): who-bought-sold and flow-intelligence.",
+    "max": 5,
     "flowTimeframe": "1d",
     "whoBoughtSoldPerPage": 10
   },

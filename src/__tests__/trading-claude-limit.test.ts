@@ -132,7 +132,7 @@ test("a cycle with more candidates than the limit: Claude sees the limit, each s
     assert.deepEqual(r.ranking!.cut.map((x) => [x.rank, x.symbol, x.turnover]), [[2, "MSFTc", 4.1667], [4, "WETH", 1.2]]);
     assert.deepEqual(r.candidates.map((c) => c.symbol), ["AAPLc", "cbBTC"]);
     assert.ok(!/MSFTc|WETH —/.test(prompts[0]), "Claude is not shown what was left out");
-    const nansen = bought.filter((k) => k.startsWith("nansen_"));
+    const nansen = bought.filter((k) => /^nansen_(who_bought_sold|flow_intelligence):/.test(k));
     assert.ok(nansen.length > 0);
     assert.ok(nansen.every((k) => /:(AAPLc|cbBTC)$/.test(k)), `Nansen only for the given (${nansen.join(", ")})`);
     assert.deepEqual(bought.filter((k) => k.startsWith("edinet_sec:")), ["edinet_sec:AAPLc"], "EDINET402 only for the given stock");

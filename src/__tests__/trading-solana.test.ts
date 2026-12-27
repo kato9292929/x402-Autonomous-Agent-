@@ -388,7 +388,8 @@ test("select cycle with Nansen (dry run): the tracking list, a tracked trader's 
   };
   const t = solanaCycleSetup({ usdc: 200, sol: 0.2 });
   process.env.TRADING_NANSEN = "true";
-  setSmartMoneyForTest(DEFAULT_SMART_MONEY); // the tracked traders and netflow (off in config/smart-money.json since 2026-12-22)
+  setSmartMoneyForTest(DEFAULT_SMART_MONEY); // the tracked traders and netflow
+  process.env.TRADING_DATA_DAILY_USD = "0.5"; // this test covers the budget floors (the default is 2 since 2026-12-27)
   const asked: any[] = [];
   setSelectDepsForTest({
     research: async (list) => ({
