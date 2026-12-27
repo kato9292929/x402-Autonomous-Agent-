@@ -108,8 +108,8 @@ export interface Performance {
   /** The trades' P&L: realized + unrealized (the costs of the trial are counted apart, under totals). */
   tradingPnlUsd: number;
   caps: { buyMaxUsd: number; heldMaxUsd: number; maxTokens: number } | null;
-  /** netUsd = realized + unrealized + Morpho's interest − data − Claude − gas (Morpho's gas included). */
-  totals: Tally & Costs & { netUsd: number; costPerDecisionUsd: number | null; pnlPerTradeUsd: number | null; morphoInterestUsd: number };
+  /** The trades and the costs of the trial side by side; no figure nets one against the other. */
+  totals: Tally & Costs & { costPerDecisionUsd: number | null; pnlPerTradeUsd: number | null; morphoInterestUsd: number };
   /** Idle Base USDC in Morpho: put in, taken out, the value now and the interest (value − what is still in). */
   morpho: MorphoSummary | null;
   /** Claude's cost and the data per cycle, by JST day and chain (oldest first): how the candidate limit shows. */
@@ -336,7 +336,6 @@ export function buildPerformance(input: {
   const morphoInterestUsd = mo?.interestUsd ?? 0;
   costs.gasUsd += mo?.gasUsd ?? 0;
   costsByChain.base.gasUsd += mo?.gasUsd ?? 0;
-  const netUsd = totals.realizedUsd + totals.unrealizedUsd + morphoInterestUsd - costs.dataUsd - costs.claudeUsd - costs.gasUsd;
   const order: Record<string, number> = { "base|base_stock": 0, "base|trending": 1, "solana|xstock": 2, "solana|trending": 3 };
   return {
     since,
@@ -347,7 +346,6 @@ export function buildPerformance(input: {
     totals: round({
       ...totals,
       ...costs,
-      netUsd,
       morphoInterestUsd,
       costPerDecisionUsd: costs.decisions ? (costs.dataUsd + costs.claudeUsd) / costs.decisions : null,
       pnlPerTradeUsd: totals.trades ? (totals.realizedUsd + totals.unrealizedUsd) / totals.trades : null,

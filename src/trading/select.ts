@@ -36,7 +36,7 @@ import { coingeckoBase, coingeckoTrusted, filterPools, parseTrending, poolFromTo
 import { pick, dataKey, usedEdinet, usedNansen, BASE_PICK, SOLANA_PICK, type Candidate, type CandidateSource, type PickDecision } from "./pick";
 import { usable } from "./research";
 import { edinetUrls } from "./edinet";
-import { hasRows, nansenBodies, nansenChain, nansenTarget, netflowPicks, smartMoneyConfig, trackedBuys, trackedFrom, trackedSeen, NANSEN_PRICE, type NansenKind, type TrackedBuy, type TrackedList } from "./nansen";
+import { hasRows, implausibleNansen, nansenBodies, nansenChain, nansenTarget, netflowPicks, smartMoneyConfig, trackedBuys, trackedFrom, trackedSeen, NANSEN_PRICE, type NansenKind, type TrackedBuy, type TrackedList } from "./nansen";
 import { trustedSeller, TRUSTED_REASON } from "./trusted";
 import { edinetFree, edinetTarget, edinetTicker, signalDates, signalsFor, EDINET_HOST } from "./edinet";
 import type { Target } from "../spbuy/select";
@@ -155,7 +155,7 @@ export interface SelectRun {
   sellability: Sellability[];
   /** Survivors whose sellability was not checked (the top N was already found). */
   notChecked: Array<{ token: string; symbol: string | null }>;
-  candidates: Array<{ token: string; symbol: string | null; rank: number; info: string; source?: CandidateSource; venue?: Venue | null; nansen?: string[]; edinet?: string }>;
+  candidates: Array<{ token: string; symbol: string | null; rank: number; info: string; source?: CandidateSource; venue?: Venue | null; nansen?: string[]; nansenDropped?: Array<{ key: string; field: string; valueUsd: number; capUsd: number }>; edinet?: string }>;
   /** Nansen this cycle: the tracking list, netflow, the tracked traders' buys, the tokens added and what became of them. */
   smartMoney?: {
     tracked: { date: string; counts: TrackedList["counts"]; wallets: number; fresh: boolean } | null;
@@ -668,9 +668,21 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
         if (b && usable(b) && hasRows(b.json)) got.push({ key, bought: b });
         else if (b) r.smartMoney!.notes.push(`${key}: no Nansen data (${b.record.verdict}${b.record.http_status ? `, HTTP ${b.record.http_status}` : ""}) — decided without it`);
       }
+      // A figure above the token's market cap (FDV without one) is not given to Claude: it is
+      // kept and stored as bought, and the decision log says why it was left out.
+      const cap = c.pool.marketCapUsd ?? c.pool.fdvUsd ?? null;
+      const dropped: NonNullable<SelectRun["candidates"][number]["nansenDropped"]> = [];
+      for (const g of [...got]) {
+        const bad = implausibleNansen(g.bought.json, cap);
+        if (!bad) continue;
+        got.splice(got.indexOf(g), 1);
+        dropped.push({ key: g.key, ...bad });
+        r.smartMoney!.notes.push(`${g.key}: ${bad.field} $${Math.round(bad.valueUsd)} is above the token's market cap $${Math.round(bad.capUsd)} — not given to Claude`);
+      }
+      const rc = r.candidates.find((x) => x.token === t);
+      if (rc && dropped.length) rc.nansenDropped = dropped;
       if (got.length) {
         c.nansen = got;
-        const rc = r.candidates.find((x) => x.token === t);
         if (rc) rc.nansen = got.map((g) => g.key);
       }
     }
@@ -923,6 +935,8 @@ async function majorCandidates(o: {
       continue;
     }
     const pool = poolFromTokenInfo(b.json, s.address, chain.network, o.at);
+    // The pool's entry often has no market cap; the listing's (what the majors are ranked by) is the token's.
+    if (pool && pool.marketCapUsd === null) pool.marketCapUsd = s.marketCapUsd;
     if (!pool) {
       note("no pool where it is the base token");
       continue;

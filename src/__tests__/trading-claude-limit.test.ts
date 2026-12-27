@@ -110,6 +110,8 @@ test("a cycle with more candidates than the limit: Claude sees the limit, each s
                 ? info(CBBTC, "cbBTC", "9000000")
                 : key === "token_info:WETH"
                   ? info(WETH.toLowerCase(), "WETH", "6000000")
+                  : key === "nansen_flow_intelligence:cbBTC"
+                    ? { data: [{ top_pnl_net_flow_usd: 6_000_000_000, top_pnl_wallet_count: 3 }] } // above cbBTC's $5.1B market cap
                   : key.startsWith("nansen_")
                     ? { data: [{ address: "0x1", address_label: "Smart Trader", bought_volume_usd: 1000, sold_volume_usd: 0, net_flow_usd: 1000 }] }
                     : key.startsWith("edinet_sec:")
@@ -135,6 +137,13 @@ test("a cycle with more candidates than the limit: Claude sees the limit, each s
     const nansen = bought.filter((k) => /^nansen_(who_bought_sold|flow_intelligence):/.test(k));
     assert.ok(nansen.length > 0);
     assert.ok(nansen.every((k) => /:(AAPLc|cbBTC)$/.test(k)), `Nansen only for the given (${nansen.join(", ")})`);
+    // A Nansen figure above the market cap is bought and kept, but not given to Claude.
+    assert.ok(bought.includes("nansen_flow_intelligence:cbBTC"));
+    const cb = r.candidates.find((c) => c.symbol === "cbBTC")!;
+    assert.deepEqual(cb.nansenDropped, [{ key: "nansen_flow_intelligence:cbBTC", field: "data.0.top_pnl_net_flow_usd", valueUsd: 6e9, capUsd: 5.1e9 }]);
+    assert.deepEqual(cb.nansen, ["nansen_who_bought_sold:cbBTC"]);
+    assert.ok(!prompts[0].includes("nansen.flow_intelligence.cbBTC"), "Claude is not shown the implausible figure");
+    assert.ok(prompts[0].includes("nansen.who_bought_sold.cbBTC"), "the plausible answer still is");
     assert.deepEqual(bought.filter((k) => k.startsWith("edinet_sec:")), ["edinet_sec:AAPLc"], "EDINET402 only for the given stock");
     assert.ok(bought.includes("token_info:WETH") && bought.includes("stocks"), "CoinGecko's data, which the ranking needs, is bought for all");
     assert.deepEqual({ calls: r.claude!.calls, inputTokens: r.claude!.inputTokens, outputTokens: r.claude!.outputTokens, costUsd: r.claude!.costUsd, retry: r.claude!.retry }, { calls: 1, inputTokens: 12000, outputTokens: 800, costUsd: 0.064, retry: null });
@@ -148,6 +157,7 @@ test("a cycle with more candidates than the limit: Claude sees the limit, each s
     assert.ok(html.includes("上限で外れた候補 2"));
     assert.ok(html.includes("出来高÷流動性 4.1667"));
     assert.ok(html.includes("入力 12,000 トークン"));
+    assert.ok(html.includes("Nansen の値が時価総額を超えたため Claude に渡さず：cbBTC（flow_intelligence の data.0.top_pnl_net_flow_usd $6000000000.00 ＞ 時価総額 $5100000000.00）"), html.match(/Nansen の値[^<]*/)?.[0]);
     // The track record: Claude and the data per decision, by day and chain.
     const p = buildPerformance({ selects: [{ ...r, dryRun: false } as any], exits: [], positions: [], since: "2026-01-01T00:00:00Z" });
     assert.equal(p.perCycle.length, 1);

@@ -258,3 +258,24 @@ export const hasRows = (json: unknown) => {
   const d = (json as { data?: unknown } | null)?.data;
   return Array.isArray(d) ? d.length > 0 : d !== null && d !== undefined && typeof d === "object" && Object.keys(d as object).length > 0;
 };
+
+/**
+ * A Nansen answer with a USD figure larger than the token's market cap (FDV when CoinGecko has
+ * no market cap): one wallet or one group of wallets cannot have bought, sold or moved more
+ * than the whole token is worth, so the answer is not given to Claude. It is still paid for,
+ * kept and stored. Null: nothing above the cap, or no cap to compare with.
+ */
+export function implausibleNansen(json: unknown, capUsd: number | null): { field: string; valueUsd: number; capUsd: number } | null {
+  if (capUsd === null || !(capUsd > 0)) return null;
+  const d = (json as { data?: unknown } | null)?.data;
+  const rows = Array.isArray(d) ? d : d && typeof d === "object" ? [d] : [];
+  for (const [i, row] of rows.entries()) {
+    if (!row || typeof row !== "object") continue;
+    for (const [k, v] of Object.entries(row as Record<string, unknown>)) {
+      if (!/_usd$/.test(k)) continue;
+      const x = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
+      if (Number.isFinite(x) && Math.abs(x) > capUsd) return { field: `data.${Array.isArray(d) ? `${i}.` : ""}${k}`, valueUsd: x, capUsd };
+    }
+  }
+  return null;
+}

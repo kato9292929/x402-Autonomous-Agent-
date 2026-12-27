@@ -97,8 +97,7 @@ test("track record: only live runs from the start; stocks, xStocks and trending 
   assert.equal(p.totals.dataUsd, 0.06);
   assert.ok(p.totals.claudeUsd > 0);
   assert.equal(p.totals.gasUsd, Math.round((4 * 0.01 + 3 * 0.02) * 1e6) / 1e6, "4 buys and the 3 sells since the start");
-  const net = p.totals.realizedUsd + p.totals.unrealizedUsd - p.totals.dataUsd - p.totals.claudeUsd - p.totals.gasUsd;
-  assert.ok(Math.abs(p.totals.netUsd - net) < 1e-5);
+  assert.equal("netUsd" in p.totals, false, "no figure nets the trades against the costs");
   assert.ok(Math.abs(p.totals.pnlPerTradeUsd! - (p.totals.realizedUsd + p.totals.unrealizedUsd) / 4) < 1e-5);
   assert.ok(Math.abs(p.totals.costPerDecisionUsd! - (p.totals.dataUsd + p.totals.claudeUsd) / 4) < 1e-5);
   // Nothing secret: no key-like field names in the JSON.
