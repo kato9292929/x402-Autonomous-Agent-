@@ -13,7 +13,7 @@ process.env.CIRCLE_API_KEY = "test";
 process.env.CIRCLE_ENTITY_SECRET = "00".repeat(32);
 
 import { rankCandidates, assetKey } from "../trading/rank";
-import { selectCycle, setSelectDepsForTest } from "../trading/select";
+import { perfSelect, selectCycle, setSelectDepsForTest } from "../trading/select";
 import { setTradingDepsForTest } from "../trading/agent";
 import { MAJOR_TOKENS, USDC, WETH, settings } from "../trading/config";
 import { buildLog, dayPage } from "../store/decision-log";
@@ -151,13 +151,14 @@ test("a cycle with more candidates than the limit: Claude sees the limit, each s
     assert.equal(r.funnel!.passed, 4);
     assert.equal(r.funnel!.given, 2);
     // The public log: given and left out, with the values.
-    const log = buildLog({ selects: [{ ...r, dryRun: false } as any], exits: [], morpho: [] });
+    // Built from the compact record (perfSelect), as in production.
+    const log = buildLog({ selects: [{ ...r, ...perfSelect(r), dryRun: false } as any], exits: [], morpho: [] });
     assert.deepEqual(log[0].ranking!.cut.map((x) => [x.rank, x.symbol]), [[2, "MSFTc"], [4, "WETH"]]);
     const html = dayPage(log[0].day, log, [log[0].day]);
     assert.ok(html.includes("上限で外れた候補 2"));
     assert.ok(html.includes("出来高÷流動性 4.1667"));
     assert.ok(html.includes("入力 12,000 トークン"));
-    assert.ok(html.includes("Nansen の値が時価総額を超えたため Claude に渡さず：cbBTC（flow_intelligence の data.0.top_pnl_net_flow_usd $6000000000.00 ＞ 時価総額 $5100000000.00）"), html.match(/Nansen の値[^<]*/)?.[0]);
+    assert.ok(html.includes("Nansen の値が時価総額を超えたため Claude に渡さず：cbBTC（flow_intelligence の data.0.top_pnl_net_flow_usd $6.00B ＞ 時価総額 $5.10B）"), html.match(/Nansen の値[^<]*/)?.[0]);
     // The track record: Claude and the data per decision, by day and chain.
     const p = buildPerformance({ selects: [{ ...r, dryRun: false } as any], exits: [], positions: [], since: "2026-01-01T00:00:00Z" });
     assert.equal(p.perCycle.length, 1);
