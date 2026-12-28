@@ -81,7 +81,7 @@ export function perfSelect(r: SelectRun): Partial<SelectRun> {
     gasUsd: r.gasUsd,
     position: r.position,
     // For the public decision log (/decisions): who was considered, how far the cycle got, Morpho.
-    candidates: (r.candidates ?? []).map((c) => ({ token: c.token, symbol: c.symbol, rank: c.rank, info: "", source: c.source, venue: c.venue ?? null })),
+    candidates: (r.candidates ?? []).map((c) => ({ token: c.token, symbol: c.symbol, rank: c.rank, info: "", source: c.source, venue: c.venue ?? null, ...(c.nansenDropped?.length ? { nansenDropped: c.nansenDropped } : {}) })),
     funnel: r.funnel ?? funnelOf(r),
     ranking: r.ranking ?? null,
     claude: r.claude ?? null,

@@ -181,7 +181,7 @@ const link = (url: string | null, text: string) => (url ? `<a href="${esc(url)}"
 const time = (at: string) => { const x = new Date(Date.parse(at) + 9 * 3_600_000).toISOString(); return `${x.slice(0, 10)} ${x.slice(11, 16)} JST`; };
 const COUNT_LABEL: Record<string, string> = { seen: "見た銘柄", trending: "トレンド一覧", filters_passed: "トレンドの絞り込み通過", majors_ranked: "主要銘柄", stocks_seen: "株式トークン", stocks_passed: "株式の基準通過", nansen_added: "Nansen 由来", round_trips: "往復見積り", round_trips_passed: "往復見積り通過", passed: "絞り込み後の候補", given: "Claude に渡した候補", candidates: "候補" };
 const pct = (n: number | null) => (n === null ? "—" : `${n}%`);
-const big = (n: number | null) => (n === null ? "—" : n >= 1e6 ? `$${(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `$${(n / 1e3).toFixed(1)}K` : `$${n.toFixed(0)}`);
+const big = (n: number | null): string => (n === null ? "—" : n < 0 ? `−${big(-n)}` : n >= 1e12 ? `$${(n / 1e12).toFixed(2)}T` : n >= 1e9 ? `$${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `$${(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `$${(n / 1e3).toFixed(1)}K` : `$${n.toFixed(0)}`);
 const rankLi = (x: LogRankRow) => `<li>${x.rank ? `${x.rank}. ` : ""}<b>${esc(x.symbol)}</b> <small>${esc(x.source)}</small> 出来高÷流動性 ${esc(x.turnover ?? "—")}（${esc(big(x.volume24hUsd))} ÷ ${esc(big(x.liquidityUsd))}）· 往復 ${esc(pct(x.lossPct))}${x.h24Pct !== null ? ` · 24時間 ${x.h24Pct >= 0 ? "+" : ""}${esc(x.h24Pct)}%` : ""}${x.surged ? ` <small>24時間で+${esc(x.h24Pct)}%のため後ろに回した</small>` : ""}${x.why ? ` <small>${esc(/^best of its source/.test(x.why) ? "出どころの最上位" : /^by rank/.test(x.why) ? "順位で" : /over the limit/.test(x.why) ? "上限で外れた" : x.why === "already held" ? "保有中" : x.why.replace(/^same as held /, "保有中と同じ: "))}</small>` : ""}</li>`;
 
 function entryHtml(e: LogEntry): string {
@@ -192,7 +192,7 @@ function entryHtml(e: LogEntry): string {
       if (e.ranking.cut.length) parts.push(`<details class="cut"><summary>上限で外れた候補 ${e.ranking.cut.length}</summary><ol class="rank">${e.ranking.cut.map(rankLi).join("")}</ol></details>`);
       if (e.ranking.held.length) parts.push(`<p class="counts">保有中と同じで外した：${e.ranking.held.map((x) => esc(`${x.symbol}（${x.why.replace(/^same as held /, "")}）`)).join("、")}</p>`);
     } else if (e.candidates?.length) parts.push(`<p class="cands"><b>候補</b> ${e.candidates.map((c) => `<span class="c">${esc(c.symbol)}<small>${esc(c.source)}</small></span>`).join(" ")}</p>`);
-    if (e.nansenDropped?.length) parts.push(`<p class="counts">Nansen の値が時価総額を超えたため Claude に渡さず：${e.nansenDropped.map((x) => esc(`${x.symbol}（${x.kind} の ${x.field} ${usd(x.valueUsd)} ＞ 時価総額 ${usd(x.capUsd)}）`)).join("、")}</p>`);
+    if (e.nansenDropped?.length) parts.push(`<p class="counts">Nansen の値が時価総額を超えたため Claude に渡さず：${e.nansenDropped.map((x) => esc(`${x.symbol}（${x.kind} の ${x.field} ${big(x.valueUsd)} ＞ 時価総額 ${big(x.capUsd)}）`)).join("、")}</p>`);
     const counts = Object.entries(e.stage?.counts ?? {}).filter(([, v]) => v !== null && v !== undefined);
     if (!e.stage?.claude) parts.push(`<p class="stop"><b>止まった段</b> ${esc(e.stage?.text ?? "")}</p>`);
     if (counts.length) parts.push(`<p class="counts">${counts.map(([k, v]) => `${esc(COUNT_LABEL[k] ?? k)} ${esc(v)}`).join(" · ")}</p>`);
@@ -250,7 +250,7 @@ export const daysOf = (entries: LogEntry[]) => [...new Set(entries.map((e) => e.
 
 const summary = (e: LogEntry) =>
   e.kind === "select"
-    ? [e.candidates?.length ? `候補 ${e.candidates.map((c) => `${c.symbol}（${c.source}）`).join("、")}` : null, e.nansenDropped?.length ? `Nansen の値が時価総額超えで渡さず ${e.nansenDropped.map((x) => `${x.symbol}（${x.kind} ${usd(x.valueUsd)} ＞ ${usd(x.capUsd)}）`).join("、")}` : null, e.ranking?.cut.length ? `上限で外れた候補 ${e.ranking.cut.map((x) => `${x.rank}. ${x.symbol}`).join("、")}` : null, e.claude ? `Claude 入力 ${e.claude.inputTokens} / 出力 ${e.claude.outputTokens} トークン・$${e.claude.costUsd?.toFixed(3) ?? "—"}` : null, e.stage?.claude ? null : `止まった段：${e.stage?.text}`, ...(e.claims ?? []).map((c) => `・${c.claim}`), e.check ? `引用の照合：${e.check.result === "ok" ? "一致" : "不一致"}${e.check.retried ? "（出し直しあり）" : ""}` : null, e.trade?.tx ? `買いの tx ${e.trade.tx}` : null, e.morphoNote]
+    ? [e.candidates?.length ? `候補 ${e.candidates.map((c) => `${c.symbol}（${c.source}）`).join("、")}` : null, e.nansenDropped?.length ? `Nansen の値が時価総額超えで渡さず ${e.nansenDropped.map((x) => `${x.symbol}（${x.kind} ${big(x.valueUsd)} ＞ ${big(x.capUsd)}）`).join("、")}` : null, e.ranking?.cut.length ? `上限で外れた候補 ${e.ranking.cut.map((x) => `${x.rank}. ${x.symbol}`).join("、")}` : null, e.claude ? `Claude 入力 ${e.claude.inputTokens} / 出力 ${e.claude.outputTokens} トークン・$${e.claude.costUsd?.toFixed(3) ?? "—"}` : null, e.stage?.claude ? null : `止まった段：${e.stage?.text}`, ...(e.claims ?? []).map((c) => `・${c.claim}`), e.check ? `引用の照合：${e.check.result === "ok" ? "一致" : "不一致"}${e.check.retried ? "（出し直しあり）" : ""}` : null, e.trade?.tx ? `買いの tx ${e.trade.tx}` : null, e.morphoNote]
         .filter(Boolean)
         .join("\n")
     : e.kind === "exit"
