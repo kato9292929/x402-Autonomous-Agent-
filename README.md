@@ -22,7 +22,7 @@ Every 3 hours, on Solana and on Base, the agent:
 5. gives everything bought to Claude unedited. Claude picks one token or none, and says which data it used.
 6. buys it with USDC within caps the code enforces: $5 a buy, $20 held, 3 tokens, $0.50 of data a day, and $10 USDC kept in the wallet.
 
-Every 5 minutes the code (not Claude) quotes each position back to USDC. It sells at +20%, −10% or after 48 hours. Everything is counted as one P&L: trades minus data, fees and Claude.
+Every 5 minutes the code (not Claude) quotes each position back to USDC. It sells at +20%, −5% or after 48 hours. Everything is counted as one P&L: trades minus data, fees and Claude.
 
 ### How CoinGecko API is used
 

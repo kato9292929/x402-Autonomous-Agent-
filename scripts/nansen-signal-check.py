@@ -5,7 +5,8 @@ From AA's public records only (no paid data): every live decision Claude made
 since SINCE, the values it was given (Nansen's top-PnL net flow, the 24h change,
 the round-trip loss), a simple rule next to Claude's choice, and what every
 candidate with Nansen's flow did afterwards — GeckoTerminal's free public API,
-hourly candles, AA's exit rules (+20% / -10% / 48h; tokenized stocks +5% / -3% /
+hourly candles, AA's exit rules (+20% / -5% / 48h, the stop at -10% for decisions
+before 2026-12-28 11:00Z, when it changed; tokenized stocks +5% / -3% /
 7 days, a simplification of 5 US trading days).
 
   python3 scripts/nansen-signal-check.py [SINCE]   (default 2026-12-22T15:00)
@@ -114,8 +115,10 @@ def ohlcv(chain, pool):
     candles[key] = sorted(rows)  # [ts, o, h, l, c, v]
     return candles[key]
 
+STOP_5_FROM = calendar.timegm((2026, 12, 28, 11, 0, 0))  # the stop loss went from -10% to -5%
+
 def simulate(rows, t0, stock):
-    tp, sl, hold = (5, -3, 24 * 7) if stock else (20, -10, 48)
+    tp, sl, hold = (5, -3, 24 * 7) if stock else (20, -5 if t0 >= STOP_5_FROM else -10, 48)
     after = [r for r in rows if r[0] >= t0]
     if not after: return None
     entry = after[0][1]

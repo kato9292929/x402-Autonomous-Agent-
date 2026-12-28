@@ -6,7 +6,7 @@ AA's trading part runs inside the Railway server, next to the 06:00 run. Since 2
 2. While the US market is open, the same cycle buys the market data of the **tokenized US stocks on Base** (base.org/stocks, 10 tokens) in one call, and checks those the same way.
 3. **Claude** reads that data and picks one token to buy, or none.
 4. It **buys** with USDC on Uniswap, or through **KyberSwap** when Uniswap has no route, within caps the code enforces.
-5. **Every 5 minutes** (`TRADING_EXIT_EVERY_MIN`) each position is quoted back to USDC where it was bought. The code, not Claude, sells it at +20% (take profit), −10% (stop loss) or after 48 hours (expiry); a tokenized stock at +5%, −3% or after 5 US trading days, with only the stop loss while the US market is closed.
+5. **Every 5 minutes** (`TRADING_EXIT_EVERY_MIN`) each position is quoted back to USDC where it was bought. The code, not Claude, sells it at +20% (take profit), −5% (stop loss) or after 48 hours (expiry); a tokenized stock at +5%, −3% or after 5 US trading days, with only the stop loss while the US market is closed.
 
 AA is an internal test: the company's own money, the company as the buyer. Trades in tokenized US stocks stay on chain and show on aa.x402jp.com, like every other trade; anything published about it starts from that.
 
@@ -76,7 +76,7 @@ When there is no room (3 tokens held, or $20 at cost), the cycle buys no data at
 
 **Exit (code, every 5 minutes).**
 - Each position is quoted back to USDC on its venue (the other if that has no route).
-- It is sold at ≥ +20% (`TRADING_TAKE_PROFIT_PCT`), ≤ −10% (`TRADING_STOP_LOSS_PCT`) or after 48h (`TRADING_MAX_HOLD_H`).
+- It is sold at ≥ +20% (`TRADING_TAKE_PROFIT_PCT`), ≤ −5% (`TRADING_STOP_LOSS_PCT`; −10% before 2026-12-28) or after 48h (`TRADING_MAX_HOLD_H`).
 - **Tokenized stocks have their own rules:** +5% (`TRADING_STOCK_TAKE_PROFIT_PCT`), −3% (`TRADING_STOCK_STOP_LOSS_PCT`), or after 5 US trading days (`TRADING_STOCK_MAX_HOLD_DAYS`). While the US market is closed only the stop loss applies.
 - A failed sell is tried again after 30 minutes.
 - A manual sell is `POST /api/trading/sell`.
@@ -215,7 +215,7 @@ net = trade P&L (realized + unrealized) − x402 data − gas − Claude
 - Solana: `TRADING_SOL_DRY_RUN` (`false` sends Solana swaps while Base stays dry; unset follows `TRADING_DRY_RUN`), `TRADING_SOL_RESERVE_USDC=10`, `TRADING_SOL_RESERVE_SOL=0.05`, `TRADING_SOL_MAX_ROUND_TRIP_LOSS_PCT=1.5`, `TRADING_SOL_SLIPPAGE_PCT=1`, `TRADING_SOL_STOCKS=false`, `TRADING_SOL_STOCK_TOP=10`; `JUPITER_API_KEY` (optional); `SOLANA_RPC_URL` and `CIRCLE_SOLANA_WALLET_ID` / `_ADDRESS` (already set for the x402 Solana payments)
 - V2 stocks: `TRADING_STOCK_TOKENS` (the 10 base.org/stocks addresses; `none` to leave them out), `TRADING_STOCK_TAKE_PROFIT_PCT=5`, `TRADING_STOCK_STOP_LOSS_PCT=3`, `TRADING_STOCK_MAX_HOLD_DAYS=5`, `TRADING_MARKET_HOLIDAYS`
 - V2 filters: `TRADING_MIN_RESERVE_USD=100000`, `TRADING_MIN_VOLUME_24H_USD=50000`, `TRADING_MIN_POOL_AGE_H=24`, `TRADING_MAX_SUS_REPORTS=0`, `TRADING_SELL_TEST_USD=5`, `TRADING_MAX_ROUND_TRIP_LOSS_PCT=3`, `TRADING_TOKEN_INFO_TOP=3`
-- V2 caps and exits: `TRADING_BUY_MAX_USD=50`, `TRADING_HELD_MAX_USD=100`, `TRADING_MAX_TOKENS=4`, `TRADING_RESERVE_ETH=0.0003`, `TRADING_DATA_PER_SELECT_USD=0.05`, `TRADING_TOKEN_SLIPPAGE_PCT=1`, `TRADING_TAKE_PROFIT_PCT=20`, `TRADING_STOP_LOSS_PCT=10`, `TRADING_MAX_HOLD_H=48`
+- V2 caps and exits: `TRADING_BUY_MAX_USD=50`, `TRADING_HELD_MAX_USD=100`, `TRADING_MAX_TOKENS=4`, `TRADING_RESERVE_ETH=0.0003`, `TRADING_DATA_PER_SELECT_USD=0.05`, `TRADING_TOKEN_SLIPPAGE_PCT=1`, `TRADING_TAKE_PROFIT_PCT=20`, `TRADING_STOP_LOSS_PCT=5`, `TRADING_MAX_HOLD_H=48`
 - V1: `TRADING_WATCH=false` (`true` turns the minute watch back on)
 - `TRADING_WATCH_POOLS=0x6c561b446416e1a00e8e93e221854d6ea4171372` (v3 USDC/WETH 0.3%)
 - `TRADING_MIN_EVENT_USD=50000`, `TRADING_COOLDOWN_MIN=30`
@@ -349,3 +349,10 @@ CoinGecko's prices and liquidity, which the ranking needs, are still bought for 
 
 **No netted figure.** The public JSON (`/api/events`, `/api/trading/performance`) shows the trades' P&L (`tradingPnlUsd`, realized + unrealized) and the costs of the trial (data, Claude, gas) side by side; `netUsd`, the one netted against the other, is left out of every response. The top card on the page shows the track record's figure (live, since the start), with the all-time figure — which has the trades before the start, the $1 tests and a manual round trip — under it.
 
+## The stop loss at −5% (2026-12-28)
+
+**The change.** The stop loss for everything but tokenized stocks is −5% (`TRADING_STOP_LOSS_PCT`, default 5; it was 10), on Base and on Solana. Unchanged: +20% take profit, 48 hours, the tokenized stocks' +5% / −3% / 5 US trading days, and the check every 5 minutes.
+
+**Positions already held too.** A position does not keep the rules it was bought under: the exit review reads the rule in effect at each check. So −5% also applies to what was held at the change (cbBTC, VVV and RAY; NVDAx is a tokenized stock and stays at −3%). One at −5% or below at that moment is sold by the next review, as a normal `stop_loss`.
+
+**Where it shows.** Claude is given `aa.limits.exit_rules.stop_loss_pct` = −5. Decisions before the change cite −10, the value then, and are left as they are. `scripts/nansen-signal-check.py` uses −10% for decisions before the change and −5% after it; earlier weeks' results are not rewritten.
