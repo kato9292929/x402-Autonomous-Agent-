@@ -4,7 +4,7 @@
  * only — never a borrow.
  *
  *   deposit   after each live Base select cycle: what is left of the Base USDC
- *             once the $10 reserve, the day's unspent data budget and the next
+ *             once the $5 reserve, the day's unspent data budget and the next
  *             buy's cap are kept out (none below TRADING_MORPHO_MIN_USD nor the
  *             gas it would cost)
  *   withdraw  before a buy, the buy's amount, confirmed on chain before the swap

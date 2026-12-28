@@ -12,7 +12,7 @@
  *   TRADING_SWAP_MAX_USD       5          TRADING_SWAP_DAILY_MAX_USD  20
  *   TRADING_SLIPPAGE_PCT       0.5        TRADING_QUOTE_MAX_AGE_SEC   30
  *   TRADING_REVIEW_AFTER_SEC   3600
- *   TRADING_RESERVE_USDC       10   USDC kept in the wallet for the 06:00 purchases:
+ *   TRADING_RESERVE_USDC       5    USDC kept in the wallet (10 before 2026-12-29, for the 06:00 purchases):
  *                                   no data purchase or buy swap may take it below this
  *   TRADING_LLM_MODEL          claude-opus-5-5   TRADING_LLM_EFFORT  medium
  *   TRADING_WATCH              "true" turns on the minute watch of the WETH pool's Swap
@@ -58,7 +58,7 @@
  * select cycle on each. Solana: data paid from the Circle Solana wallet (7PVT…),
  * swaps on Jupiter, its own reserve:
  *   TRADING_SOL_DRY_RUN      "false" sends Solana swaps; unset follows TRADING_DRY_RUN
- *   TRADING_SOL_RESERVE_USDC 10   TRADING_SOL_RESERVE_SOL 0.05
+ *   TRADING_SOL_RESERVE_USDC 5   TRADING_SOL_RESERVE_SOL 0.05
  *   TRADING_SOL_MAX_ROUND_TRIP_LOSS_PCT 1.5   TRADING_SOL_SLIPPAGE_PCT 1
  *   TRADING_SOL_STOCKS "true" adds Backed's xStocks (off until eligibility is confirmed)
  *   TRADING_SOL_STOCK_TOP 10   the most liquid xStocks considered
@@ -231,7 +231,7 @@ export function settings(env: Env = process.env): Settings {
     reviewAfterSec: num(env.TRADING_REVIEW_AFTER_SEC, 3600, 60),
     llmModel: env.TRADING_LLM_MODEL || "claude-opus-5-5",
     llmEffort: (["low", "medium", "high", "xhigh", "max"] as const).find((e) => e === env.TRADING_LLM_EFFORT) ?? "medium",
-    reserveUsdc: num(env.TRADING_RESERVE_USDC, 10),
+    reserveUsdc: num(env.TRADING_RESERVE_USDC, 5),
     reserveEth: num(env.TRADING_RESERVE_ETH, 0.0003),
     baseRpc: env.BASE_RPC_URL || "https://base-rpc.publicnode.com",
     watch: env.TRADING_WATCH === "true",
@@ -283,7 +283,7 @@ export function settings(env: Env = process.env): Settings {
     })(),
     solana: {
       dryRun: env.TRADING_SOL_DRY_RUN === undefined ? env.TRADING_DRY_RUN !== "false" : env.TRADING_SOL_DRY_RUN !== "false",
-      reserveUsdc: num(env.TRADING_SOL_RESERVE_USDC, 10),
+      reserveUsdc: num(env.TRADING_SOL_RESERVE_USDC, 5),
       reserveSol: num(env.TRADING_SOL_RESERVE_SOL, 0.05),
       maxRoundTripLossPct: num(env.TRADING_SOL_MAX_ROUND_TRIP_LOSS_PCT, 1.5),
       slippagePct: Math.min(5, Math.round(num(env.TRADING_SOL_SLIPPAGE_PCT, 1) * 100) / 100),

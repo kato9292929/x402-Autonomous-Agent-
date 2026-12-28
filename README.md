@@ -20,7 +20,7 @@ Every 3 hours, on Solana and on Base, the agent:
 3. checks each survivor can be sold back, with a $5 round trip quoted on Jupiter (Solana) or Uniswap/KyberSwap (Base);
 4. buys CoinGecko token info for the top three (x402);
 5. gives everything bought to Claude unedited. Claude picks one token or none, and says which data it used.
-6. buys it with USDC within caps the code enforces: $5 a buy, $20 held, 3 tokens, $0.50 of data a day, and $10 USDC kept in the wallet.
+6. buys it with USDC within caps the code enforces: $5 a buy, $20 held, 3 tokens, $0.50 of data a day, and $5 USDC kept in the wallet.
 
 Every 5 minutes the code (not Claude) quotes each position back to USDC. It sells at +20%, −5% or after 48 hours. Everything is counted as one P&L: trades minus data, fees and Claude.
 
@@ -44,7 +44,7 @@ Every 5 minutes the code (not Claude) quotes each position back to USDC. It sell
   - `POST /execute`.
 - **Quotes:** the round trip and the valuation of positions use Jupiter quotes.
 - **On-chain reads:** USDC and SOL balances, fees from the confirmed transaction, and the Token-2022 extensions of a mint (pause, permanent delegate, transfer hook), all over Solana RPC. A paused mint is never bought.
-- **Separate wallet:** Solana keeps its own floor (USDC $10, SOL 0.05) and its own counters.
+- **Separate wallet:** Solana keeps its own floor (USDC $5, SOL 0.05) and its own counters.
 - **Explorer:** transactions on the site link to [Solscan](https://solscan.io).
 
 ### Setup

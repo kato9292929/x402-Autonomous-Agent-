@@ -973,7 +973,7 @@ async function loadTrading() {
             ? `Base <a class="settle__tx" href="https://basescan.org/address/${p.wallets.x402}" target="_blank" rel="noopener">${esc(shortTx(p.wallets.x402))}</a>${h.x402 ? ` ${bal(h.x402.usdc, 2)} USDC · ${bal(h.x402.eth, 5)} ETH` : ''}`
             : null,
           p.wallets.solana ? `Solana <a class="settle__tx" href="https://solscan.io/account/${p.wallets.solana}" target="_blank" rel="noopener">${esc(shortTx(p.wallets.solana))}</a>${h.solana ? ` ${bal(h.solana.usdc, 2)} USDC · ${bal(h.solana.sol, 4)} SOL` : ''}` : null,
-          'each keeps $10 USDC',
+          'each keeps $5 USDC',
         ].filter(Boolean).join(' · ')}</div>`
       : '';
     const pos = tk.positions || [];
