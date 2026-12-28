@@ -35,7 +35,9 @@ test("settings: defaults from the instructions; slippage never above 5%", () => 
   assert.equal(s.dryRun, true);
   assert.deepEqual([s.minEventUsd, s.cooldownMs, s.dataPerTriggerUsd, s.dataDailyUsd, s.swapMaxUsd, s.swapDailyMaxUsd, s.slippagePct, s.quoteMaxAgeMs, s.reviewAfterSec], [50000, 1_800_000, 0.05, 2, 5, 20, 0.5, 30_000, 3600]);
   assert.deepEqual(s.pools, [POOL]);
-  assert.equal(s.reserveUsdc, 10);
+  assert.equal(s.reserveUsdc, 5, "$5 kept on Base");
+  assert.equal(s.solana.reserveUsdc, 5, "$5 kept on Solana");
+  assert.equal(settings({ TRADING_RESERVE_USDC: "10", TRADING_SOL_RESERVE_USDC: "12" }).solana.reserveUsdc, 12, "a variable still wins");
   assert.equal(settings({ TRADING_DRY_RUN: "false" }).dryRun, false);
   assert.equal(settings({ TRADING_DRY_RUN: "False" }).dryRun, true);
   assert.equal(settings({ TRADING_SLIPPAGE_PCT: "30" }).slippagePct, 5);

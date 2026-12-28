@@ -1,6 +1,6 @@
 /**
- * Autonomous Trading's run, on Railway: dedupe, cooldown, the $10 reserve
- * kept for the 06:00 purchases (data and buys), and the record. No network:
+ * Autonomous Trading's run, on Railway: dedupe, cooldown, the $5 USDC
+ * reserve (data and buys), and the record. No network:
  * sources and balances are stubbed, state is in memory.
  */
 import { test, beforeEach } from "node:test";
@@ -47,20 +47,20 @@ test("a swap wakes it: the first runs, the same tx and anything inside the coold
   assert.equal((await getDay(jstDay())).triggers, 2);
 });
 
-test("reserve: no data is bought when the USDC above $10 is less than one trigger's budget", async () => {
-  setTradingDepsForTest({ usdcBalance: async () => 10.03, loadSources: async () => { loads++; return { items: [], generatedAt: null, catalog: new Map() }; } });
+test("reserve: no data is bought when the USDC above $5 is less than one trigger's budget", async () => {
+  setTradingDepsForTest({ usdcBalance: async () => 5.03, loadSources: async () => { loads++; return { items: [], generatedAt: null, catalog: new Map() }; } });
   const r = await run(ev("0xc"));
   assert.equal(loads, 0, "Seller Probe not even read");
   assert.equal(r.research.bought.length, 0);
-  assert.match(r.notes.join(" "), /above the \$10 reserve/);
-  assert.equal(r.reserve.usdcAtStart, 10.03);
+  assert.match(r.notes.join(" "), /above the \$5 reserve/);
+  assert.equal(r.reserve.usdcAtStart, 5.03);
   assert.equal(r.decision.action, "hold");
 });
 
-test("reserve: a buy that would take USDC below $10 is not sent; the record keeps why", async () => {
-  setTradingDepsForTest({ usdcBalance: async () => 10.5 });
+test("reserve: a buy that would take USDC below $5 is not sent; the record keeps why", async () => {
+  setTradingDepsForTest({ usdcBalance: async () => 5.5 });
   const r = await run(ev("0xd"), { manual: true, force: { side: "buy", usd: 1 } });
-  assert.equal(r.plan!.refused, "would take USDC 10.50 below the $10 reserve");
+  assert.equal(r.plan!.refused, "would take USDC 5.50 below the $5 reserve");
   assert.equal(r.swap, null);
   assert.equal(r.wallets.x402, r.wallets.swap, "one wallet");
 });

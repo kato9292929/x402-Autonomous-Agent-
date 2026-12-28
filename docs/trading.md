@@ -70,7 +70,7 @@ Nothing is signed or sent for this check. The venue that passed is recorded, and
 - One buy at a time across chains, so two cycles cannot spend the same room.
 - Base keeps ETH for gas (`TRADING_RESERVE_ETH`, 0.0003); below it nothing is bought.
 - $0.50 of data a day (`TRADING_DATA_DAILY_USD`; $0.05 a cycle).
-- The $10 USDC reserve.
+- The $5 USDC reserve ($10 before 2026-12-29).
 
 When there is no room (3 tokens held, or $20 at cost), the cycle buys no data at all.
 
@@ -103,7 +103,7 @@ The same select cycle runs on Solana; `TRADING_CHAINS` (default `base,solana`) p
 | Round trip, valuation | Uniswap, then KyberSwap; loss ≤ 3% | Jupiter `/order` without a taker (quotes only); loss ≤ 1.5% (`TRADING_SOL_MAX_ROUND_TRIP_LOSS_PCT`) |
 | Swap | Uniswap / KyberSwap via Circle contract execution | Jupiter Swap API V2: `GET /order` (taker 7PVT…) → the transaction signed by Circle's sign-transaction API → `POST /execute` (`src/trading/jupiter.ts`) |
 | Tokenized stocks | base.org/stocks (10, Coinbase) | Backed's xStocks, **off** unless `TRADING_SOL_STOCKS=true` |
-| Reserve | USDC $10 | USDC $10 (`TRADING_SOL_RESERVE_USDC`) and SOL 0.05 (`TRADING_SOL_RESERVE_SOL`) for fees and token-account rent |
+| Reserve | USDC $5 (`TRADING_RESERVE_USDC`) | USDC $5 (`TRADING_SOL_RESERVE_USDC`) and SOL 0.05 (`TRADING_SOL_RESERVE_SOL`) for fees and token-account rent |
 
 **Jupiter.**
 - The transaction from `/order` asks only the taker (7PVT…) to sign; it is decoded, the taker's slot is filled with Circle's signature, and it is sent to `/execute` unchanged otherwise. A dry run signs too (that is the check) and does not call `/execute`.
@@ -124,9 +124,9 @@ The same select cycle runs on Solana; `TRADING_CHAINS` (default `base,solana`) p
 
 **On the site** the card shows the net per chain and in total, Solana transactions link to Solscan, and the CoinGecko data is marked "Data by CoinGecko API".
 
-## One wallet, $10 kept for the 06:00 purchases
+## One wallet, with a USDC reserve
 
-AA's Base wallet `0xAE7C…feC8` (Circle Developer-Controlled Wallet, EOA) does both jobs: it pays for the data over x402 and it sends the swaps. `TRADING_RESERVE_USDC` (default $10, about 11 days of the 06:00 purchases) stays in it.
+AA's Base wallet `0xAE7C…feC8` (Circle Developer-Controlled Wallet, EOA) does both jobs: it pays for the data over x402 and it sends the swaps. `TRADING_RESERVE_USDC` stays in it: $5 since 2026-12-29, and $10 before (about 11 days of the 06:00 purchases, which stopped on 2026-12-28).
 
 - **Data:** none is bought when the USDC above the reserve is less than one trigger's data budget.
 - **Buys:** a buy swap that would take USDC below the reserve is not sent.
@@ -212,7 +212,7 @@ net = trade P&L (realized + unrealized) − x402 data − gas − Claude
 - `TRADING_DRY_RUN=true`
 - V2: `TRADING_SELECT=true`, `TRADING_SELECT_EVERY_MIN=180`, `TRADING_EXIT_EVERY_MIN=5`
 - Chains: `TRADING_CHAINS=base,solana`
-- Solana: `TRADING_SOL_DRY_RUN` (`false` sends Solana swaps while Base stays dry; unset follows `TRADING_DRY_RUN`), `TRADING_SOL_RESERVE_USDC=10`, `TRADING_SOL_RESERVE_SOL=0.05`, `TRADING_SOL_MAX_ROUND_TRIP_LOSS_PCT=1.5`, `TRADING_SOL_SLIPPAGE_PCT=1`, `TRADING_SOL_STOCKS=false`, `TRADING_SOL_STOCK_TOP=10`; `JUPITER_API_KEY` (optional); `SOLANA_RPC_URL` and `CIRCLE_SOLANA_WALLET_ID` / `_ADDRESS` (already set for the x402 Solana payments)
+- Solana: `TRADING_SOL_DRY_RUN` (`false` sends Solana swaps while Base stays dry; unset follows `TRADING_DRY_RUN`), `TRADING_SOL_RESERVE_USDC=5`, `TRADING_SOL_RESERVE_SOL=0.05`, `TRADING_SOL_MAX_ROUND_TRIP_LOSS_PCT=1.5`, `TRADING_SOL_SLIPPAGE_PCT=1`, `TRADING_SOL_STOCKS=false`, `TRADING_SOL_STOCK_TOP=10`; `JUPITER_API_KEY` (optional); `SOLANA_RPC_URL` and `CIRCLE_SOLANA_WALLET_ID` / `_ADDRESS` (already set for the x402 Solana payments)
 - V2 stocks: `TRADING_STOCK_TOKENS` (the 10 base.org/stocks addresses; `none` to leave them out), `TRADING_STOCK_TAKE_PROFIT_PCT=5`, `TRADING_STOCK_STOP_LOSS_PCT=3`, `TRADING_STOCK_MAX_HOLD_DAYS=5`, `TRADING_MARKET_HOLIDAYS`
 - V2 filters: `TRADING_MIN_RESERVE_USD=100000`, `TRADING_MIN_VOLUME_24H_USD=50000`, `TRADING_MIN_POOL_AGE_H=24`, `TRADING_MAX_SUS_REPORTS=0`, `TRADING_SELL_TEST_USD=5`, `TRADING_MAX_ROUND_TRIP_LOSS_PCT=3`, `TRADING_TOKEN_INFO_TOP=3`
 - V2 caps and exits: `TRADING_BUY_MAX_USD=50`, `TRADING_HELD_MAX_USD=100`, `TRADING_MAX_TOKENS=4`, `TRADING_RESERVE_ETH=0.0003`, `TRADING_DATA_PER_SELECT_USD=0.05`, `TRADING_TOKEN_SLIPPAGE_PCT=1`, `TRADING_TAKE_PROFIT_PCT=20`, `TRADING_STOP_LOSS_PCT=5`, `TRADING_MAX_HOLD_H=48`
@@ -222,7 +222,7 @@ net = trade P&L (realized + unrealized) − x402 data − gas − Claude
 - `TRADING_DATA_PER_TRIGGER_USD=0.05`, `TRADING_DATA_DAILY_USD=0.5`
 - `TRADING_SWAP_MAX_USD=5`, `TRADING_SWAP_DAILY_MAX_USD=20`, `TRADING_SLIPPAGE_PCT=0.5`
 - `TRADING_QUOTE_MAX_AGE_SEC=30`, `TRADING_REVIEW_AFTER_SEC=3600`
-- `TRADING_RESERVE_USDC=10`
+- `TRADING_RESERVE_USDC=5`
 - `TRADING_LLM_MODEL=claude-opus-5-5`, `TRADING_LLM_EFFORT=medium`
 
 ## Track record (運用成績)
@@ -356,3 +356,11 @@ CoinGecko's prices and liquidity, which the ranking needs, are still bought for 
 **Positions already held too.** A position does not keep the rules it was bought under: the exit review reads the rule in effect at each check. So −5% also applies to what was held at the change (cbBTC, VVV and RAY; NVDAx is a tokenized stock and stays at −3%). One at −5% or below at that moment is sold by the next review, as a normal `stop_loss`.
 
 **Where it shows.** Claude is given `aa.limits.exit_rules.stop_loss_pct` = −5. Decisions before the change cite −10, the value then, and are left as they are. `scripts/nansen-signal-check.py` uses −10% for decisions before the change and −5% after it; earlier weeks' results are not rewritten.
+
+## The USDC reserve at $5 (2026-12-29)
+
+**The change.** Each chain keeps $5 of USDC instead of $10 (`TRADING_RESERVE_USDC` on Base, `TRADING_SOL_RESERVE_USDC` on Solana, both default 5). It is meant to last until more USDC is added.
+
+**Why.** $10 was about 11 days of the 06:00 JST purchases, which are paid from the same wallet. Those purchases stopped on 2026-12-28 (`SCHEDULED_BUYS`), so nothing is left that the money has to wait for. If they start again, the reserve should go back up.
+
+**What reads it.** What can be bought (balance − reserve − the cycle's data), whether a cycle buys data at all, the last check before a buy, and Morpho: what is deposited and what is withdrawn before a buy. All of them read the two settings. Unchanged: 0.05 SOL and 0.0003 ETH for fees, $50 a buy, $100 and 4 tokens held, the data budgets and the exits.

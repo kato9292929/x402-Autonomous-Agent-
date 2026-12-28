@@ -251,10 +251,10 @@ test("Solana caps: SOL below the reserve, and a paused Token-2022 mint (blocked)
   } finally {
     t.restore();
   }
-  t = solanaCycleSetup({ usdc: 10.02, sol: 0.2 });
+  t = solanaCycleSetup({ usdc: 5.02, sol: 0.2 });
   try {
     const r = (await selectCycle({ chain: "solana" }))!;
-    assert.match(r.notes[0], /leaves less than \$0\.05 above the \$10 reserve/, "Solana has its own USDC reserve");
+    assert.match(r.notes[0], /leaves less than \$0\.05 above the \$5 reserve/, "Solana has its own USDC reserve");
   } finally {
     t.restore();
   }
@@ -274,8 +274,8 @@ test("a manual force of a token outside the candidates: round-trip check, then t
     assert.equal(r.position!.source, "manual");
     const over = (await selectCycle({ chain: "solana", force: { token: "Another1111111111111111111111111111111111111", usd: 60 } }))!;
     assert.match(over.plan!.refused!, /per-buy cap \$50/);
-    const reserve = (await selectCycle({ chain: "solana", force: { token: "Another1111111111111111111111111111111111111", usd: 9 } }))!;
-    assert.match(reserve.plan!.refused!, /below the \$10 reserve/);
+    const reserve = (await selectCycle({ chain: "solana", force: { token: "Another1111111111111111111111111111111111111", usd: 10.5 } }))!;
+    assert.match(reserve.plan!.refused!, /below the \$5 reserve/);
   } finally {
     t.restore();
   }

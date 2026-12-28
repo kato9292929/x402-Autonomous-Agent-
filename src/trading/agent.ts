@@ -9,7 +9,7 @@
  *   reviewDue()     every minute: mark swaps made an hour ago to the pool price
  *
  * One wallet does both jobs: AA's Base wallet (CIRCLE_EVM_WALLET_ID/ADDRESS)
- * pays for the data over x402 and sends the swaps. TRADING_RESERVE_USDC ($10)
+ * pays for the data over x402 and sends the swaps. TRADING_RESERVE_USDC ($5)
  * stays in it for the 06:00 purchases: no data purchase or buy swap here may
  * take the USDC balance below it.
  *
