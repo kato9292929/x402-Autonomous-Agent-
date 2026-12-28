@@ -1010,7 +1010,7 @@ async function loadTrading() {
       list.innerHTML = empty('No runs yet. It starts in dry-run mode (buys the data, asks Claude, quotes and signs, sends nothing).');
       return;
     }
-    list.innerHTML = parts.join('') + note('Trading P&amp;L = realized on sells + unrealized (each held token quoted back to USDC where it was bought — Uniswap or KyberSwap on Base, Jupiter on Solana — refreshed every 5 minutes). The costs of the trial (x402 data, gas, Claude) are counted apart, in the track record. Sells are made by code, not Claude: +20% take profit, −10% stop loss, or after 48 hours; tokenized stocks +5%, −3% or after 5 US trading days, and only the stop loss while the US market is closed (new stock buys wait for the open). Dry runs: paper fills from the quote, paper gas from its estimate; their data and Claude costs are real. Market data: ' + CG_ATTR + '.');
+    list.innerHTML = parts.join('') + note('Trading P&amp;L = realized on sells + unrealized (each held token quoted back to USDC where it was bought — Uniswap or KyberSwap on Base, Jupiter on Solana — refreshed every 5 minutes). The costs of the trial (x402 data, gas, Claude) are counted apart, in the track record. Sells are made by code, not Claude: +20% take profit, −5% stop loss, or after 48 hours; tokenized stocks +5%, −3% or after 5 US trading days, and only the stop loss while the US market is closed (new stock buys wait for the open). Dry runs: paper fills from the quote, paper gas from its estimate; their data and Claude costs are real. Market data: ' + CG_ATTR + '.');
   } catch (e) { list.innerHTML = empty(`Could not load (${e})`); }
 }
 loadTrading();
