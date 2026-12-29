@@ -46,6 +46,9 @@
  *   TRADING_RESERVE_ETH        0.0003  ETH kept on Base for gas: no buy below it
  *   TRADING_TOKEN_SLIPPAGE_PCT 1
  *   TRADING_TAKE_PROFIT_PCT    20      TRADING_STOP_LOSS_PCT       5 (10 before 2026-12-28)
+ *   TRADING_LOCK_TRIGGER_PCT   10      TRADING_LOCK_FLOOR_PCT      5
+ *                                      once up the trigger in two quotes in a row, sold at
+ *                                      the floor or below (not tokenized stocks)
  *   TRADING_MAX_HOLD_H         48
  *   Tokenized stocks (base.org/stocks and any Coinbase Tokenized Stock in the
  *   trending list) are bought only while the US market is open, and exit on
@@ -187,6 +190,9 @@ export interface Settings {
   tokenSlippagePct: number;
   takeProfitPct: number;
   stopLossPct: number;
+  /** Profit lock: once a position is up the trigger in two quotes in a row, it is sold at the floor or below. */
+  lockTriggerPct: number;
+  lockFloorPct: number;
   maxHoldMs: number;
   stockTakeProfitPct: number;
   stockStopLossPct: number;
@@ -272,6 +278,8 @@ export function settings(env: Env = process.env): Settings {
     tokenSlippagePct: Math.min(5, Math.round(num(env.TRADING_TOKEN_SLIPPAGE_PCT, 1) * 100) / 100),
     takeProfitPct: num(env.TRADING_TAKE_PROFIT_PCT, 20),
     stopLossPct: num(env.TRADING_STOP_LOSS_PCT, 5),
+    lockTriggerPct: num(env.TRADING_LOCK_TRIGGER_PCT, 10),
+    lockFloorPct: num(env.TRADING_LOCK_FLOOR_PCT, 5),
     maxHoldMs: num(env.TRADING_MAX_HOLD_H, 48, 0.1) * 3_600_000,
     stockTakeProfitPct: num(env.TRADING_STOCK_TAKE_PROFIT_PCT, 5),
     stockStopLossPct: num(env.TRADING_STOCK_STOP_LOSS_PCT, 3),

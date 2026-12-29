@@ -780,7 +780,7 @@ const usdSigned = (v, d = 2) => (v == null ? '—' : (v >= 0 ? '+' : '−') + '$
 const bal = (v, d) => (v == null ? '—' : Number(v).toFixed(d));
 const usdPlain = (v, d = 3) => (v == null ? '—' : '$' + Number(v).toFixed(d));
 
-const EXIT_LABEL = { take_profit: 'take profit', stop_loss: 'stop loss', expiry: 'expiry', manual: 'manual', transfer_fee: 'transfer fee' };
+const EXIT_LABEL = { take_profit: 'take profit', profit_lock: 'profit lock', stop_loss: 'stop loss', expiry: 'expiry', manual: 'manual', transfer_fee: 'transfer fee' };
 
 const FILTER_LABEL = { stablecoin: 'stablecoin', stocks_off: 'stock, not traded on this chain', market_closed: 'stock, US market closed', network: 'not Base', quote_token: 'quote not USDC/WETH', token_is_usdc_or_weth: 'USDC/WETH itself', liquidity: 'liquidity', volume_24h: '24h volume', pool_age: 'pool age', suspicious_reports: 'suspicious reports', duplicate_token: 'duplicate', already_held: 'held', blocked: 'blocked' };
 
@@ -790,11 +790,12 @@ function positionRow(x) {
   const last = x.last || {};
   const ageH = (Date.now() - Date.parse(x.openedAt)) / 3_600_000;
   return row({
-    name: `<b>${esc(x.symbol || shortTx(x.token))}</b> held${x.stock || x.source === 'stocks' ? ' · stock' : ''}${x.source === 'manual' ? ' · manual (not chosen by Claude)' : ''}`,
+    name: `<b>${esc(x.symbol || shortTx(x.token))}</b> held${x.stock || x.source === 'stocks' ? ' · stock' : ''}${x.source === 'manual' ? ' · manual (not chosen by Claude)' : ''}${x.lockedAt ? ` <span class="settle__badge settle__badge--ok">${esc(L('利益確保済み', 'profit locked'))}</span>` : ''}`,
     badge: x.dryRun ? 'paper' : 'live', badgeOk: !x.dryRun,
     cost: last.pnlPct == null ? '—' : `${last.pnlPct >= 0 ? '+' : '−'}${Math.abs(last.pnlPct).toFixed(1)}%`,
     tx: `<a class="settle__tx" href="${x.chain === 'solana' ? 'https://solscan.io/token/' : 'https://basescan.org/token/'}${x.token}" target="_blank" rel="noopener">token</a>`,
     line: facts([`cost ${usdPlain(x.costUsd, 2)}`, `value ${usdPlain(last.valueUsd, 2)} (${VENUE_LABEL[x.venue] || 'Uniswap'} quote${last.at ? `, ${jstTime(last.at)}` : ''})`, `held ${ageH.toFixed(1)}h`,
+      x.lockedAt ? `${L('利益確保', 'locked')} ${jstTime(x.lockedAt)}${x.lockedPct != null ? ` (+${x.lockedPct}%)` : ''}` : null,
       x.token2022 && x.token2022.extensions && x.token2022.extensions.length ? `Token-2022: ${x.token2022.extensions.join(', ')}` : null, last.error ? `quote: ${last.error}` : null]),
     bad: !!last.error,
   });
@@ -938,7 +939,7 @@ function paintHeadline() {
     setStats('trading-stats', [
       [String(t.open), L('保有中', 'Held'), 'Tokens held now (live), all chains'],
       [String(t.trades), L('購入（開始以降）', 'Bought (since the start)'), 'Live buys since the start, all chains'],
-      [String(t.closed), L('売却（開始以降）', 'Sold (since the start)'), 'By take profit, stop loss, expiry or a manual request'],
+      [String(t.closed), L('売却（開始以降）', 'Sold (since the start)'), 'By take profit, profit lock, stop loss, expiry or a manual request'],
     ]);
   } else {
     ch.innerHTML = e.chainsHtml();
@@ -985,7 +986,7 @@ async function loadTrading() {
       stats: [
         [String(pos.filter((x) => !x.dryRun).length), L('保有中（全期間）', 'Held (all time)'), 'Tokens held now (live), all chains'],
         [String(Object.values(chains).reduce((a, c) => a + ((c.pnl.live.buys || 0) + (c.pnl.paper.buys || 0)), 0)), L('購入（全期間・dry run 含む）', 'Bought (all time, with dry runs)'), 'Live and paper, all chains'],
-        [String(allExits.filter((x) => x.realizedUsd != null).length), L('売却（全期間）', 'Sold (all time)'), 'By take profit, stop loss, expiry or a manual request'],
+        [String(allExits.filter((x) => x.realizedUsd != null).length), L('売却（全期間）', 'Sold (all time)'), 'By take profit, profit lock, stop loss, expiry or a manual request'],
       ],
     };
     box.innerHTML = `
@@ -1010,7 +1011,7 @@ async function loadTrading() {
       list.innerHTML = empty('No runs yet. It starts in dry-run mode (buys the data, asks Claude, quotes and signs, sends nothing).');
       return;
     }
-    list.innerHTML = parts.join('') + note('Trading P&amp;L = realized on sells + unrealized (each held token quoted back to USDC where it was bought — Uniswap or KyberSwap on Base, Jupiter on Solana — refreshed every 5 minutes). The costs of the trial (x402 data, gas, Claude) are counted apart, in the track record. Sells are made by code, not Claude: +20% take profit, −5% stop loss, or after 48 hours; tokenized stocks +5%, −3% or after 5 US trading days, and only the stop loss while the US market is closed (new stock buys wait for the open). Dry runs: paper fills from the quote, paper gas from its estimate; their data and Claude costs are real. Market data: ' + CG_ATTR + '.');
+    list.innerHTML = parts.join('') + note('Trading P&amp;L = realized on sells + unrealized (each held token quoted back to USDC where it was bought — Uniswap or KyberSwap on Base, Jupiter on Solana — refreshed every 5 minutes). The costs of the trial (x402 data, gas, Claude) are counted apart, in the track record. Sells are made by code, not Claude: +20% take profit, −5% stop loss, or after 48 hours; once a token has been up 10% in two checks in a row, it is sold at +5% or below instead of −5% (profit lock); tokenized stocks +5%, −3% or after 5 US trading days, and only the stop loss while the US market is closed (new stock buys wait for the open). Dry runs: paper fills from the quote, paper gas from its estimate; their data and Claude costs are real. Market data: ' + CG_ATTR + '.');
   } catch (e) { list.innerHTML = empty(`Could not load (${e})`); }
 }
 loadTrading();
@@ -1020,7 +1021,7 @@ loadTrading();
    runs are not mixed in. Autonomous (Claude's pick) and manual apart. */
 const KIND_LABEL = { base_stock: () => L('株式トークン', 'Tokenized stocks'), xstock: () => 'xStocks', trending: () => L('トレンド銘柄', 'Trending tokens') };
 const SOURCE_LABEL = { trending: () => L('トレンド', 'Trending'), major: () => L('主要銘柄', 'Major tokens'), stocks: () => L('株式トークン', 'Tokenized stocks'), xstocks: () => 'xStocks', tracked: () => L('追跡トレーダー', 'Tracked traders'), netflow: () => L('Smart Money 流入', 'Smart Money inflow'), manual: () => L('手動指定', 'Manual') };
-const REASON_LABEL = { take_profit: () => L('利確', 'take profit'), stop_loss: () => L('損切り', 'stop loss'), expiry: () => L('期限', 'expiry'), manual: () => L('手動', 'manual'), transfer_fee: () => L('送金手数料', 'transfer fee'), paused: () => L('一時停止', 'paused') };
+const REASON_LABEL = { take_profit: () => L('利確', 'take profit'), profit_lock: () => L('利益確保', 'profit lock'), stop_loss: () => L('損切り', 'stop loss'), expiry: () => L('期限', 'expiry'), manual: () => L('手動', 'manual'), transfer_fee: () => L('送金手数料', 'transfer fee'), paused: () => L('一時停止', 'paused') };
 const sgn = (v, d = 2) => (v == null ? '—' : (v > 0 ? '+' : v < 0 ? '−' : '') + '$' + Math.abs(v).toFixed(d));
 const tone = (v) => (v == null || v === 0 ? '' : v > 0 ? ' perf--up' : ' perf--down');
 const chainName = (c) => (c === 'solana' ? 'Solana' : 'Base');

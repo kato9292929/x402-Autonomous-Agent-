@@ -1,6 +1,6 @@
 {
  "_about": "Which bought values Claude is shown (src/trading/fields.ts). Every value bought is still kept, checked when cited, and stored; only the lines sent to Claude are cut. `show`: field paths after <kind>.<symbol or ticker> (`*` one segment or part of one, `#` an array index, `**` any number of segments, `@q` the latest XBRL quarter or the one a year before it). Chosen 2026-12-24 from the live records: every field Claude had cited, plus what a trade decision needs (price, 24h change, volume, liquidity, round trip, Nansen's net buying, EDINET402's latest filings). `hidden`: the fields seen in the live inputs and no longer shown, with how often Claude had cited them before (from 15 live inputs and every decision with claims since 2026-12-22).",
- "version": "2026-12-24",
+ "version": "2026-12-29",
  "kinds": {
   "coingecko.trending": {
    "show": [

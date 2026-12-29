@@ -2,7 +2,7 @@
 
 AA's buys rest mostly on one value: Nansen's top-PnL net flow (`nansen.flow_intelligence.<token>.data.0.top_pnl_net_flow_usd`). A buy must cite a value that is not a price, and for anything but a tokenized stock that value is Nansen's. This check asks, every week, from AA's public records alone (no paid data), whether that value pointed the right way.
 
-`python3 scripts/nansen-signal-check.py [SINCE]` reads every live decision Claude made since SINCE (`/decisions`, `/api/trading/runs/:id/llm`), the values Claude was given, and what each candidate with Nansen's flow did afterwards: GeckoTerminal's free public API, hourly candles, AA's exit rules (+20% / −5% / 48 hours, the stop at −10% for decisions before 2026-12-28 11:00Z, when it changed; tokenized stocks +5% / −3%, 7 days for 5 US trading days). Next to Claude it puts a simple rule: buy the candidate with the largest positive top-PnL net flow whose 24h change is 0 to +30% and whose round trip loses 1.5% or less.
+`python3 scripts/nansen-signal-check.py [SINCE]` reads every live decision Claude made since SINCE (`/decisions`, `/api/trading/runs/:id/llm`), the values Claude was given, and what each candidate with Nansen's flow did afterwards: GeckoTerminal's free public API, hourly candles, AA's exit rules (+20% / −5% / 48 hours, the stop at −10% for decisions before 2026-12-28 11:00Z, when it changed, and the profit lock for decisions from 2026-12-29 08:15Z: once up 10%, sold at +5%; tokenized stocks +5% / −3%, 7 days for 5 US trading days). Next to Claude it puts a simple rule: buy the candidate with the largest positive top-PnL net flow whose 24h change is 0 to +30% and whose round trip loses 1.5% or less.
 
 ## 2026-12-27 (decisions from 2026-12-22 15:00Z)
 
