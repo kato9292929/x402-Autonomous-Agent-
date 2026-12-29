@@ -77,6 +77,7 @@ When there is no room (3 tokens held, or $20 at cost), the cycle buys no data at
 **Exit (code, every 5 minutes).**
 - Each position is quoted back to USDC on its venue (the other if that has no route).
 - It is sold at ≥ +20% (`TRADING_TAKE_PROFIT_PCT`), ≤ −5% (`TRADING_STOP_LOSS_PCT`; −10% before 2026-12-28) or after 48h (`TRADING_MAX_HOLD_H`).
+- **Profit lock** (2026-12-29): once up 10% (`TRADING_LOCK_TRIGGER_PCT`) in two quotes in a row, it is sold at +5% (`TRADING_LOCK_FLOOR_PCT`) or below.
 - **Tokenized stocks have their own rules:** +5% (`TRADING_STOCK_TAKE_PROFIT_PCT`), −3% (`TRADING_STOCK_STOP_LOSS_PCT`), or after 5 US trading days (`TRADING_STOCK_MAX_HOLD_DAYS`). While the US market is closed only the stop loss applies.
 - A failed sell is tried again after 30 minutes.
 - A manual sell is `POST /api/trading/sell`.
@@ -215,7 +216,7 @@ net = trade P&L (realized + unrealized) − x402 data − gas − Claude
 - Solana: `TRADING_SOL_DRY_RUN` (`false` sends Solana swaps while Base stays dry; unset follows `TRADING_DRY_RUN`), `TRADING_SOL_RESERVE_USDC=5`, `TRADING_SOL_RESERVE_SOL=0.05`, `TRADING_SOL_MAX_ROUND_TRIP_LOSS_PCT=1.5`, `TRADING_SOL_SLIPPAGE_PCT=1`, `TRADING_SOL_STOCKS=false`, `TRADING_SOL_STOCK_TOP=10`; `JUPITER_API_KEY` (optional); `SOLANA_RPC_URL` and `CIRCLE_SOLANA_WALLET_ID` / `_ADDRESS` (already set for the x402 Solana payments)
 - V2 stocks: `TRADING_STOCK_TOKENS` (the 10 base.org/stocks addresses; `none` to leave them out), `TRADING_STOCK_TAKE_PROFIT_PCT=5`, `TRADING_STOCK_STOP_LOSS_PCT=3`, `TRADING_STOCK_MAX_HOLD_DAYS=5`, `TRADING_MARKET_HOLIDAYS`
 - V2 filters: `TRADING_MIN_RESERVE_USD=100000`, `TRADING_MIN_VOLUME_24H_USD=50000`, `TRADING_MIN_POOL_AGE_H=24`, `TRADING_MAX_SUS_REPORTS=0`, `TRADING_SELL_TEST_USD=5`, `TRADING_MAX_ROUND_TRIP_LOSS_PCT=3`, `TRADING_TOKEN_INFO_TOP=3`
-- V2 caps and exits: `TRADING_BUY_MAX_USD=50`, `TRADING_HELD_MAX_USD=100`, `TRADING_MAX_TOKENS=4`, `TRADING_RESERVE_ETH=0.0003`, `TRADING_DATA_PER_SELECT_USD=0.05`, `TRADING_TOKEN_SLIPPAGE_PCT=1`, `TRADING_TAKE_PROFIT_PCT=20`, `TRADING_STOP_LOSS_PCT=5`, `TRADING_MAX_HOLD_H=48`
+- V2 caps and exits: `TRADING_BUY_MAX_USD=50`, `TRADING_HELD_MAX_USD=100`, `TRADING_MAX_TOKENS=4`, `TRADING_RESERVE_ETH=0.0003`, `TRADING_DATA_PER_SELECT_USD=0.05`, `TRADING_TOKEN_SLIPPAGE_PCT=1`, `TRADING_TAKE_PROFIT_PCT=20`, `TRADING_STOP_LOSS_PCT=5`, `TRADING_LOCK_TRIGGER_PCT=10`, `TRADING_LOCK_FLOOR_PCT=5`, `TRADING_MAX_HOLD_H=48`
 - V1: `TRADING_WATCH=false` (`true` turns the minute watch back on)
 - `TRADING_WATCH_POOLS=0x6c561b446416e1a00e8e93e221854d6ea4171372` (v3 USDC/WETH 0.3%)
 - `TRADING_MIN_EVENT_USD=50000`, `TRADING_COOLDOWN_MIN=30`
@@ -364,3 +365,13 @@ CoinGecko's prices and liquidity, which the ranking needs, are still bought for 
 **Why.** $10 was about 11 days of the 06:00 JST purchases, which are paid from the same wallet. Those purchases stopped on 2026-12-28 (`SCHEDULED_BUYS`), so nothing is left that the money has to wait for. If they start again, the reserve should go back up.
 
 **What reads it.** What can be bought (balance − reserve − the cycle's data), whether a cycle buys data at all, the last check before a buy, and Morpho: what is deposited and what is withdrawn before a buy. All of them read the two settings. Unchanged: 0.05 SOL and 0.0003 ETH for fees, $50 a buy, $100 and 4 tokens held, the data budgets and the exits.
+
+## Profit lock (2026-12-29)
+
+**The rule.** A token that has been up 10% is not let fall back to a loss: its stop moves from −5% to +5% (`TRADING_LOCK_TRIGGER_PCT` 10, `TRADING_LOCK_FLOOR_PCT` 5). Base and Solana; not tokenized stocks, whose take profit is +5%. The +20% take profit and the 48 hours stay, and a position without the lock still stops at −5%.
+
+**Setting it.** The 5-minute review sets the lock when two quotes in a row are at +10% or above, so one odd quote does not. A quote below +10% starts the count again; a review that got no quote neither counts nor resets it. Once set it is never unset. From then on a quote at +5% or below is sold as `profit_lock` — also when the price has jumped past it, so what is realized can be less than +5%.
+
+**Where it is kept.** On the position itself in Upstash (`trading:positions:live`, `trading:sol:positions:live`): `lockStreak`, `lockedAt`, `lockedPct`. A restart or a deploy does not lose it. The rule also applies to positions bought before it, from the first review after the deploy.
+
+**Where it shows.** `profit_lock` is its own reason in `exit_runs`, `/decisions` and its feeds (利益確保) and on the page; a held token with the lock carries a mark and when it was set. Claude is given `aa.limits.exit_rules.profit_lock_trigger_pct` and `profit_lock_floor_pct` and can cite them (`config/claude-fields.json` shows every `aa.limits` value). `scripts/nansen-signal-check.py` applies the rule to decisions from 2026-12-29 08:15Z on; earlier results are not rewritten.

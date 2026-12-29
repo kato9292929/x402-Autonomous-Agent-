@@ -6,7 +6,8 @@ since SINCE, the values it was given (Nansen's top-PnL net flow, the 24h change,
 the round-trip loss), a simple rule next to Claude's choice, and what every
 candidate with Nansen's flow did afterwards — GeckoTerminal's free public API,
 hourly candles, AA's exit rules (+20% / -5% / 48h, the stop at -10% for decisions
-before 2026-12-28 11:00Z, when it changed; tokenized stocks +5% / -3% /
+before 2026-12-28 11:00Z, when it changed; from 2026-12-29 08:15Z the profit lock,
+once up 10% sold at +5%; tokenized stocks +5% / -3% /
 7 days, a simplification of 5 US trading days).
 
   python3 scripts/nansen-signal-check.py [SINCE]   (default 2026-12-22T15:00)
@@ -116,6 +117,7 @@ def ohlcv(chain, pool):
     return candles[key]
 
 STOP_5_FROM = calendar.timegm((2026, 12, 28, 11, 0, 0))  # the stop loss went from -10% to -5%
+LOCK_FROM = calendar.timegm((2026, 12, 29, 8, 15, 0))  # the profit lock: once up 10%, sold at +5%
 
 def simulate(rows, t0, stock):
     tp, sl, hold = (5, -3, 24 * 7) if stock else (20, -5 if t0 >= STOP_5_FROM else -10, 48)
@@ -123,12 +125,17 @@ def simulate(rows, t0, stock):
     if not after: return None
     entry = after[0][1]
     if not entry: return None
+    lock = not stock and t0 >= LOCK_FROM
+    locked = False
     for r in after:
         if r[0] - t0 > hold * 3600:
             return {"pct": round((r[1] / entry - 1) * 100, 2), "exit": "expiry", "hours": round((r[0] - t0) / 3600)}
         lo, hi = (r[3] / entry - 1) * 100, (r[2] / entry - 1) * 100
+        # The lock counts from the hour after the one that reached +10%: within an hour the order is unknown.
+        if locked and lo <= 5: return {"pct": round(min(5, (r[1] / entry - 1) * 100), 2), "exit": "profit_lock", "hours": round((r[0] - t0) / 3600)}
         if lo <= sl: return {"pct": sl, "exit": "stop_loss", "hours": round((r[0] - t0) / 3600)}
         if hi >= tp: return {"pct": tp, "exit": "take_profit", "hours": round((r[0] - t0) / 3600)}
+        if lock and hi >= 10: locked = True
     lastc = after[-1][4]
     return {"pct": round((lastc / entry - 1) * 100, 2), "exit": "open", "hours": round((after[-1][0] - t0) / 3600)}
 

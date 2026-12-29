@@ -135,9 +135,14 @@ export interface Position {
   /** The last review: the quote back to USDC. */
   last?: { at: string; valueUsd: number | null; pnlPct: number | null; error?: string | null } | null;
   sellFailedAt?: string | null;
+  /** Quotes in a row at or above the profit lock's trigger (reviews without a quote do not count and do not reset it). */
+  lockStreak?: number;
+  /** When the profit lock was set (never unset), and the gain at that quote. */
+  lockedAt?: string | null;
+  lockedPct?: number | null;
 }
 
-export type ExitReason = "take_profit" | "stop_loss" | "expiry" | "manual" | "transfer_fee" | "paused";
+export type ExitReason = "take_profit" | "profit_lock" | "stop_loss" | "expiry" | "manual" | "transfer_fee" | "paused";
 
 export interface SelectRun {
   kind: "select";
@@ -714,7 +719,7 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
   } else {
     d = await pick(
       cands,
-      { buyMaxUsd: buyMax, heldMaxUsd: cfg.heldMaxUsd, heldCostUsd: heldCost, maxTokens: cfg.maxTokens, heldCount: heldAll.length, usdcAvailable: usdcAvail, maxBuyNowUsd: maxBuyNow, heldScope: cfg.chains.length > 1 ? "Base and Solana together" : chain.label, takeProfitPct: cfg.takeProfitPct, stopLossPct: cfg.stopLossPct, maxHoldH: cfg.maxHoldMs / 3_600_000, stock: { takeProfitPct: cfg.stockTakeProfitPct, stopLossPct: cfg.stockStopLossPct, maxHoldTradingDays: cfg.stockMaxHoldDays }, usMarket: market.reason },
+      { buyMaxUsd: buyMax, heldMaxUsd: cfg.heldMaxUsd, heldCostUsd: heldCost, maxTokens: cfg.maxTokens, heldCount: heldAll.length, usdcAvailable: usdcAvail, maxBuyNowUsd: maxBuyNow, heldScope: cfg.chains.length > 1 ? "Base and Solana together" : chain.label, takeProfitPct: cfg.takeProfitPct, stopLossPct: cfg.stopLossPct, lock: { triggerPct: cfg.lockTriggerPct, floorPct: cfg.lockFloorPct }, maxHoldH: cfg.maxHoldMs / 3_600_000, stock: { takeProfitPct: cfg.stockTakeProfitPct, stopLossPct: cfg.stockStopLossPct, maxHoldTradingDays: cfg.stockMaxHoldDays }, usMarket: market.reason },
       heldAll.map((p) => ({ chain: p.chain ?? "base", token: p.token, symbol: p.symbol, costUsd: p.costUsd, valueUsd: p.last?.valueUsd ?? null, openedAt: p.openedAt })),
       { client: outside.claude(env().ANTHROPIC_API_KEY!), model: cfg.llmModel, effort: cfg.llmEffort, requireNonPrice: cfg.citeNonPrice },
       stocksData,
@@ -1192,15 +1197,36 @@ function summarize(b: Bought): EventRun["research"]["bought"][number] {
   };
 }
 
+/** Quotes in a row at the trigger that set the profit lock: one odd quote does not. */
+export const LOCK_QUOTES = 2;
+
+/**
+ * The profit lock's state after a review's quote. Two quotes in a row at or above
+ * the trigger set it; it is never unset. A review without a quote changes nothing.
+ * Tokenized stocks have none (their take profit is below the trigger).
+ */
+export function lockAfter(
+  p: Pick<Position, "stock" | "lockStreak" | "lockedAt" | "lockedPct">,
+  pnlPct: number | null,
+  cfg: Pick<Settings, "lockTriggerPct">,
+  nowMs: number
+): Pick<Position, "lockStreak" | "lockedAt" | "lockedPct"> {
+  const same = { lockStreak: p.lockStreak, lockedAt: p.lockedAt, lockedPct: p.lockedPct };
+  if (p.stock || p.lockedAt || pnlPct === null) return same;
+  const lockStreak = pnlPct >= cfg.lockTriggerPct ? (p.lockStreak ?? 0) + 1 : 0;
+  return lockStreak >= LOCK_QUOTES ? { lockStreak, lockedAt: new Date(nowMs).toISOString(), lockedPct: pnlPct } : { ...same, lockStreak };
+}
+
 /**
  * The rule a position meets now, if any.
+ * With the profit lock set, it is sold at the lock's floor or below.
  * A tokenized stock: +stockTakeProfit / −stockStopLoss / stockMaxHoldDays US
  * trading days; while the US market is closed only the stop loss applies.
  */
 export function exitRule(
-  p: Pick<Position, "openedAt" | "stock">,
+  p: Pick<Position, "openedAt" | "stock" | "lockedAt">,
   pnlPct: number | null,
-  cfg: Pick<Settings, "takeProfitPct" | "stopLossPct" | "maxHoldMs" | "stockTakeProfitPct" | "stockStopLossPct" | "stockMaxHoldDays">,
+  cfg: Pick<Settings, "takeProfitPct" | "stopLossPct" | "maxHoldMs" | "stockTakeProfitPct" | "stockStopLossPct" | "stockMaxHoldDays"> & Partial<Pick<Settings, "lockFloorPct">>,
   nowMs: number,
   market: Pick<MarketState, "open"> = usMarket(nowMs)
 ): ExitReason | null {
@@ -1212,6 +1238,7 @@ export function exitRule(
     return null;
   }
   if (pnlPct !== null && pnlPct >= cfg.takeProfitPct) return "take_profit";
+  if (p.lockedAt && cfg.lockFloorPct !== undefined && pnlPct !== null && pnlPct <= cfg.lockFloorPct) return "profit_lock";
   if (pnlPct !== null && pnlPct <= -cfg.stopLossPct) return "stop_loss";
   if (nowMs - Date.parse(p.openedAt) >= cfg.maxHoldMs) return "expiry";
   return null;
@@ -1234,6 +1261,9 @@ export async function exitReview(nowMs = Date.now()): Promise<ExitRun[]> {
           const q = await chain.quoteBack(p.token, p.amount, p.venue);
           const pnlPct = q.valueUsd === null ? null : Math.round((q.valueUsd / p.costUsd - 1) * 10_000) / 100;
           p.last = { at: new Date(nowMs).toISOString(), valueUsd: q.valueUsd, pnlPct, error: q.error };
+          const wasLocked = !!p.lockedAt;
+          Object.assign(p, lockAfter(p, pnlPct, cfg, nowMs));
+          if (p.lockedAt && !wasLocked) console.log(`[TRADING] ${chain.label} ${p.symbol}${dryRun ? " (paper)" : ""}: profit locked at +${pnlPct}% (sold at +${cfg.lockFloorPct}% or below from now on)`);
           await state.hashSet(posKey(chain, dryRun), p.token, p);
           const rule = exitRule(p, pnlPct, cfg, nowMs, outside.market(nowMs));
           if (!rule) continue;
@@ -1396,7 +1426,7 @@ export async function selectStatus() {
     venues: ["uniswap", "kyber"],
     solana: { dryRun: cfg.solana.dryRun, maxRoundTripLossPct: cfg.solana.maxRoundTripLossPct, slippagePct: cfg.solana.slippagePct, xstocks: cfg.solana.stocks, xstocksTop: cfg.solana.stockTop, jupiterKey: !!env().JUPITER_API_KEY },
     caps: { buyMaxUsd: cfg.buyMaxUsd, heldMaxUsd: cfg.heldMaxUsd, maxTokens: cfg.maxTokens, dataPerSelectUsd: cfg.dataPerSelectUsd, dataDailyUsd: cfg.dataDailyUsd, reserveUsdc: cfg.reserveUsdc, slippagePct: cfg.tokenSlippagePct },
-    exits: { takeProfitPct: cfg.takeProfitPct, stopLossPct: cfg.stopLossPct, maxHoldH: cfg.maxHoldMs / 3_600_000 },
+    exits: { takeProfitPct: cfg.takeProfitPct, stopLossPct: cfg.stopLossPct, lockTriggerPct: cfg.lockTriggerPct, lockFloorPct: cfg.lockFloorPct, lockQuotes: LOCK_QUOTES, maxHoldH: cfg.maxHoldMs / 3_600_000 },
     stockExits: { takeProfitPct: cfg.stockTakeProfitPct, stopLossPct: cfg.stockStopLossPct, maxHoldTradingDays: cfg.stockMaxHoldDays, onlyStopLossWhileClosed: true },
     usMarket: usMarket(),
     positions: base?.positions ?? { live: [], paper: [] },

@@ -75,7 +75,7 @@ const chainOf = (c: string | undefined): Chain => (c === "solana" ? "solana" : "
 export const txLink = (tx: string | null | undefined): string | null => (!tx ? null : /^0x[0-9a-fA-F]{64}$/.test(tx) ? `https://basescan.org/tx/${tx}` : /^[1-9A-HJ-NP-Za-km-z]{60,100}$/.test(tx) ? `https://solscan.io/tx/${tx}` : null);
 const SOURCE: Record<string, string> = { trending: "トレンド", major: "主要銘柄", stocks: "株式トークン", tracked: "追跡トレーダー (Nansen)", netflow: "Smart Money 流入 (Nansen)", manual: "手動" };
 const sourceLabel = (s: string | undefined, chain: Chain) => (s === "stocks" && chain === "solana" ? "xStocks" : SOURCE[s ?? ""] ?? s ?? "?");
-const EXIT: Record<string, string> = { take_profit: "利確", stop_loss: "損切り", expiry: "保有期限", manual: "手動", transfer_fee: "送金手数料の検出", paused: "発行体の一時停止" };
+const EXIT: Record<string, string> = { take_profit: "利確", profit_lock: "利益確保", stop_loss: "損切り", expiry: "保有期限", manual: "手動", transfer_fee: "送金手数料の検出", paused: "発行体の一時停止" };
 const usd = (n: number | null | undefined) => (n === null || n === undefined ? "—" : `$${n.toFixed(2)}`);
 
 function fromSelect(r: SelectRunRecord): LogEntry {

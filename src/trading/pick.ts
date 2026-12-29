@@ -116,6 +116,8 @@ export interface PickLimits {
   heldScope?: string;
   takeProfitPct: number;
   stopLossPct: number;
+  /** Profit lock: the gain that sets it and the gain it is then sold at. */
+  lock?: { triggerPct: number; floorPct: number };
   maxHoldH: number;
   /** Exit rules for tokenized stocks, and the US market now. */
   stock?: { takeProfitPct: number; stopLossPct: number; maxHoldTradingDays: number };
@@ -135,7 +137,7 @@ export const pickSystemPrompt = (c: PickChain) => [
   `You pick at most one token for an autonomous agent on ${c.label} to buy with USDC. Candidates come from: tokens trending on CoinGecko in the last hour; major tokens on ${c.label}, ranked by CoinGecko's market cap; ${c.stocks}; and tokens Nansen points to.`,
   `Trending, major and Nansen candidates have passed code filters (liquidity, 24h volume, pool age, not a stablecoin, no community suspicious reports, quote token ${c.quotes}); stock candidates have passed the liquidity and 24h volume floors. All have a round-trip quote at the amount that could be bought showing they can be sold back.`,
   "You get every value the cycle bought for the candidates — CoinGecko's market data, Nansen's flows, EDINET402's SEC filings — and AA's own round-trip quotes, limits and open positions, as lines of `id` = value. Each id says where the value came from (seller, endpoint, token, field as sent). A tokenized stock follows its share price; the US market may be closed.",
-  "The code sells every position by fixed rules you do not control: take profit, stop loss, or the maximum holding time (given in the limits; tokenized stocks have their own, tighter rules). Choose a token whose move over that horizon the data supports.",
+  "The code sells every position by fixed rules you do not control: take profit, stop loss, a profit lock (once the gain has reached its trigger, the position is sold if it falls back to its floor), or the maximum holding time (given in the limits; tokenized stocks have their own, tighter rules and no profit lock). Choose a token whose move over that horizon the data supports.",
   "Tokenized stocks are offered only while the US market is open.",
   "Some candidates come from Nansen: tokens bought since the last cycle by tracked traders (wallets in the top of Nansen's spot Smart Money PnL leaderboard for both 30 and 90 days; you get who bought, when, how much, and each wallet's 30- and 90-day realized PnL, win rate and trades), and tokens with a large 24h Smart Money inflow. They passed the same filters and round trip. A tracked trader's buy is information, not an order to copy: the fill comes later than theirs.",
   "Ids starting with nansen. are Nansen's answers, edinet402. EDINET402's, coingecko. CoinGecko's, aa. AA's own quotes and limits.",
@@ -265,7 +267,7 @@ export function buildPickPrompt(
         tokens_held: limits.heldCount,
         usdc_available: limits.usdcAvailable === null ? "unknown" : Number(limits.usdcAvailable.toFixed(2)),
         ...(limits.maxBuyNowUsd != null ? { max_buy_now_usd: Number(limits.maxBuyNowUsd.toFixed(2)) } : {}),
-        exit_rules: { take_profit_pct: limits.takeProfitPct, stop_loss_pct: -limits.stopLossPct, max_hold_hours: limits.maxHoldH },
+        exit_rules: { take_profit_pct: limits.takeProfitPct, stop_loss_pct: -limits.stopLossPct, ...(limits.lock ? { profit_lock_trigger_pct: limits.lock.triggerPct, profit_lock_floor_pct: limits.lock.floorPct } : {}), max_hold_hours: limits.maxHoldH },
         ...(limits.stock
           ? { exit_rules_tokenized_stocks: { take_profit_pct: limits.stock.takeProfitPct, stop_loss_pct: -limits.stock.stopLossPct, max_hold_us_trading_days: limits.stock.maxHoldTradingDays, while_us_market_closed: "stop loss only" } }
           : {}),

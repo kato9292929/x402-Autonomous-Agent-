@@ -162,7 +162,7 @@ export interface TokenSide {
   unrealizedUsd: number | null;
   tradeUsd: number | null;
   netUsd: number | null;
-  /** Sells by reason: take_profit / stop_loss / expiry / manual / transfer_fee. */
+  /** Sells by reason: take_profit / profit_lock / stop_loss / expiry / manual / transfer_fee. */
   exits: Record<string, number>;
   /** The data per seller (CoinGecko, Nansen, …). */
   dataBySellerUsd: Record<string, number>;
