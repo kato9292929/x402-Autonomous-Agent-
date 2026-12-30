@@ -160,7 +160,7 @@ export interface SelectRun {
   sellability: Sellability[];
   /** Survivors whose sellability was not checked (the top N was already found). */
   notChecked: Array<{ token: string; symbol: string | null }>;
-  candidates: Array<{ token: string; symbol: string | null; rank: number; info: string; source?: CandidateSource; venue?: Venue | null; nansen?: string[]; nansenDropped?: Array<{ key: string; field: string; valueUsd: number; capUsd: number }>; edinet?: string }>;
+  candidates: Array<{ token: string; symbol: string | null; rank: number; info: string; source?: CandidateSource; venue?: Venue | null; nansen?: string[]; nansenDropped?: Array<{ key: string; field: string; valueUsd: number; capUsd: number; times?: number }>; edinet?: string }>;
   /** Nansen this cycle: the tracking list, netflow, the tracked traders' buys, the tokens added and what became of them. */
   smartMoney?: {
     tracked: { date: string; counts: TrackedList["counts"]; wallets: number; fresh: boolean } | null;
@@ -505,8 +505,8 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
   }
   const base = chain.dataTarget(cg);
   const spent = { usd: 0 };
-  const buy = async (list: Array<{ key: string; target: ReturnType<typeof trendingTarget> }>, payWith: ProbeClient = client): Promise<ResearchResult> => {
-    const res = await outside.research(list, { client: payWith, perTriggerUsd: budget - spent.usd, dailyLeftUsd: dailyLeft - spent.usd, path: "trending-select" });
+  const buy = async (list: Array<{ key: string; target: ReturnType<typeof trendingTarget> }>, payWith: ProbeClient = client, atMostUsd = Infinity): Promise<ResearchResult> => {
+    const res = await outside.research(list, { client: payWith, perTriggerUsd: Math.min(budget - spent.usd, atMostUsd), dailyLeftUsd: dailyLeft - spent.usd, path: "trending-select" });
     spent.usd += res.spentUsd + res.pendingUsd;
     r.research.spentUsd = r6(r.research.spentUsd + res.spentUsd);
     r.research.pendingUsd = r6(r.research.pendingUsd + res.pendingUsd);
@@ -673,8 +673,8 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
         if (b && usable(b) && hasRows(b.json)) got.push({ key, bought: b });
         else if (b) r.smartMoney!.notes.push(`${key}: no Nansen data (${b.record.verdict}${b.record.http_status ? `, HTTP ${b.record.http_status}` : ""}) — decided without it`);
       }
-      // A figure above the token's market cap (FDV without one) is not given to Claude: it is
-      // kept and stored as bought, and the decision log says why it was left out.
+      // A figure that cannot be right next to the token's market cap (FDV without one; a day's gross
+      // volume may be up to 10 times it) is not given to Claude: it is kept and stored as bought, and the decision log says why it was left out.
       const cap = c.pool.marketCapUsd ?? c.pool.fdvUsd ?? null;
       const dropped: NonNullable<SelectRun["candidates"][number]["nansenDropped"]> = [];
       for (const g of [...got]) {
@@ -682,7 +682,7 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
         if (!bad) continue;
         got.splice(got.indexOf(g), 1);
         dropped.push({ key: g.key, ...bad });
-        r.smartMoney!.notes.push(`${g.key}: ${bad.field} $${Math.round(bad.valueUsd)} is above the token's market cap $${Math.round(bad.capUsd)} — not given to Claude`);
+        r.smartMoney!.notes.push(`${g.key}: ${bad.field} $${Math.round(bad.valueUsd)} is above ${bad.times ? `${bad.times} times ` : ""}the token's market cap $${Math.round(bad.capUsd)} — not given to Claude`);
       }
       const rc = r.candidates.find((x) => x.token === t);
       if (rc && dropped.length) rc.nansenDropped = dropped;
@@ -701,8 +701,22 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
       const sol = chain.id === "solana" ? chain : outside.chain("solana", cfg);
       const solClient = chain.id === "solana" ? client : outside.x402Client(budget, sol);
       r.edinet = { companies: [], signals: [], notes: [] };
+      // EDINET402 has its own floor on the Solana wallet ($1, TRADING_EDINET_RESERVE_USDC), not Solana's
+      // reserve: it takes Solana USDC only, and Base's tokenized stocks are decided on its filings.
+      const solUsdc = solClient ? await sol.usdcBalance() : null;
+      const edinetUsd = solUsdc === null ? Infinity : Math.max(0, solUsdc - cfg.edinetReserveUsdc);
+      let edinetSpent = 0;
+      if (solUsdc !== null && edinetUsd < 0.005 - 1e-9) r.edinet.notes.push(`Solana holds USDC ${solUsdc.toFixed(2)}: EDINET402 is not bought below $${cfg.edinetReserveUsdc}`);
       if (!solClient) r.edinet.notes.push("Solana wallet not configured: EDINET402 not bought");
-      else await edinetForCandidates({ chain, r, at, stocks, buy: (list) => buy(list, solClient) });
+      else
+        await edinetForCandidates({
+          chain, r, at, stocks,
+          buy: async (list) => {
+            const res = await buy(list, solClient, edinetUsd - edinetSpent);
+            edinetSpent += res.spentUsd + res.pendingUsd;
+            return res;
+          },
+        });
     }
   }
 
@@ -1425,7 +1439,7 @@ export async function selectStatus() {
     stocks: cfg.stockTokens,
     venues: ["uniswap", "kyber"],
     solana: { dryRun: cfg.solana.dryRun, maxRoundTripLossPct: cfg.solana.maxRoundTripLossPct, slippagePct: cfg.solana.slippagePct, xstocks: cfg.solana.stocks, xstocksTop: cfg.solana.stockTop, jupiterKey: !!env().JUPITER_API_KEY },
-    caps: { buyMaxUsd: cfg.buyMaxUsd, heldMaxUsd: cfg.heldMaxUsd, maxTokens: cfg.maxTokens, dataPerSelectUsd: cfg.dataPerSelectUsd, dataDailyUsd: cfg.dataDailyUsd, reserveUsdc: cfg.reserveUsdc, slippagePct: cfg.tokenSlippagePct },
+    caps: { buyMaxUsd: cfg.buyMaxUsd, heldMaxUsd: cfg.heldMaxUsd, maxTokens: cfg.maxTokens, dataPerSelectUsd: cfg.dataPerSelectUsd, dataDailyUsd: cfg.dataDailyUsd, reserveUsdc: cfg.reserveUsdc, edinetReserveUsdc: cfg.edinetReserveUsdc, slippagePct: cfg.tokenSlippagePct },
     exits: { takeProfitPct: cfg.takeProfitPct, stopLossPct: cfg.stopLossPct, lockTriggerPct: cfg.lockTriggerPct, lockFloorPct: cfg.lockFloorPct, lockQuotes: LOCK_QUOTES, maxHoldH: cfg.maxHoldMs / 3_600_000 },
     stockExits: { takeProfitPct: cfg.stockTakeProfitPct, stopLossPct: cfg.stockStopLossPct, maxHoldTradingDays: cfg.stockMaxHoldDays, onlyStopLossWhileClosed: true },
     usMarket: usMarket(),

@@ -156,8 +156,12 @@ test("netflow: the largest 24h inflows at or above the floor, outside the candid
 test("a Nansen figure above the token's market cap is implausible; none, or no cap, is not", async () => {
   const { implausibleNansen } = await import("../trading/nansen");
   const rows = { data: [{ address_label: "Smart Trader", bought_volume_usd: 1200, sold_volume_usd: "300" }, { address_label: "Fund", bought_volume_usd: "9000000", net_volume_usd: -2 }] };
-  assert.deepEqual(implausibleNansen(rows, 5_000_000), { field: "data.1.bought_volume_usd", valueUsd: 9_000_000, capUsd: 5_000_000 });
-  assert.equal(implausibleNansen(rows, 50_000_000), null);
+  // A day's gross volume may be up to 10 times the market cap; a net figure may not pass it.
+  assert.equal(implausibleNansen(rows, 5_000_000), null, "1.8 times the cap, gross");
+  assert.equal(implausibleNansen(rows, 900_000), null, "10 times exactly");
+  assert.deepEqual(implausibleNansen(rows, 899_999), { field: "data.1.bought_volume_usd", valueUsd: 9_000_000, capUsd: 899_999, times: 10 });
+  for (const k of ["bought_volume_usd", "sold_volume_usd", "trade_volume_usd"]) assert.equal(implausibleNansen({ data: [{ [k]: 49e6 }] }, 5e6), null, k);
+  assert.deepEqual(implausibleNansen({ data: [{ bought_volume_usd: 1, net_volume_usd: -5_000_001 }] }, 5e6), { field: "data.0.net_volume_usd", valueUsd: -5_000_001, capUsd: 5e6 });
   assert.equal(implausibleNansen(rows, null), null, "no market cap or FDV: nothing to compare with");
   assert.deepEqual(implausibleNansen({ data: { top_pnl_net_flow_usd: -7e6 } }, 5e6), { field: "data.top_pnl_net_flow_usd", valueUsd: -7e6, capUsd: 5e6 }, "a net selling figure counts by its size");
   assert.equal(implausibleNansen({ data: [{ top_pnl_wallet_count: 9e9 }] }, 5e6), null, "only USD figures");

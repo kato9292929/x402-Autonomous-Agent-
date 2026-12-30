@@ -92,7 +92,7 @@ function stub(o: { calls: string[] }): ChainOps {
   return base as ChainOps;
 }
 
-function setup(o: { open: boolean; edinet: Record<string, { status: number; json: unknown }> }) {
+function setup(o: { open: boolean; solUsdc?: number; edinet: Record<string, { status: number; json: unknown }> }) {
   state.resetMemoryState();
   process.env.ANTHROPIC_API_KEY = "test";
   setTradingDepsForTest({ loadSources: async () => ({ items: [], generatedAt: null, catalog: new Map() }) as any });
@@ -102,7 +102,7 @@ function setup(o: { open: boolean; edinet: Record<string, { status: number; json
   const prompts: string[] = [];
   const calls: string[] = [];
   setSelectDepsForTest({
-    chain: (id) => ({ ...stub({ calls }), id, prefix: id === "solana" ? "trading:sol" : "trading" }) as ChainOps,
+    chain: (id) => ({ ...stub({ calls }), id, prefix: id === "solana" ? "trading:sol" : "trading", ...(id === "solana" && o.solUsdc !== undefined ? { usdcBalance: async () => o.solUsdc! } : {}) }) as ChainOps,
     x402Client: (_cap, chain) => {
       clients.push(chain.id);
       return { chain: chain.id } as any;
@@ -113,7 +113,11 @@ function setup(o: { open: boolean; edinet: Record<string, { status: number; json
       const k = Object.keys(o.edinet).find((x) => url.includes(x));
       return k ? o.edinet[k] : { status: 200, json: { date: "x", kept: 0, signals: [] } };
     },
-    research: async (list, opts) => ({
+    research: async (all, opts) => {
+      // As research() does: what does not fit the budget is skipped.
+      let used = 0;
+      const list = all.filter((x) => (used + x.target.priceUsd <= opts.perTriggerUsd + 1e-9 ? ((used += x.target.priceUsd), true) : false));
+      return {
       bought: list.map(({ key, target }) => {
         bought.push({ key, target: { ...target, paidBy: (opts.client as any)?.chain } });
         const json =
@@ -126,8 +130,9 @@ function setup(o: { open: boolean; edinet: Record<string, { status: number; json
       }),
       spentUsd: list.reduce((a, x) => a + x.target.priceUsd, 0),
       pendingUsd: 0,
-      skipped: [],
-    }),
+      skipped: all.filter((x) => !list.includes(x)).map((x) => ({ key: x.key, host: x.target.host, reason: "per-trigger data budget" })),
+    };
+    },
     claude: () =>
       ({
         beta: {
@@ -195,6 +200,30 @@ test("market open, trending off: no trending list; the stocks, EDINET402 per sto
     const again = (await selectCycle({ chain: "base" }))!;
     assert.equal(t.bought.filter((b) => b.key.startsWith("edinet_sec:")).length, 1);
     assert.equal(again.edinet!.companies[0].result, "read earlier today");
+  } finally {
+    t.restore();
+  }
+});
+
+test("EDINET402 on a Base cycle: bought below Solana's $5 reserve, down to its own $1 floor", async () => {
+  const edinet = { "/api/solana-stocks/AAPL?": { status: 402, json: {} }, "/api/solana-stocks/MSFT?": { status: 404, json: { error: "no_documents", message: "none" } } };
+  for (const [solUsdc, bought] of [[4.97, true], [1.005, true], [1.004, false], [0.4, false]] as Array<[number, boolean]>) {
+    const t = setup({ open: true, solUsdc, edinet });
+    try {
+      const r = (await selectCycle({ chain: "base" }))!;
+      assert.equal(t.bought.some((b) => b.key === "edinet_sec:AAPLc"), bought, `Solana USDC ${solUsdc}`);
+      assert.equal(r.edinet!.notes.some((n) => /EDINET402 is not bought below \$1/.test(n)), !bought);
+      assert.ok(t.bought.some((b) => b.key === "stocks"), "Base's own purchases go on");
+    } finally {
+      t.restore();
+    }
+  }
+  // Everything else on Solana still stops at $5.
+  const t = setup({ open: true, solUsdc: 4.97, edinet });
+  try {
+    const r = (await selectCycle({ chain: "solana" }))!;
+    assert.equal(t.bought.length, 0);
+    assert.match(r.notes.at(-1)!, /\$5 reserve|\$10 reserve/);
   } finally {
     t.restore();
   }

@@ -14,6 +14,8 @@
  *   TRADING_REVIEW_AFTER_SEC   3600
  *   TRADING_RESERVE_USDC       5    USDC kept in the wallet (10 before 2026-12-29, for the 06:00 purchases):
  *                                   no data purchase or buy swap may take it below this
+ *   TRADING_EDINET_RESERVE_USDC 1   Solana USDC below which EDINET402 is not bought (2026-12-30;
+ *                                   everything else on Solana keeps TRADING_SOL_RESERVE_USDC)
  *   TRADING_LLM_MODEL          claude-opus-5-5   TRADING_LLM_EFFORT  medium
  *   TRADING_WATCH              "true" turns on the minute watch of the WETH pool's Swap
  *                              logs (V1 trigger; off by default since 2026-12-06)
@@ -132,6 +134,8 @@ export const DEFAULT_POOL = "0x6c561b446416e1a00e8e93e221854d6ea4171372";
 export const V3_SWAP_TOPIC = "0xc42079f94a6350d7e6235f29174924f928cc2ac818eb64fed8004e115fbcca67";
 
 export interface Settings {
+  /** Solana USDC kept when EDINET402 is bought (cents a day, and it takes Solana USDC only). */
+  edinetReserveUsdc: number;
   dryRun: boolean;
   pools: string[];
   minEventUsd: number;
@@ -238,6 +242,7 @@ export function settings(env: Env = process.env): Settings {
     llmModel: env.TRADING_LLM_MODEL || "claude-opus-5-5",
     llmEffort: (["low", "medium", "high", "xhigh", "max"] as const).find((e) => e === env.TRADING_LLM_EFFORT) ?? "medium",
     reserveUsdc: num(env.TRADING_RESERVE_USDC, 5),
+    edinetReserveUsdc: num(env.TRADING_EDINET_RESERVE_USDC, 1),
     reserveEth: num(env.TRADING_RESERVE_ETH, 0.0003),
     baseRpc: env.BASE_RPC_URL || "https://base-rpc.publicnode.com",
     watch: env.TRADING_WATCH === "true",
