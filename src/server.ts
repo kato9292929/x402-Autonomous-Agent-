@@ -22,7 +22,7 @@ import { loadSweepItems } from "./store/sweep-items";
 import { loadProbeRuns } from "./store/probe-store";
 import { buildPaidList } from "./paid-apis";
 import { scheduledBuysStopped } from "./scheduled-buys";
-import { isSiteAsset as siteAsset, isUpdateImage } from "./site-assets";
+import { isSiteAsset as siteAsset, isPicture } from "./site-assets";
 import { articlePage, articles, LATEST_MARK, latestCards, listPage } from "./updates";
 import { publicRuns } from "./store/nansen-labels";
 import { loadEventReviews, loadEventRuns, loadExitRuns, loadPerformanceRuns, loadPositions, loadSelectRuns, poolPriceUsd, summarizeEvents, walletHoldings } from "./store/event-store";
@@ -571,8 +571,8 @@ export function startHttpServer(): void {
         res.setHeader("Content-Type", types[path.extname(filePath)] ?? "application/octet-stream");
         // The operators' logos (site/logos) come from other sites: an SVG opened on its own runs no script.
         if (path.extname(filePath) === ".svg") res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:");
-        // An update's pictures do not change under the same name; everything else is read fresh.
-        res.setHeader("Cache-Control", isUpdateImage(urlPath) ? "public, max-age=86400" : "no-store");
+        // The hero's and the updates' pictures do not change under the same name; everything else is read fresh.
+        res.setHeader("Cache-Control", isPicture(urlPath) ? "public, max-age=86400" : "no-store");
         res.writeHead(200);
         res.end(body);
       } catch {
