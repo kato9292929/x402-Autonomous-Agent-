@@ -158,7 +158,7 @@ test("a cycle with more candidates than the limit: Claude sees the limit, each s
     assert.ok(html.includes("上限で外れた候補 2"));
     assert.ok(html.includes("出来高÷流動性 4.1667"));
     assert.ok(html.includes("入力 12,000 トークン"));
-    assert.ok(html.includes("Nansen の値が時価総額を超えたため Claude に渡さず：cbBTC（flow_intelligence の data.0.top_pnl_net_flow_usd $6.00B ＞ 時価総額 $5.10B）"), html.match(/Nansen の値[^<]*/)?.[0]);
+    assert.ok(html.includes("Nansen の値が時価総額に対して大きすぎるため Claude に渡さず：cbBTC（flow_intelligence の data.0.top_pnl_net_flow_usd $6.00B ＞ 時価総額 $5.10B）"), html.match(/Nansen の値[^<]*/)?.[0]);
     // The track record: Claude and the data per decision, by day and chain.
     const p = buildPerformance({ selects: [{ ...r, dryRun: false } as any], exits: [], positions: [], since: "2026-01-01T00:00:00Z" });
     assert.equal(p.perCycle.length, 1);

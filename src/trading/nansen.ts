@@ -259,13 +259,19 @@ export const hasRows = (json: unknown) => {
   return Array.isArray(d) ? d.length > 0 : d !== null && d !== undefined && typeof d === "object" && Object.keys(d as object).length > 0;
 };
 
+/** who-bought-sold's gross volumes: a day's trading added up, which can pass the market cap (a market maker trades the same tokens many times). */
+const GROSS = /^(bought|sold|trade)_volume_usd$/;
+/** How many times the market cap a gross volume may be before the answer is held back (2026-12-30). */
+export const GROSS_TIMES = 10;
+
 /**
- * A Nansen answer with a USD figure larger than the token's market cap (FDV when CoinGecko has
- * no market cap): one wallet or one group of wallets cannot have bought, sold or moved more
- * than the whole token is worth, so the answer is not given to Claude. It is still paid for,
- * kept and stored. Null: nothing above the cap, or no cap to compare with.
+ * A Nansen answer with a USD figure that cannot be right next to the token's market cap (FDV
+ * when CoinGecko has no market cap): a net figure (net_volume_usd, flow-intelligence) above
+ * the cap — nobody gains or loses more than the whole token is worth — or a gross volume
+ * above 10 times it. The answer is not given to Claude; it is still paid for, kept and
+ * stored. Null: nothing above the limit, or no cap to compare with.
  */
-export function implausibleNansen(json: unknown, capUsd: number | null): { field: string; valueUsd: number; capUsd: number } | null {
+export function implausibleNansen(json: unknown, capUsd: number | null): { field: string; valueUsd: number; capUsd: number; times?: number } | null {
   if (capUsd === null || !(capUsd > 0)) return null;
   const d = (json as { data?: unknown } | null)?.data;
   const rows = Array.isArray(d) ? d : d && typeof d === "object" ? [d] : [];
@@ -274,7 +280,8 @@ export function implausibleNansen(json: unknown, capUsd: number | null): { field
     for (const [k, v] of Object.entries(row as Record<string, unknown>)) {
       if (!/_usd$/.test(k)) continue;
       const x = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
-      if (Number.isFinite(x) && Math.abs(x) > capUsd) return { field: `data.${Array.isArray(d) ? `${i}.` : ""}${k}`, valueUsd: x, capUsd };
+      const times = GROSS.test(k) ? GROSS_TIMES : 1;
+      if (Number.isFinite(x) && Math.abs(x) > capUsd * times) return { field: `data.${Array.isArray(d) ? `${i}.` : ""}${k}`, valueUsd: x, capUsd, ...(times > 1 ? { times } : {}) };
     }
   }
   return null;

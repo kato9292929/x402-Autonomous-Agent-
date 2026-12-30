@@ -223,7 +223,7 @@ net = trade P&L (realized + unrealized) − x402 data − gas − Claude
 - `TRADING_DATA_PER_TRIGGER_USD=0.05`, `TRADING_DATA_DAILY_USD=0.5`
 - `TRADING_SWAP_MAX_USD=5`, `TRADING_SWAP_DAILY_MAX_USD=20`, `TRADING_SLIPPAGE_PCT=0.5`
 - `TRADING_QUOTE_MAX_AGE_SEC=30`, `TRADING_REVIEW_AFTER_SEC=3600`
-- `TRADING_RESERVE_USDC=5`
+- `TRADING_RESERVE_USDC=5`, `TRADING_EDINET_RESERVE_USDC=1`
 - `TRADING_LLM_MODEL=claude-opus-5-5`, `TRADING_LLM_EFFORT=medium`
 
 ## Track record (運用成績)
@@ -375,3 +375,9 @@ CoinGecko's prices and liquidity, which the ranking needs, are still bought for 
 **Where it is kept.** On the position itself in Upstash (`trading:positions:live`, `trading:sol:positions:live`): `lockStreak`, `lockedAt`, `lockedPct`. A restart or a deploy does not lose it. The rule also applies to positions bought before it, from the first review after the deploy.
 
 **Where it shows.** `profit_lock` is its own reason in `exit_runs`, `/decisions` and its feeds (利益確保) and on the page; a held token with the lock carries a mark and when it was set. Claude is given `aa.limits.exit_rules.profit_lock_trigger_pct` and `profit_lock_floor_pct` and can cite them (`config/claude-fields.json` shows every `aa.limits` value). `scripts/nansen-signal-check.py` applies the rule to decisions from 2026-12-29 08:15Z on; earlier results are not rewritten.
+
+## EDINET402's own floor, and gross volumes up to 10 times the market cap (2026-12-30)
+
+**EDINET402.** It takes Solana USDC only, so at Solana's $5 reserve the tokenized stocks on Base would have been decided without their filings. It now has its own floor: it is bought as long as the Solana wallet stays at $1 or above (`TRADING_EDINET_RESERVE_USDC`). A company's filings are $0.005 and a day's off-hours signals $0.01, each bought once a day, so this is cents a day. Every other purchase on Solana, data and tokens, still stops at $5.
+
+**Nansen above the market cap.** The check of 2026-12-27 now depends on the figure. who-bought-sold's gross volumes (`bought_volume_usd`, `sold_volume_usd`, `trade_volume_usd`) are a day's trading added up and can pass the market cap without being wrong: a tokenized stock on Base turned over five times its on-chain market cap in a day. They are held back above **10 times** it. Net figures (`net_volume_usd` and everything in flow-intelligence) are still held back above the market cap itself. The record's `nansenDropped` has `times: 10` when it was a gross volume. Earlier records are not rewritten.
