@@ -83,7 +83,9 @@ code, .mono { font-family: var(--mono); }
 @keyframes blink { 50% { opacity: 0; } }
 @keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
 @keyframes grid-move { to { background-position: 0 64px, 0 0; } }
-@keyframes float { 50% { transform: translateY(-10px); } }
+@keyframes snow { 0% { transform: none; } 17% { transform: translate(88px, 212px); } 34% { transform: translate(-190px, 60px); } 50% { transform: translate(34px, -410px); } 67% { transform: translate(-142px, 330px); } 84% { transform: translate(226px, -500px); } }
+@keyframes roll { from { transform: translateY(-100px); } to { transform: translateY(105vh); } }
+@keyframes drift { to { transform: translateX(-1500px); } }
 @keyframes twinkle { 50% { opacity: 0.35; transform: scale(0.7); } }
 @keyframes scan { from { transform: translateY(-100%); } to { transform: translateY(100vh); } }
 
@@ -182,12 +184,29 @@ code, .mono { font-family: var(--mono); }
 /* The picture: behind the title on a phone, beside it from 960px. */
 .hero__art {
   display: block; width: min(100%, 330px); height: auto; margin: -0.5rem auto -0.75rem; pointer-events: none;
-  position: relative; z-index: -1; animation: float 9s ease-in-out infinite;
+  position: relative; z-index: -1;
 }
+.hero__art img { display: block; width: 100%; height: auto; }
 @media (min-width: 960px) {
   .hero__inner { position: relative; }
-  .hero__art { position: absolute; right: -8px; top: 50%; width: min(50vw, 640px); margin: 0; translate: 0 -52%; }
+  .hero__art { position: absolute; right: -8px; top: 50%; width: min(48vw, 620px); margin: 0; translate: 0 -52%; }
 }
+/* TV snow: one tile on an oversized layer that jumps about, so only the compositor works. */
+.snow { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.snow::before { content: ''; position: absolute; inset: -600px -256px; background: url("/hero/snow.png") 0 0 / 256px 600px; image-rendering: pixelated; animation: snow 0.6s step-end infinite; }
+.hero__tv::before { background-size: 128px 300px; }
+.hero__tv { opacity: 0.36; clip-path: polygon(18.8% 46%, 50.4% 45.6%, 51.6% 70.6%, 19.6% 72.6%); }
+.hero__static { z-index: -1; opacity: 0.065; }
+.hero__roll {
+  position: absolute; left: 0; right: 0; top: 0; height: 90px; z-index: -1; opacity: 0.2; pointer-events: none;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 45% 55%, transparent); mask-image: linear-gradient(to bottom, transparent, #000 45% 55%, transparent);
+  animation: roll 9s linear infinite;
+}
+.smoke { position: absolute; left: 0; right: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+.smoke::before, .smoke::after { content: ''; position: absolute; top: 0; bottom: 0; left: 0; right: -1500px; background: url("/hero/smoke.webp") 0 0 / 1500px 100% repeat-x; animation: drift 80s linear infinite; }
+.smoke::after { background-position: 700px 0; opacity: 0.7; animation-duration: 52s; animation-direction: reverse; }
+.smoke--back { top: 2%; height: 74%; opacity: 0.55; }
+.smoke--front { top: 42%; height: 52%; opacity: 0.62; }
 .spark {
   position: absolute; z-index: -1; width: 34px; height: 34px; background: radial-gradient(circle, #f4dcff 0 6%, #b06bff 28%, transparent 70%);
   clip-path: polygon(50% 0, 54% 46%, 100% 50%, 54% 54%, 50% 100%, 46% 54%, 0 50%, 46% 46%); animation: twinkle 4.5s ease-in-out infinite;
@@ -196,7 +215,7 @@ code, .mono { font-family: var(--mono); }
 .spark--2 { right: 8%; top: 12%; width: 22px; height: 22px; animation-delay: 1.4s; }
 .spark--3 { right: 5%; top: 58%; width: 26px; height: 26px; animation-delay: 2.7s; }
 .hero__title .holo:last-child { padding-bottom: 0.14em; }   /* the g's tail */
-.hero__lead { margin-top: 1.1rem; max-width: 30rem; font-size: clamp(15px, 1.4vw, 18px); color: var(--muted); }
+.hero__lead { margin-top: 1.1rem; max-width: 30rem; font-size: clamp(15px, 1.4vw, 18px); color: #c6c8d2; }
 .hero__via {
   margin-top: 1.25rem; font-size: clamp(13px, 1.2vw, 16px); letter-spacing: 0.06em;
   color: #bff6ff; text-shadow: 0 0 10px rgba(110, 230, 255, 0.6);

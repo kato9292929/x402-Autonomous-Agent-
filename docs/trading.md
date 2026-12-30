@@ -398,4 +398,4 @@ The stored records and what Claude is given do not change. The names are read fr
 
 ## The hero picture (2026-12-30)
 
-`site/hero/david-pc.webp` (and a 780-pixel copy) is our own render in Blender: the PC, the column, the rings and the lights are modelled for it. The bust is Michelangelo's David from Cosmo Wenman's scan (Scan the World), in the version Kyle Greves published as CC0 ([thing 5156259](https://archive.org/details/thingiverse-5156259)); the page's footer names the scan.
+`site/hero/david-crt.webp` (and a 780-pixel copy) is our own render in Blender: the PC, the column, the rings and the lights are modelled for it. The bust is Michelangelo's David from Cosmo Wenman's scan (Scan the World), in the version Kyle Greves published as CC0 ([thing 5156259](https://archive.org/details/thingiverse-5156259)); the page's footer names the scan. `smoke.webp` and `snow.png` (TV static) are generated noise. These files are cached for a day, so a changed picture gets a new name.
