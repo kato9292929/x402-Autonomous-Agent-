@@ -6,6 +6,7 @@
  *
  * Without Upstash (local runs, tests) the same state lives in memory.
  */
+import { notePublished } from "../store/list-cache";
 import { upstashCommand, upstashConfigured } from "../store/upstash-rest";
 
 const DAY_S = 86_400;
@@ -107,7 +108,9 @@ export async function publish(list: string, value: unknown, keep = 1000): Promis
     return;
   }
   try {
-    await upstashCommand(["LPUSH", list, JSON.stringify(value)]);
+    const raw = JSON.stringify(value);
+    await upstashCommand(["LPUSH", list, raw]);
+    notePublished(list, raw, keep);
     await upstashCommand(["LTRIM", list, 0, keep - 1]);
   } catch (err) {
     console.warn(`[TRADING] upstash ${list}: ${String(err)}`);
