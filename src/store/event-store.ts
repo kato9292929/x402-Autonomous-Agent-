@@ -4,6 +4,7 @@
  * and each review (P&L an hour after a swap) to `event_reviews`; this server
  * only reads them. Kept apart from the 06:00 purchase's records.
  */
+import { cachedList } from "./list-cache";
 import { upstashCommand, upstashConfigured } from "./upstash-rest";
 
 /** As written by src/trading/agent.ts (EventRun); only the fields read here are typed. */
@@ -106,12 +107,12 @@ const parse = <T>(xs: string[] | null | undefined): T[] =>
 
 export async function loadEventRuns(limit = 200): Promise<EventRunRecord[]> {
   if (!upstashConfigured()) return [];
-  return parse<EventRunRecord>(await upstashCommand<string[]>(["LRANGE", "event_runs", 0, limit - 1]));
+  return cachedList<EventRunRecord>("event_runs", limit);
 }
 
 export async function loadEventReviews(limit = 1000): Promise<EventReview[]> {
   if (!upstashConfigured()) return [];
-  return parse<EventReview>(await upstashCommand<string[]>(["LRANGE", "event_reviews", 0, limit - 1]));
+  return cachedList<EventReview>("event_reviews", limit);
 }
 
 /** Totals for the card: triggers, swaps sent and confirmed, data spend, P&L (live and paper apart). */
@@ -143,12 +144,12 @@ export type PositionRecord = import("../trading/select").Position;
 
 export async function loadSelectRuns(limit = 500): Promise<SelectRunRecord[]> {
   if (!upstashConfigured()) return [];
-  return parse<SelectRunRecord>(await upstashCommand<string[]>(["LRANGE", "select_runs", 0, limit - 1]));
+  return cachedList<SelectRunRecord>("select_runs", limit);
 }
 
 export async function loadExitRuns(limit = 1000): Promise<ExitRunRecord[]> {
   if (!upstashConfigured()) return [];
-  return parse<ExitRunRecord>(await upstashCommand<string[]>(["LRANGE", "exit_runs", 0, limit - 1]));
+  return cachedList<ExitRunRecord>("exit_runs", limit);
 }
 
 /**
@@ -159,17 +160,17 @@ export async function loadExitRuns(limit = 1000): Promise<ExitRunRecord[]> {
 export async function loadPerformanceRuns(): Promise<{ selects: SelectRunRecord[]; exits: ExitRunRecord[] }> {
   if (!upstashConfigured()) return { selects: [], exits: [] };
   const [ps, pe, s, e] = await Promise.all([
-    upstashCommand<string[]>(["LRANGE", "perf_selects", 0, -1]),
-    upstashCommand<string[]>(["LRANGE", "perf_exits", 0, -1]),
-    upstashCommand<string[]>(["LRANGE", "select_runs", 0, -1]),
-    upstashCommand<string[]>(["LRANGE", "exit_runs", 0, -1]),
+    cachedList<SelectRunRecord>("perf_selects"),
+    cachedList<ExitRunRecord>("perf_exits"),
+    cachedList<SelectRunRecord>("select_runs"),
+    cachedList<ExitRunRecord>("exit_runs"),
   ]);
   const join = <T extends { id: string; dryRun: boolean }>(a: T[], b: T[]) => {
     const m = new Map<string, T>();
     for (const r of [...b, ...a]) if (!r.dryRun) m.set(r.id, r);
     return [...m.values()];
   };
-  return { selects: join(parse<SelectRunRecord>(ps), parse<SelectRunRecord>(s)), exits: join(parse<ExitRunRecord>(pe), parse<ExitRunRecord>(e)) };
+  return { selects: join(ps, s), exits: join(pe, e) };
 }
 
 export async function loadPositions(): Promise<PositionRecord[]> {

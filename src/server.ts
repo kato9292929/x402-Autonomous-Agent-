@@ -10,6 +10,8 @@ import { findPendingItem, markApproved, listItems } from "./world-id/queue";
 import { claimNullifier } from "./world-id/nullifier-store";
 import { storeSession, getSession, deleteSession } from "./world-id/idkit-sessions";
 import { runModeC } from "./modes/modeC";
+import { cachedList, memo } from "./store/list-cache";
+import { upstashConfigured } from "./store/upstash-rest";
 import { loadRuns } from "./store/run-store";
 import { backfillContent } from "./content-check";
 import { ENDPOINTS_MODE_B, ENDPOINTS_MODE_C, ENDPOINTS_MODE_D, stoppedEndpoints } from "./config";
@@ -189,9 +191,17 @@ let eventsMarket: { at: number; priceNow: number | null; holdings: Record<string
 
 /** Morpho's runs and the position's value now (read on chain, kept a minute). */
 let morphoCache: { at: number; value: { runs: morpho.MorphoRun[]; assetsUsd: number | null } } | null = null;
+const morphoRuns = (): Promise<morpho.MorphoRun[]> => (upstashConfigured() ? cachedList<morpho.MorphoRun>(morpho.MORPHO_RUNS_KEY) : tradingState.listRange<morpho.MorphoRun>(morpho.MORPHO_RUNS_KEY));
+/** Stores other jobs write once a day or less: read at most every five minutes, however many visitors. */
+const FIVE_MIN = 300_000;
+const runsFor = (n: number) => memo(`runs:${n}`, FIVE_MIN, () => loadRuns(n));
+const spBuysFor = (n: number) => memo(`spbuy:${n}`, FIVE_MIN, () => loadSpBuyRuns(n));
+const reconciliations = () => memo("recon", FIVE_MIN, loadReconciliations);
+const probesFor = (n: number) => memo(`probes:${n}`, FIVE_MIN, () => loadProbeRuns(n));
+const sweeps = () => memo("sweeps", FIVE_MIN, () => loadSweepSummaries());
 async function morphoNow(): Promise<{ runs: morpho.MorphoRun[]; assetsUsd: number | null }> {
   if (morphoCache && Date.now() - morphoCache.at < 60_000) return morphoCache.value;
-  const runs = await tradingState.listRange<morpho.MorphoRun>(morpho.MORPHO_RUNS_KEY).catch(() => [] as morpho.MorphoRun[]);
+  const runs = await morphoRuns().catch(() => [] as morpho.MorphoRun[]);
   const assetsUsd = runs.length ? await morpho.morphoAssetsUsd(tradingSettings()) : null;
   morphoCache = { at: Date.now(), value: { runs, assetsUsd } };
   return morphoCache.value;
@@ -201,7 +211,7 @@ async function morphoNow(): Promise<{ runs: morpho.MorphoRun[]; assetsUsd: numbe
 let logCache: { at: number; value: LogEntry[] } | null = null;
 async function decisionLog(): Promise<LogEntry[]> {
   if (logCache && Date.now() - logCache.at < 20_000) return logCache.value;
-  const [{ selects, exits }, runs] = await Promise.all([loadPerformanceRuns(), tradingState.listRange<morpho.MorphoRun>(morpho.MORPHO_RUNS_KEY).catch(() => [] as morpho.MorphoRun[])]);
+  const [{ selects, exits }, runs] = await Promise.all([loadPerformanceRuns(), morphoRuns().catch(() => [] as morpho.MorphoRun[])]);
   logCache = { at: Date.now(), value: buildLog({ selects: await publicRuns(selects), exits, morpho: runs }) };
   return logCache.value;
 }
@@ -609,7 +619,7 @@ export function startHttpServer(): void {
       const q = new URL(req.url ?? "/", "http://localhost").searchParams.get("limit");
       const limit = Math.min(200, Math.max(1, parseInt(q ?? "60", 10) || 60));
       const idByUrl = new Map([...ENDPOINTS_MODE_B, ...ENDPOINTS_MODE_C, ...ENDPOINTS_MODE_D].map((e) => [e.url, e.id]));
-      loadRuns(limit)
+      runsFor(limit)
         .then((runs) => {
           res.setHeader("Access-Control-Allow-Origin", "*");
           // Runs from before content-check.ts are judged from the body they kept.
@@ -626,7 +636,7 @@ export function startHttpServer(): void {
     // Latest weekly sweep per surface (catalyst / EDINET), newest first —
     // the "毎週N社 per-call 決済" evidence shown at the top of the card.
     if (urlPath === "/api/sweeps" && req.method === "GET") {
-      loadSweepSummaries()
+      sweeps()
         .then((sweeps) => {
           res.setHeader("Access-Control-Allow-Origin", "*");
           // Sweeps recorded before the summary carried its route and unit get
@@ -652,7 +662,7 @@ export function startHttpServer(): void {
     if (urlPath === "/api/spbuy" && req.method === "GET") {
       const q = new URL(req.url ?? "/", "http://localhost").searchParams.get("limit");
       const limit = Math.min(60, Math.max(1, parseInt(q ?? "7", 10) || 7));
-      Promise.all([loadSpBuyRuns(limit), loadReconciliations()])
+      Promise.all([spBuysFor(limit), reconciliations()])
         .then(([runs, stored]) => {
           res.setHeader("Access-Control-Allow-Origin", "*");
           // Transfers found on chain after a run are laid over it (reconciled.ts).
@@ -953,7 +963,7 @@ export function startHttpServer(): void {
     if (urlPath === "/api/paid-apis" && req.method === "GET") {
       const q = new URL(req.url ?? "/", "http://localhost").searchParams.get("days");
       const days = Math.min(30, Math.max(1, parseInt(q ?? "7", 10) || 7));
-      Promise.all([loadRuns(days * 4 + 4), loadSpBuyRuns(days + 1), loadReconciliations(), loadProbeRuns(Math.ceil(days / 7) + 2), loadSweepSummaries(), loadEventRuns(500).catch(() => []), loadSelectRuns(500).catch(() => [])])
+      Promise.all([runsFor(days * 4 + 4), spBuysFor(days + 1), reconciliations(), probesFor(Math.ceil(days / 7) + 2), sweeps(), loadEventRuns(500), loadSelectRuns(500)]   /* a store that cannot be read is an error, not "0 paid" */)
         .then(([runs, spbuy, stored, probes, sweeps, eventRuns, selectRuns]) => {
           const list = [...RECONCILED, ...stored];
           const stopped = scheduledBuysStopped();
@@ -992,7 +1002,7 @@ export function startHttpServer(): void {
     if (urlPath === "/api/probes" && req.method === "GET") {
       const q = new URL(req.url ?? "/", "http://localhost").searchParams.get("limit");
       const limit = Math.min(60, Math.max(1, parseInt(q ?? "12", 10) || 12));
-      loadProbeRuns(limit)
+      probesFor(limit)
         .then((probes) => {
           res.setHeader("Access-Control-Allow-Origin", "*");
           // Records carry the seller id only. Ship the id→name map with them so
@@ -1042,7 +1052,7 @@ export function startHttpServer(): void {
 
     // Per-endpoint sample of what the agent actually received on its last call.
     if (urlPath === "/api/samples" && req.method === "GET") {
-      loadRuns(60)
+      runsFor(60)
         .then((runs) => {
           res.setHeader("Access-Control-Allow-Origin", "*");
           sendJson(res, 200, { samples: buildSamples(runs) });
