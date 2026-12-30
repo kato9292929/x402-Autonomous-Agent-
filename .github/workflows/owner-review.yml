@@ -1,0 +1,42 @@
+# Labels a pull request 「本人の確認が必要」 when it changes what the owner has to look at:
+# caps, reserve, exit rules, the buy queue, moving money, the payee list, the Bearer
+# check, CI (.github/owner-review.json, docs/owner-review.md). It does not block merging.
+name: owner-review
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: owner-review-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  owner-review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: check
+        run: node scripts/owner-review.js "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
+      - name: Label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDED: ${{ steps.check.outputs.needed }}
+          PR: ${{ github.event.pull_request.number }}
+          LABEL: 本人の確認が必要
+        run: |
+          if [ "$NEEDED" = true ]; then
+            gh api "repos/$GITHUB_REPOSITORY/labels" -f name="$LABEL" -f color=d93f0b -f description="上限・予備・売却ルール・送金・決済先・Bearer・CI の変更" >/dev/null 2>&1 || true
+            gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" -f "labels[]=$LABEL" >/dev/null
+          else
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$PR/labels/$(jq -rn --arg l "$LABEL" '$l|@uri')" >/dev/null 2>&1 || true
+          fi

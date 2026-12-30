@@ -1,0 +1,28 @@
+{
+  "_about": "What the owner looks at before it is merged (docs/owner-review.md). files: any change to them, a trailing / meaning the folder. lines: a changed line matching the pattern in any source file but the tests and the paper strategies, so moved code is still seen.",
+  "上限・予備・売却ルール": {
+    "files": ["src/trading/config.ts", "src/trading/select.ts", "src/trading/holdings.ts", "src/trading/market.ts", "src/trading/agent.ts", "src/trading/decide.ts", "src/payment-guard.ts", "src/probe/budget.ts", "src/circle/spending-controls.ts"],
+    "lines": "buyMaxUsd|heldMaxUsd|maxTokens|[rR]eserve(Usdc|Native)|dataDailyUsd|dataPerSelectUsd|(takeProfit|stopLoss|lockTrigger|lockFloor)Pct|maxHold(Ms|Days|H)\\b|exitRule|lockAfter|DAILY_CAP|maxUsdPerCall"
+  },
+  "購入の順番待ち": {
+    "files": ["src/trading/select.ts"],
+    "lines": "withBuyLock|buyQueue|holdings\\.ready"
+  },
+  "送金": {
+    "files": ["src/trading/swap.ts", "src/trading/uniswap.ts", "src/trading/kyber.ts", "src/trading/jupiter.ts", "src/trading/venue.ts", "src/trading/circle.ts", "src/trading/chains.ts", "src/trading/morpho.ts", "config/morpho.json", "src/circle/", "src/poc/circle-solana-signer.ts", "src/x402.ts", "src/pay-once.ts", "src/probe/client.ts", "src/probe/evm-client.ts", "src/probe/svm-client.ts", "src/lib/solana-pay.ts", "src/spbuy/buy.ts"],
+    "lines": "contractExecution|executeContract|signTypedData|signTransaction|sendTransaction|createTransaction|wrapFetchWithPayment"
+  },
+  "決済先の一覧": {
+    "files": ["config/trusted-sellers.json", "src/trading/trusted.ts", "src/config.ts", "src/spbuy/select.ts", "src/probe/targets.ts"],
+    "lines": "trustedSeller|\\bpayTo\\b"
+  },
+  "Bearerの確認": {
+    "files": [],
+    "lines": "tradingAuthorized|TRIGGER_TOKEN|[Bb]earer|timingSafeEqual"
+  },
+  "CIの設定": {
+    "files": [".github/", "scripts/owner-review.js", "railway.json"],
+    "lines": null,
+    "packageScripts": true
+  }
+}
