@@ -174,6 +174,152 @@ const pathOf = (u) => { try { return new URL(u.indexOf('://') >= 0 ? u : 'https:
 /** Local YYYY-MM-DD of a run timestamp, used to group one day's modes together. */
 const dayKey = (ts) => jstDay(ts);
 
+/* ── Cover Flow ─────────────────────────────────────────────────────────────
+   Every record list (.settle) is shown as covers: the one in front faces you,
+   the others stand turned to its sides, and what the front one says is written
+   out below. No scroll box. The list itself stays in the page, hidden, and is
+   what the loaders keep filling; a change to it redraws the covers in place.
+   A row's cover comes from its data-art ({k, big, n, tone, d}), else from its
+   name and price. */
+const INKS = ['#a9cb4c', '#a593ea', '#f2953c', '#dccfb1', '#8fcdb0', '#de8a5c', '#e6bf52', '#cfd3dc'];
+const inkOf = (t) => INKS[([...String(t)].reduce((a, c) => Math.imul(a ^ c.charCodeAt(0), 16777619), 116) >>> 9) % INKS.length];
+/** "12-29 02:36", for a cover; the text below it has the year and JST. */
+const coverTime = (iso) => (iso ? jstTime(iso).slice(5, 16) : '');
+const flowUis = new WeakMap();
+const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+function coverHtml(li) {
+  let a = null;
+  try { a = li.dataset.art ? JSON.parse(li.dataset.art) : null; } catch { /* fall back to the row */ }
+  if (!a) {
+    const name = li.querySelector('.settle__name')?.cloneNode(true);
+    name?.querySelectorAll('.settle__badge, .settle__idx, .settle__path').forEach((x) => x.remove());
+    a = { k: li.querySelector('.settle__badge')?.textContent || '', big: (name?.textContent || '').trim() || '—', n: li.querySelector('.settle__cost')?.textContent || '', d: li.querySelector('.settle__path')?.textContent || '', off: li.classList.contains('settle__row--bad') };
+  }
+  const size = a.big.length <= 5 ? '' : a.big.length <= 9 ? ' cover__big--m' : ' cover__big--s';
+  return `<div class="cover${a.off ? ' cover--off' : ''}" style="--ink:${inkOf(a.big)}"><div class="cover__face"><span class="cover__k">${esc(a.k || '')}</span><span class="cover__big${size}">${esc(a.big)}</span><span class="cover__n${a.tone ? ` cover__n--${a.tone > 0 ? 'up' : 'down'}` : ''}">${esc(a.n || '')}</span><span class="cover__d">${esc(a.d || '')}</span></div></div>`;
+}
+
+function flowUi(list) {
+  const el = document.createElement('div');
+  el.className = 'flow';
+  el.innerHTML = `<div class="flow__tabs"></div>
+    <div class="flow__stage" tabindex="0" role="group" aria-roledescription="Cover Flow" aria-label="${esc(L('記録。左右の矢印キーでめくる', 'Records. Turn them with the left and right arrow keys'))}"><div class="flow__covers" aria-hidden="true"></div></div>
+    <div class="flow__nav"><button type="button" class="flow__btn" aria-label="${esc(L('前へ', 'Previous'))}">‹</button><span class="flow__count"></span><button type="button" class="flow__btn" aria-label="${esc(L('次へ', 'Next'))}">›</button></div>
+    <div class="flow__text" aria-live="polite"></div><div class="flow__notes"></div>`;
+  list.after(el);
+  const q = (c) => el.querySelector(c);
+  const stage = q('.flow__stage'), box = q('.flow__covers'), text = q('.flow__text'), tabs = q('.flow__tabs');
+  const [prev, next] = el.querySelectorAll('.flow__btn');
+  const f = { rows: [], covers: [], groups: [], at: -1, pos: 0, raf: 0 };
+
+  const paint = () => {
+    const w = f.covers[0]?.offsetWidth || 240;
+    f.covers.forEach((c, i) => {
+      const d = i - f.pos, a = Math.abs(d), t = Math.min(a, 1), s = Math.sign(d);
+      const seen = a < 7;
+      c.style.visibility = seen ? 'visible' : 'hidden';
+      if (!seen) return;
+      c.style.transform = `translate3d(${(s * (t * w * 0.76 + Math.max(0, a - 1) * w * 0.31)).toFixed(1)}px, 0, ${(-t * w * 0.55).toFixed(1)}px) rotateY(${(-s * t * 58).toFixed(2)}deg)`;
+      c.style.zIndex = String(100 - Math.round(a * 10));
+      c.style.opacity = a > 5 ? String(Math.max(0, 7 - a) / 2) : '1';
+      c.style.setProperty('--shade', (t * 0.34).toFixed(2));
+    });
+  };
+  let last = 0;
+  const step = (now) => {
+    const dt = Math.min(64, last && now > last ? now - last : 16);
+    last = now;
+    const d = f.at - f.pos;
+    if (Math.abs(d) < 0.002) { f.pos = f.at; f.raf = 0; last = 0; paint(); return; }
+    f.pos += d * (1 - Math.exp(-dt / 95));
+    paint();
+    f.raf = requestAnimationFrame(step);
+  };
+  const go = (i, jump) => {
+    const to = Math.max(0, Math.min(f.rows.length - 1, i));
+    if (to !== f.at) {
+      f.at = to;
+      text.innerHTML = `<div class="flow__row${f.rows[to].classList.contains('settle__row--bad') ? ' settle__row--bad' : ''}">${f.rows[to].innerHTML}</div>`;
+      q('.flow__count').textContent = `${to + 1} / ${f.rows.length}`;
+      prev.disabled = to === 0;
+      next.disabled = to === f.rows.length - 1;
+      const g = f.groups.findLast((x) => x.at <= to);
+      [...tabs.children].forEach((b, k) => b.setAttribute('aria-pressed', String(f.groups[k] === g)));
+      if (to > f.rows.length - 10) list.dispatchEvent(new Event('flow:end'));
+    }
+    if (jump || calm.matches) { cancelAnimationFrame(f.raf); f.raf = 0; f.pos = to; paint(); } else if (!f.raf) f.raf = requestAnimationFrame(step);
+  };
+  f.fill = () => {
+    f.rows = []; f.groups = [];
+    const notes = [];
+    for (const li of list.children) {
+      if (li.classList.contains('settle__row')) f.rows.push(li);
+      else if (li.classList.contains('settle__group')) f.groups.push({ t: li.textContent, at: f.rows.length });
+      else if (!li.classList.contains('settle__more')) notes.push(`<div class="${li.className}">${li.innerHTML}</div>`);
+    }
+    f.groups = f.groups.filter((g, k) => g.at < (f.groups[k + 1]?.at ?? f.rows.length));
+    const some = f.rows.length > 0;
+    el.hidden = !some; list.hidden = some;
+    if (!some) { f.at = -1; return; }
+    box.innerHTML = f.rows.map(coverHtml).join('');
+    f.covers = [...box.children];
+    tabs.innerHTML = f.groups.length > 1 ? f.groups.map((g) => `<button type="button" class="flow__tab">${esc(g.t)}</button>`).join('') : '';
+    q('.flow__notes').innerHTML = notes.join('');
+    const was = f.at;
+    f.at = -1;
+    go(was < 0 ? Math.min(2, Math.floor((f.rows.length - 1) / 2)) : was, true);
+  };
+
+  prev.addEventListener('click', () => go(f.at - 1));
+  next.addEventListener('click', () => go(f.at + 1));
+  tabs.addEventListener('click', (e) => { const k = [...tabs.children].indexOf(e.target.closest('button')); if (k >= 0) go(f.groups[k].at); });
+  stage.addEventListener('keydown', (e) => {
+    const to = { ArrowLeft: f.at - 1, ArrowRight: f.at + 1, Home: 0, End: f.rows.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault(); go(to);
+  });
+  // Drag or swipe turns the covers; a tap brings the touched one to the front.
+  let drag = null;
+  stage.addEventListener('pointerdown', (e) => { if (e.button === 0) drag = { x: e.clientX, from: f.pos, id: e.pointerId, moved: false, cover: e.target.closest('.cover') }; });
+  stage.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.x;
+    if (!drag.moved && Math.abs(dx) < 6) return;
+    if (!drag.moved) { drag.moved = true; stage.setPointerCapture(e.pointerId); cancelAnimationFrame(f.raf); f.raf = 0; }
+    f.pos = Math.max(-0.4, Math.min(f.rows.length - 0.6, drag.from - dx / ((f.covers[0]?.offsetWidth || 240) * 0.45)));
+    paint();
+  });
+  const drop = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const d = drag;
+    drag = null;
+    if (d.moved) go(Math.round(f.pos));
+    else if (e.type === 'pointerup' && d.cover) go(f.covers.indexOf(d.cover));
+  };
+  stage.addEventListener('pointerup', drop);
+  stage.addEventListener('pointercancel', drop);
+  // A sideways wheel or trackpad stroke turns them too; an upright one scrolls the page as usual.
+  let wheel = 0;
+  stage.addEventListener('wheel', (e) => {
+    if (Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+    e.preventDefault();
+    wheel += e.deltaX;
+    const n = Math.trunc(wheel / 60);
+    if (n) { wheel -= n * 60; go(f.at + n); }
+  }, { passive: false });
+  new ResizeObserver(paint).observe(stage);
+  return f;
+}
+/** Shows a list as covers, now and whenever a loader fills it again. */
+function coverFlow(list) {
+  if (flowUis.has(list)) return;
+  const f = flowUi(list);
+  flowUis.set(list, f);
+  new MutationObserver(f.fill).observe(list, { childList: true });
+  f.fill();
+}
+
 async function loadRun() {
   const settle = document.getElementById('settle');
   try {
@@ -289,18 +435,18 @@ async function loadRun() {
     if (settle) settle.innerHTML = `<li class="settle__empty">Could not load run data (${esc(String(e))}).</li>`;
   }
 }
+document.querySelectorAll('ul.settle').forEach(coverFlow);
 loadRun();
 setInterval(loadRun, 60000);
 
 /* ── Panels: EDINET / External probe / Arcium MXE ──────────────────────────
-   Each card holds every record of its latest run in a list that scrolls inside
-   the card. Nothing is filled in: a missing field shows "—" and a failure shows
+   Each card holds every record of its latest run, as covers. Nothing is filled in: a missing field shows "—" and a failure shows
    its reason. */
 const txLink = (t, label) => t
   ? `<a class="settle__tx" href="${txUrl(t)}" target="_blank" rel="noopener">${esc(label || shortTx(t))}</a>`
   : '<span class="settle__tx settle__tx--none">no tx</span>';
-const row = ({ name, badge, badgeOk, cost, tx, line, bad }) => `
-  <li class="settle__row${bad ? ' settle__row--bad' : ''}">
+const row = ({ name, badge, badgeOk, cost, tx, line, bad, art }) => `
+  <li class="settle__row${bad ? ' settle__row--bad' : ''}"${art ? ` data-art="${esc(JSON.stringify(art))}"` : ''}>
     <div class="settle__head">
       <span class="settle__name">${name}${badge ? ` <span class="settle__badge${badgeOk ? ' settle__badge--ok' : ''}">${esc(badge)}</span>` : ''}</span>
       ${cost != null ? `<span class="settle__cost">${esc(cost)}</span>` : ''}
@@ -327,7 +473,7 @@ const note = (t) => `<li class="settle__note">${t}</li>`;
 const empty = (t) => `<li class="settle__empty">${esc(t)}</li>`;
 
 /* EDINET weekly: every company settled in the latest sweep, one per-call
-   payment each. Paged from the API as the list is scrolled to its end. */
+   payment each. Paged from the API as the covers near their end. */
 const edinet = { week: null, offset: 0, total: 0, loading: false };
 
 async function loadEdinetPage() {
@@ -360,7 +506,7 @@ async function loadEdinetPage() {
     }).join(''));
     edinet.offset = start + items.length;
     edinet.total = page.total || 0;
-    if (edinet.offset < edinet.total) list.insertAdjacentHTML('beforeend', `<li class="settle__empty settle__more">${edinet.offset}/${edinet.total}${L('件 — スクロールで続きを読み込む', ' — scroll to load more')}</li>`);
+    if (edinet.offset < edinet.total) list.insertAdjacentHTML('beforeend', `<li class="settle__empty settle__more">${edinet.offset}/${edinet.total}${L('件 — 進むと続きを読み込む', ' — more load as you go on')}</li>`);
     else list.insertAdjacentHTML('beforeend', note(L('EDINET の全提出者 約4,000社のうち、今週 AA が per-call で実決済した社。1コールで買うのは1社の最新の開示書類のメタデータ(提出者・書類ID・書類種別・提出日時・会計期間)。売上・利益などの財務値は osd が提供を止めており、応答には入らない。株価も含まない。出典：金融庁 EDINET。', 'Companies, of the ~4,000 EDINET filers, that AA paid for per call this week. One call buys one company\'s latest disclosure metadata (filer, document id, document type, submission time, accounting period). Financial figures such as sales and profit are not served by osd and are not in the answer; neither are share prices. Source: EDINET, Financial Services Agency of Japan.')));
   } catch (e) {
     list.insertAdjacentHTML('beforeend', empty(L(`読み込めなかった (${e})`, `Could not load (${e})`)));
@@ -397,9 +543,7 @@ async function loadEdinet() {
     list.innerHTML = head;
     Object.assign(edinet, { week: s.week, offset: 0, total: s.settlements || 0 });
     await loadEdinetPage();
-    list.addEventListener('scroll', () => {
-      if (list.scrollTop + list.clientHeight >= list.scrollHeight - 80) loadEdinetPage();
-    }, { passive: true });
+    list.addEventListener('flow:end', loadEdinetPage);
   } catch (e) { list.innerHTML = empty(`Could not load (${e})`); }
 }
 loadEdinet();
@@ -798,6 +942,7 @@ function positionRow(x) {
       x.lockedAt ? `${L('利益確保', 'locked')} ${jstTime(x.lockedAt)}${x.lockedPct != null ? ` (+${x.lockedPct}%)` : ''}` : null,
       x.token2022 && x.token2022.extensions && x.token2022.extensions.length ? `Token-2022: ${x.token2022.extensions.join(', ')}` : null, last.error ? `quote: ${last.error}` : null]),
     bad: !!last.error,
+    art: { k: `${L('保有中', 'Held')} · ${chainName(x.chain)}`, big: x.symbol || shortTx(x.token), n: last.pnlPct == null ? '—' : `${last.pnlPct >= 0 ? '+' : '−'}${Math.abs(last.pnlPct).toFixed(1)}%`, tone: last.pnlPct || 0, d: `${usdPlain(x.costUsd, 2)} · ${coverTime(x.openedAt)}` },
   });
 }
 
@@ -828,6 +973,9 @@ function selectRow(r) {
       `<div class="settle__note">${clipped(String(d.action === 'buy' || d.llm ? d.reason || '' : (r.notes || []).slice(-1)[0] || d.reason || ''), 260, r.id ? `/decisions/${jstDay(r.at)}#${encodeURIComponent(r.id)}` : null)}</div>` +
       (sw && sw.error ? reason(`buy: ${sw.error}`) : ''),
     bad: !!(sw && sw.error) || !!(r.errors && r.errors.length),
+    art: d.action === 'buy'
+      ? { k: `${swapTx ? L('買った', 'Bought') : L('買いの判断', 'Buy decision')} · ${chainName(r.chain)}`, big: d.symbol || '—', n: `$${d.sizeUsd}`, d: coverTime(r.at) }
+      : { k: `${L('選定', 'Selection')} · ${chainName(r.chain)}`, big: L('見送り', 'No buy'), n: L(`候補 ${r.candidates?.length ?? 0}`, `${r.candidates?.length ?? 0} candidates`), d: coverTime(r.at), off: true },
   });
 }
 
@@ -841,6 +989,7 @@ function exitRow(x) {
     line: facts([jstTime(x.at), `cost ${usdPlain(x.position?.costUsd, 2)}`, x.proceedsUsd != null ? `got ${usdPlain(x.proceedsUsd, 2)}` : null, x.pnlPct != null ? `${x.pnlPct >= 0 ? '+' : ''}${x.pnlPct}% at the quote` : null, x.gasUsd ? `gas ${usdPlain(x.gasUsd, 4)}` : null]) +
       ((x.errors || []).length ? reason(x.errors.join('; ')) : ''),
     bad: x.realizedUsd == null,
+    art: { k: `${L('売った', 'Sold')} · ${chainName(x.chain)}`, big: x.symbol || shortTx(x.token), n: x.realizedUsd == null ? 'failed' : usdSigned(x.realizedUsd, 2), tone: x.realizedUsd || 0, d: `${EXIT_LABEL[x.reason] || x.reason} · ${coverTime(x.at)}` },
   });
 }
 
@@ -996,17 +1145,13 @@ async function loadTrading() {
     const last = tk.selects && tk.selects[0];
     document.getElementById('trading-when').innerHTML = `${esc(last ? jstTime(last.at) : runs[0] ? jstTime(runs[0].at) : 'not started')} · ${DATA_ATTR}`;
     const parts = [];
-    for (const [id, label] of [['base', 'Base'], ['solana', 'Solana']]) {
-      const held = pos.filter((x) => chainOf(x) === id);
-      const sold = allExits.filter((x) => chainOf(x) === id);
-      const sel = (tk.selects || []).filter((x) => chainOf(x) === id);
-      if (!held.length && !sold.length && !sel.length && !(id === 'base' && runs.length)) continue;
-      parts.push(`<li class="settle__chain">${esc(label)}</li>`);
-      if (held.length) parts.push(group('Held'), ...held.filter((x) => !x.dryRun).map(positionRow), ...held.filter((x) => x.dryRun).map(positionRow));
-      if (sold.length) parts.push(group('Sold'), ...sold.slice(0, 15).map(exitRow));
-      if (sel.length) parts.push(`<li class="settle__group">Selection (every 3 hours) · ${DATA_ATTR}</li>`, ...sel.slice(0, 16).map(selectRow));
-      if (id === 'base' && runs.length) parts.push(group('V1: large swaps in the WETH pool'), ...runs.slice(0, 10).map(v1Row));
-    }
+    const newest = (xs, at) => xs.slice().sort((a, b) => Date.parse(at(b)) - Date.parse(at(a)));
+    const held = newest(pos, (x) => x.openedAt);
+    const sels = newest(tk.selects || [], (x) => x.at);
+    if (held.length) parts.push(group('Held'), ...held.filter((x) => !x.dryRun).map(positionRow), ...held.filter((x) => x.dryRun).map(positionRow));
+    if (allExits.length) parts.push(group('Sold'), ...newest(allExits, (x) => x.at).slice(0, 30).map(exitRow));
+    if (sels.length) parts.push(group('Selections'), ...sels.slice(0, 32).map(selectRow));
+    if (runs.length) parts.push(group('V1: WETH swaps'), ...runs.slice(0, 10).map(v1Row));
     if (!parts.length) {
       list.innerHTML = empty('No runs yet. It starts in dry-run mode (buys the data, asks Claude, quotes and signs, sends nothing).');
       return;
@@ -1037,7 +1182,7 @@ function claimsHtml(x) {
       const pay = e.paid === 'computed' ? L('AA の計算', 'computed') : e.tx ? `<a class="settle__tx" href="${txUrl(e.tx)}" target="_blank" rel="noopener">${esc(L('決済', 'paid'))} ↗</a>` : e.paid === 'free' ? L('無料', 'free') : '';
       return `<li class="perf__cite"><span class="tag">${esc(e.seller || '?')}</span> <code>${esc(ci.id)}</code> = ${esc(ci.value)} ${pay}</li>`;
     }).join('');
-    return `<div class="perf__claim">${esc(c.claim)}<ul class="perf__cites">${cites}</ul></div>`;
+    return `<div class="perf__claim">${esc(c.claim)}${cites ? `<details class="perf__more"><summary>${esc(L(`引用したデータ ${c.citations.length} 件`, `${c.citations.length} cited ${c.citations.length === 1 ? 'value' : 'values'}`))}</summary><ul class="perf__cites">${cites}</ul></details>` : ''}</div>`;
   }).join('');
 }
 
@@ -1080,21 +1225,13 @@ async function loadPerf() {
       ? `<table class="perf__table"><thead><tr><th>${L('候補の出どころ', 'Source')}</th><th class="num">${L('件数', 'Trades')}</th><th class="num">${L('勝ち / 負け', 'Won / lost')}</th><th class="num">${L('実現', 'Realized')}</th><th class="num">${L('含み', 'Unrealized')}</th></tr></thead><tbody>${srcRows}</tbody></table>`
       : '';
     const link = (u, label) => (u ? `<a class="settle__tx" href="${esc(u)}" target="_blank" rel="noopener">${esc(label)} ↗</a>` : '');
-    const trades = p.trades.map((x) => `
-      <tr>
-        <td class="mono">${esc(when(x.boughtAt))}</td>
-        <td>${chainName(x.chain)}</td>
-        <td><b>${esc(x.symbol || x.token.slice(0, 8))}</b><div class="perf__sub">${esc((SOURCE_LABEL[x.source] || KIND_LABEL[x.kind])())}${x.autonomous ? '' : ` · <span class="tag">${esc(L('手動指定', 'manual'))}</span>`}${x.usedNansen ? ` · <span class="tag">Nansen</span>` : ''}${x.usedEdinet ? ` · <span class="tag">SEC</span>` : ''}</div></td>
-        <td class="num">$${x.buyUsd.toFixed(2)}</td>
-        <td class="num">${x.sellUsd == null ? `<span class="perf__sub">${esc(L('保有中', 'open'))}</span>` : '$' + x.sellUsd.toFixed(2)}</td>
-        <td class="num${tone(x.pnlUsd)}">${sgn(x.pnlUsd)}${x.pnlPct == null ? '' : `<div class="perf__sub">${x.pnlPct > 0 ? '+' : ''}${x.pnlPct}%</div>`}</td>
-        <td>${x.exitReason ? esc((REASON_LABEL[x.exitReason] || (() => x.exitReason))()) : '—'}</td>
-        <td class="perf__tx">${link(x.buyTxUrl, L('買い', 'buy'))} ${link(x.sellTxUrl, L('売り', 'sell'))}</td>
-        <td class="perf__why">${claimsHtml(x)}</td>
-      </tr>`).join('');
-    const list = p.trades.length
-      ? `<div class="perf__scroll"><table class="perf__table perf__trades"><thead><tr><th>${L('日時', 'When')}</th><th>${L('チェーン', 'Chain')}</th><th>${L('銘柄', 'Token')}</th><th class="num">${L('買い', 'Buy')}</th><th class="num">${L('売り', 'Sell')}</th><th class="num">${L('損益', 'P&L')}</th><th>${L('売った理由', 'Exit')}</th><th>tx</th><th>${L('Claude の判断理由', "Claude's reason")}</th></tr></thead><tbody>${trades}</tbody></table></div>`
-      : '';
+    const list = p.trades.length ? `<ul class="settle">${p.trades.map((x) => row({
+      name: `<b>${esc(x.symbol || x.token.slice(0, 8))}</b> · ${chainName(x.chain)} · ${esc((SOURCE_LABEL[x.source] || KIND_LABEL[x.kind])())}${x.autonomous ? '' : ` · <span class="tag">${esc(L('手動指定', 'manual'))}</span>`}${x.usedNansen ? ' · <span class="tag">Nansen</span>' : ''}${x.usedEdinet ? ' · <span class="tag">SEC</span>' : ''}`,
+      cost: `${sgn(x.pnlUsd)}${x.pnlPct == null ? '' : ` (${x.pnlPct > 0 ? '+' : ''}${x.pnlPct}%)`}`,
+      tx: `${link(x.buyTxUrl, L('買い', 'buy'))} ${link(x.sellTxUrl, L('売り', 'sell'))}`,
+      line: facts([when(x.boughtAt), `${L('買い', 'buy')} $${x.buyUsd.toFixed(2)}`, x.sellUsd == null ? L('保有中', 'open') : `${L('売り', 'sell')} $${x.sellUsd.toFixed(2)}`, x.exitReason ? (REASON_LABEL[x.exitReason] || (() => x.exitReason))() : null]) + `<div class="perf__why">${claimsHtml(x)}</div>`,
+      art: { k: `${x.sellUsd == null ? L('保有中', 'Open') : L('決済済み', 'Closed')} · ${chainName(x.chain)}`, big: x.symbol || x.token.slice(0, 8), n: sgn(x.pnlUsd), tone: x.pnlUsd || 0, d: `$${x.buyUsd.toFixed(2)} · ${coverTime(x.boughtAt)}` },
+    })).join('')}</ul>` : '';
     const pc = (p.perCycle || []).slice(-14);
     const perCycle = pc.length
       ? `<h4 class="perf__sub-title">${esc(L('1 回の判断あたりの Claude 代とデータ代', 'Claude and data per decision'))}</h4><div class="perf__scroll"><table class="perf__table"><thead><tr><th>${L('日付 (JST)', 'Day (JST)')}</th><th>${L('チェーン', 'Chain')}</th><th class="num">${L('選定', 'Cycles')}</th><th class="num">${L('判断', 'Decisions')}</th><th class="num">${L('渡した候補', 'Candidates given')}</th><th class="num">${L('入力トークン / 判断', 'Input tokens / decision')}</th><th class="num">${L('出し直し率', 'Retry rate')}</th><th class="num">${L('Claude / 判断', 'Claude / decision')}</th><th class="num">${L('データ / 判断', 'Data / decision')}</th></tr></thead><tbody>${pc.map((g) => `<tr><td class="mono">${esc(g.day)}</td><td>${chainName(g.chain)}</td><td class="num">${g.cycles}</td><td class="num">${g.decisions}</td><td class="num">${g.candidatesGiven == null ? '—' : g.candidatesGiven}</td><td class="num">${g.inputTokensPerDecision == null ? '—' : g.inputTokensPerDecision.toLocaleString('en-US')}</td><td class="num">${g.retryRate == null ? '—' : Math.round(g.retryRate * 100) + '%'}</td><td class="num">${g.claudePerDecisionUsd == null ? '—' : '$' + g.claudePerDecisionUsd.toFixed(3)}</td><td class="num">${g.dataPerDecisionUsd == null ? '—' : '$' + g.dataPerDecisionUsd.toFixed(3)}</td></tr>`).join('')}</tbody></table></div>`
@@ -1110,7 +1247,11 @@ async function loadPerf() {
     const KIND = { uncited_number: L('引用のない数字', 'uncited number'), unknown_id: L('存在しない ID', 'unknown id'), value_mismatch: L('値の食い違い', 'value mismatch'), no_citation: L('引用なし', 'no citation'), no_non_price_citation: L('価格以外の引用なし', 'no non-price citation') };
     const cfLine = `${esc(L(`引用の照合：照合した判断 ${cf.decisions} 回のうち、1 回目で外れた ${cf.firstAttempt} 回、出し直しでも外れて見送った ${cf.secondAttempt} 回`, `Citation check: of ${cf.decisions} decisions checked, ${cf.firstAttempt} failed the first time and ${cf.secondAttempt} again after the retry (not bought)`))}${Object.keys(cf.byKind).length ? ` (${Object.entries(cf.byKind).map(([k, n]) => `${esc(KIND[k] || k)} ${n}`).join(' · ')})` : ''}`;
     const declined = (p.declined || []).length
-      ? `<h4 class="perf__sub-title">${esc(L('買わなかった判断', 'Decisions that bought nothing'))}</h4><div class="perf__scroll"><table class="perf__table perf__trades"><thead><tr><th>${L('日時', 'When')}</th><th>${L('チェーン', 'Chain')}</th><th>${L('判断', 'Decision')}</th><th>${L('Claude の判断理由と根拠', "Claude's reasons and the data cited")}</th></tr></thead><tbody>${p.declined.map((x) => `<tr><td class="mono">${esc(when(x.at))}</td><td>${chainName(x.chain)}</td><td>${esc(x.action)}${x.citationCheck && x.citationCheck.retried ? `<div class="perf__sub">${esc(L('出し直しあり', 'retried'))}</div>` : ''}</td><td class="perf__why">${claimsHtml(x)}</td></tr>`).join('')}</tbody></table></div>`
+      ? `<h4 class="perf__sub-title">${esc(L('買わなかった判断', 'Decisions that bought nothing'))}</h4><ul class="settle">${p.declined.map((x) => row({
+        name: `${chainName(x.chain)} · ${esc(x.action)}${x.citationCheck && x.citationCheck.retried ? ` · ${esc(L('出し直しあり', 'retried'))}` : ''}`,
+        line: facts([when(x.at)]) + `<div class="perf__why">${claimsHtml(x)}</div>`,
+        art: { k: `${L('判断', 'Decision')} · ${chainName(x.chain)}`, big: L('見送り', 'No buy'), n: L(`根拠 ${(x.evidence || []).length}`, `${(x.evidence || []).length} data points`), d: coverTime(x.at), off: true },
+      })).join('')}</ul>`
       : '';
     body.innerHTML = `
       <div class="stats perf__stats">${stats}</div>
@@ -1129,6 +1270,7 @@ async function loadPerf() {
       <p class="settle__note">${esc(L(
         `売買の損益 = 実現損益 + 含み損益（保有中の銘柄を売るときの見積りで評価、5 分ごとに更新）。起点より前の本番の売買（${p.earlier.trades} 件、実現 ${sgn(p.earlier.realizedUsd, 4)}）と dry-run は含めません。`,
         `Trading P&L = realized + unrealized (each open position valued at its sell quote, refreshed every 5 minutes). Live trades before the start (${p.earlier.trades}, realized ${sgn(p.earlier.realizedUsd, 4)}) and dry runs are not included.`))} ${esc(L('JSON:', 'JSON:'))} <a class="settle__tx" href="/api/trading/performance" target="_blank" rel="noopener">/api/trading/performance</a> · ${esc(L('判断の記録（判断ごとに公開）:', 'Every decision as it happens:'))} <a class="settle__tx" href="/decisions" target="_blank" rel="noopener">/decisions</a> (<a class="settle__tx" href="/decisions/feed.json" target="_blank" rel="noopener">JSON Feed</a> · <a class="settle__tx" href="/decisions/feed.xml" target="_blank" rel="noopener">RSS</a>)</p>`;
+    body.querySelectorAll('ul.settle').forEach(coverFlow);
   } catch (e) {
     body.innerHTML = `<p class="empty">${esc(L(`読み込めなかった (${e})`, `Could not load (${e})`))}</p>`;
   }
