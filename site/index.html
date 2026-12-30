@@ -52,22 +52,19 @@
 
     <!-- ── Hero: the name, one sentence, and four figures. Nothing else. ── -->
     <section class="hero">
-      <div class="hero__grid" aria-hidden="true"></div>
-      <div class="hero__glow" aria-hidden="true"></div>
-
-      <div class="smoke smoke--back" aria-hidden="true"></div>
-      <span class="spark spark--1" aria-hidden="true"></span>
-      <span class="spark spark--2" aria-hidden="true"></span>
-      <span class="spark spark--3" aria-hidden="true"></span>
+      <!-- Own collage; what it is made of: docs/trading.md, "The hero picture". -->
+      <div class="hero__art" aria-hidden="true">
+        <img src="/hero/money.webp" srcset="/hero/money-1000.webp 1000w, /hero/money.webp 1800w" sizes="(max-width: 959px) 128vw, min(64vw, 96svh)"
+             width="1800" height="1440" fetchpriority="high" decoding="async" alt="" />
+        <span class="hero__tv snow"></span><span class="hero__cursor"></span>
+        <i class="bit" style="left:13.4%;top:6.6%"></i><i class="bit" style="left:4.9%;top:14.3%"></i><i class="bit" style="left:8.1%;top:23%"></i><i class="bit" style="left:18%;top:35.5%"></i><i class="bit" style="left:26.4%;top:15.8%"></i>
+      </div>
+      <div class="smoke" aria-hidden="true"></div>
+      <div class="hero__static snow" aria-hidden="true"></div>
+      <div class="hero__roll" aria-hidden="true"><div class="snow"></div></div>
 
       <div class="wrap hero__inner">
         <p class="hero__id mono">ERC-8004 · agentId 55560 (Base) · 845265 (Arc)</p>
-        <!-- Own render (Blender): a 1980s PC and Michelangelo's David. The scan's source: docs/trading.md, "The hero picture". -->
-        <div class="hero__art" aria-hidden="true">
-          <img src="/hero/david-crt.webp" srcset="/hero/david-crt-780.webp 780w, /hero/david-crt.webp 1317w"
-               sizes="(max-width: 959px) 330px, 620px" width="1317" height="1288" fetchpriority="high" decoding="async" alt="" />
-          <span class="hero__tv snow"></span>
-        </div>
         <h1 class="hero__title glow rise">
           <span class="holo flicker">x402</span>
           <span class="holo">Autonomous</span>
@@ -90,11 +87,6 @@
           </button>
         </div>
       </div>
-
-      <!-- Over the picture, under the text: smoke, then a TV with no signal. -->
-      <div class="smoke smoke--front" aria-hidden="true"></div>
-      <div class="hero__static snow" aria-hidden="true"></div>
-      <div class="hero__roll" aria-hidden="true"><div class="snow"></div></div>
 
       <div class="wrap">
         <dl class="kpis rise rise--4" id="kpis">
@@ -249,7 +241,7 @@
 
   <footer class="foot">
     <div class="wrap foot__inner">
-      <span class="foot__brand">x402 Autonomous Agent · <a href="https://x402jp.com" target="_blank" rel="noopener">x402 Inc.</a> · David scan: Cosmo Wenman, Scan the World</span>
+      <span class="foot__brand">x402 Autonomous Agent · <a href="https://x402jp.com" target="_blank" rel="noopener">x402 Inc.</a></span>
       <nav class="foot__links">
         <a href="/updates">Updates</a>
         <a href="https://agentpay.x402jp.com" target="_blank" rel="noopener">AgentPay402</a>

@@ -82,11 +82,9 @@ code, .mono { font-family: var(--mono); }
 }
 @keyframes blink { 50% { opacity: 0; } }
 @keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
-@keyframes grid-move { to { background-position: 0 64px, 0 0; } }
 @keyframes snow { 0% { transform: none; } 17% { transform: translate(88px, 212px); } 34% { transform: translate(-190px, 60px); } 50% { transform: translate(34px, -410px); } 67% { transform: translate(-142px, 330px); } 84% { transform: translate(226px, -500px); } }
 @keyframes roll { from { transform: translateY(-100px); } to { transform: translateY(105vh); } }
 @keyframes drift { to { transform: translateX(-1500px); } }
-@keyframes twinkle { 50% { opacity: 0.35; transform: scale(0.7); } }
 @keyframes scan { from { transform: translateY(-100%); } to { transform: translateY(100vh); } }
 
 .rise { opacity: 0; animation: rise 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) forwards; }
@@ -146,26 +144,6 @@ code, .mono { font-family: var(--mono); }
   padding: 92px 0 40px;
   isolation: isolate;
 }
-.hero__grid {
-  position: absolute; left: -20%; right: -20%; bottom: -10%; height: 62%; z-index: -2;
-  background-image:
-    linear-gradient(rgba(196, 92, 255, 0.42) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(150, 92, 255, 0.34) 1px, transparent 1px);
-  background-size: 64px 64px, 64px 64px;
-  transform: perspective(520px) rotateX(62deg);
-  transform-origin: center top;
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 35%, #000 70%, transparent 100%);
-          mask-image: linear-gradient(to bottom, transparent 0%, #000 35%, #000 70%, transparent 100%);
-  animation: grid-move 3.2s linear infinite;
-}
-.hero__glow {
-  position: absolute; inset: 0; z-index: -3;
-  background:
-    radial-gradient(70% 16% at 62% 66%, rgba(255, 74, 28, 0.34), transparent 72%),
-    radial-gradient(46% 42% at 76% 36%, rgba(138, 53, 255, 0.34), transparent 70%),
-    radial-gradient(55% 40% at 8% 24%, rgba(255, 47, 154, 0.1), transparent 70%),
-    linear-gradient(to bottom, var(--bg) 0%, var(--bg-2) 60%, var(--bg) 100%);
-}
 .hero::after {   /* a slow scan bar sweeping down the hero */
   content: ''; position: absolute; left: 0; right: 0; top: 0; height: 120px; z-index: -1;
   background: linear-gradient(to bottom, transparent, rgba(143, 245, 255, 0.05), transparent);
@@ -181,39 +159,34 @@ code, .mono { font-family: var(--mono); }
   display: flex; flex-direction: column;
   font-size: clamp(52px, 7.1vw, 104px); line-height: 0.96; font-weight: 500; letter-spacing: -0.035em;
 }
-/* The picture: behind the title on a phone, beside it from 960px. */
-.hero__art {
-  display: block; width: min(100%, 330px); height: auto; margin: -0.5rem auto -0.75rem; pointer-events: none;
-  position: relative; z-index: -1;
-}
+/* The picture bleeds off the page: a block above the title on a phone, the right side of the hero from 960px. */
+.hero__art { position: relative; z-index: -2; width: 128vw; margin: -34px 0 -2.25rem -26vw; pointer-events: none; }
 .hero__art img { display: block; width: 100%; height: auto; }
 @media (min-width: 960px) {
-  .hero__inner { position: relative; }
-  .hero__art { position: absolute; right: -8px; top: 50%; width: min(48vw, 620px); margin: 0; translate: 0 -52%; }
+  .hero__art {
+    position: absolute; right: 0; top: 60px; width: min(64vw, 96svh); margin: 0;   /* clear of the menu, and down to the figures */
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 26%); mask-image: linear-gradient(to right, transparent, #000 26%);
+  }
 }
+.hero__cursor { position: absolute; left: 47%; top: 56.7%; width: 1.3%; height: 0.5%; background: #f1f1ea; rotate: 5deg; animation: blink 1.1s step-end infinite; }
+.bit { position: absolute; width: 1%; height: 1.8%; background: #b4d451; rotate: -5deg; animation: blink 2.6s step-end infinite; }
+.bit:nth-of-type(2n) { animation-duration: 3.7s; animation-delay: 0.6s; }
+.bit:nth-of-type(3n) { animation-duration: 1.9s; animation-delay: 1.1s; }
 /* TV snow: one tile on an oversized layer that jumps about, so only the compositor works. */
 .snow { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .snow::before { content: ''; position: absolute; inset: -600px -256px; background: url("/hero/snow.png") 0 0 / 256px 600px; image-rendering: pixelated; animation: snow 0.6s step-end infinite; }
 .hero__tv::before { background-size: 128px 300px; }
-.hero__tv { opacity: 0.36; clip-path: polygon(18.8% 46%, 50.4% 45.6%, 51.6% 70.6%, 19.6% 72.6%); }
+.hero__tv { opacity: 0.2; clip-path: polygon(43.2% 38%, 66% 40.6%, 65% 64.6%, 43% 60.6%); }
 .hero__static { z-index: -1; opacity: 0.065; }
 .hero__roll {
   position: absolute; left: 0; right: 0; top: 0; height: 90px; z-index: -1; opacity: 0.2; pointer-events: none;
   -webkit-mask-image: linear-gradient(to bottom, transparent, #000 45% 55%, transparent); mask-image: linear-gradient(to bottom, transparent, #000 45% 55%, transparent);
   animation: roll 9s linear infinite;
 }
-.smoke { position: absolute; left: 0; right: 0; z-index: -1; overflow: hidden; pointer-events: none; }
-.smoke::before, .smoke::after { content: ''; position: absolute; top: 0; bottom: 0; left: 0; right: -1500px; background: url("/hero/smoke.webp") 0 0 / 1500px 100% repeat-x; animation: drift 80s linear infinite; }
-.smoke::after { background-position: 700px 0; opacity: 0.7; animation-duration: 52s; animation-direction: reverse; }
-.smoke--back { top: 2%; height: 74%; opacity: 0.55; }
-.smoke--front { top: 42%; height: 52%; opacity: 0.62; }
-.spark {
-  position: absolute; z-index: -1; width: 34px; height: 34px; background: radial-gradient(circle, #f4dcff 0 6%, #b06bff 28%, transparent 70%);
-  clip-path: polygon(50% 0, 54% 46%, 100% 50%, 54% 54%, 50% 100%, 46% 54%, 0 50%, 46% 46%); animation: twinkle 4.5s ease-in-out infinite;
-}
-.spark--1 { right: 44%; top: 15%; }
-.spark--2 { right: 8%; top: 12%; width: 22px; height: 22px; animation-delay: 1.4s; }
-.spark--3 { right: 5%; top: 58%; width: 26px; height: 26px; animation-delay: 2.7s; }
+.smoke { position: absolute; left: 0; right: 0; bottom: 0; height: 56%; z-index: -1; opacity: 0.4; overflow: hidden; pointer-events: none; }
+.smoke::before { content: ''; position: absolute; top: 0; bottom: 0; left: 0; right: -1500px; background: url("/hero/haze.webp") 0 0 / 1500px 100% repeat-x; animation: drift 80s linear infinite; }
+.hero__title.glow { filter: drop-shadow(0 2px 12px rgba(0, 0, 0, 0.85)); }   /* print, not neon */
+.hero .kpis { background: #0f1014; }
 .hero__title .holo:last-child { padding-bottom: 0.14em; }   /* the g's tail */
 .hero__lead { margin-top: 1.1rem; max-width: 30rem; font-size: clamp(15px, 1.4vw, 18px); color: #c6c8d2; }
 .hero__via {
