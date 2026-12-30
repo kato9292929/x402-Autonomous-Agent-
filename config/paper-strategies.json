@@ -1,0 +1,26 @@
+{
+  "_about": "Paper strategies (src/trading/paper, docs/paper-strategies.md): six ways to pick and two ways to sell, run side by side without money. Nothing here touches the live trades. The results are not public.",
+  "virtualUsd": 200,
+  "buyUsd": 25,
+  "maxPositions": 8,
+  "gasUsdPerSwap": { "_about": "Added to each buy and sell: about what the live swaps paid.", "base": 0.003, "solana": 0.0007 },
+  "entries": {
+    "flow": { "minNetflow24hUsd": 25000 },
+    "trend": { "maxH24Pct": 30 },
+    "rebound": { "maxH24Pct": -8 },
+    "major": { "minH24Pct": 2 },
+    "maxRoundTripsTried": 5
+  },
+  "exits": {
+    "current": { "takeProfitPct": 20, "stopLossPct": 5, "lockTriggerPct": 10, "lockFloorPct": 5, "maxHoldH": 48 },
+    "short": { "takeProfitPct": 5, "stopLossPct": 5, "lockTriggerPct": null, "lockFloorPct": null, "maxHoldH": 12 },
+    "stock": { "takeProfitPct": 5, "stopLossPct": 3, "maxHoldTradingDays": 5 }
+  },
+  "review": {
+    "_about": "Every 5 minutes after the live review; every slowEveryMin for slowForMin after a quote API answered with its rate limit, or while a chain holds more than slowTokensPerChain different tokens.",
+    "slowEveryMin": 15,
+    "slowForMin": 120,
+    "slowTokensPerChain": 40
+  },
+  "minSells": 20
+}

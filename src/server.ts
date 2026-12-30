@@ -31,6 +31,7 @@ import * as tradingState from "./trading/state";
 import { buildLedger, buildTokenLedger } from "./store/event-ledger";
 import * as trading from "./trading/agent";
 import * as tradingSelect from "./trading/select";
+import { paperReport } from "./trading/paper/report";
 import * as tradingChains from "./trading/chains";
 import type { SwapEvent } from "./trading/swaps";
 import { settings as tradingSettings } from "./trading/config";
@@ -748,6 +749,19 @@ export function startHttpServer(): void {
           console.error("[SERVER] /decisions error:", err);
           if (!res.headersSent) sendJson(res, 500, { error: "could not build the decision log" });
         });
+      return;
+    }
+
+    // The paper strategies' results (Bearer). Never public: Nansen's netflow may not be redistributed.
+    if (urlPath === "/api/trading/paper" && req.method === "GET") {
+      if (!tradingAuthorized(req)) {
+        sendJson(res, 401, { ok: false, error: "unauthorized" });
+        return;
+      }
+      res.setHeader("Cache-Control", "no-store");
+      paperReport(Math.min(200, Math.max(0, Number(new URL(req.url ?? "/", "http://x").searchParams.get("runs") ?? 10) || 0)))
+        .then((r) => sendJson(res, 200, r))
+        .catch((err: unknown) => sendJson(res, 500, { ok: false, error: String(err).slice(0, 200) }));
       return;
     }
 

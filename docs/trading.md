@@ -381,3 +381,7 @@ CoinGecko's prices and liquidity, which the ranking needs, are still bought for 
 **EDINET402.** It takes Solana USDC only, so at Solana's $5 reserve the tokenized stocks on Base would have been decided without their filings. It now has its own floor: it is bought as long as the Solana wallet stays at $1 or above (`TRADING_EDINET_RESERVE_USDC`). A company's filings are $0.005 and a day's off-hours signals $0.01, each bought once a day, so this is cents a day. Every other purchase on Solana, data and tokens, still stops at $5.
 
 **Nansen above the market cap.** The check of 2026-12-27 now depends on the figure. who-bought-sold's gross volumes (`bought_volume_usd`, `sold_volume_usd`, `trade_volume_usd`) are a day's trading added up and can pass the market cap without being wrong: a tokenized stock on Base turned over five times its on-chain market cap in a day. They are held back above **10 times** it. Net figures (`net_volume_usd` and everything in flow-intelligence) are still held back above the market cap itself. The record's `nansenDropped` has `times: 10` when it was a gross volume. Earlier records are not rewritten.
+
+## Paper strategies beside the live trades (2026-12-30)
+
+Six ways to pick and two ways to sell run side by side without money, from `src/trading/paper/`. They change nothing here: see [paper-strategies.md](paper-strategies.md).
