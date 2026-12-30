@@ -1,5 +1,5 @@
 /** The paper strategies' results, for GET /api/trading/paper (Bearer only; see docs/paper-strategies.md on why). */
-import { COMBOS, paperConfig, paperDataDailyUsd, paperOn, STOCK_ALL, type Combo } from "./config";
+import { COMBOS, paperConfig, paperDataDailyUsd, paperOn, STOCK_ALL, TOKEN_ENTRIES, type Combo } from "./config";
 import { allExits, allRuns, openPositions, type PaperExit, type PaperPosition } from "./book";
 
 const r6 = (n: number) => Math.round(n * 1e6) / 1e6;
@@ -54,6 +54,17 @@ function tally(exits: PaperExit[], open: PaperPosition[], sellGas: { base: numbe
   };
 }
 
+/** The same buys sold by both: what holding on past 48 hours added. Only pairs both have sold. */
+export function runnerVsCurrent(exits: PaperExit[]) {
+  return TOKEN_ENTRIES.map((entry) => {
+    const key = (x: PaperExit) => `${x.runId}|${x.chain}|${x.token}`;
+    const current = new Map(exits.filter((x) => x.combo === `${entry}-current`).map((x) => [key(x), x]));
+    const pairs = exits.filter((x) => x.combo === `${entry}-runner` && current.has(key(x))).map((x) => [x.pnlUsd, current.get(key(x))!.pnlUsd]);
+    const sum = (i: number) => r6(pairs.reduce((a, p) => a + p[i], 0));
+    return { entry, pairs: pairs.length, runnerUsd: sum(0), currentUsd: sum(1), diffUsd: r6(sum(0) - sum(1)) };
+  });
+}
+
 export function results(exits: PaperExit[], open: Map<string, PaperPosition[]>, cfg = paperConfig()): { combos: ComboResult[]; stockAll: ReturnType<typeof tally> } {
   const of = (id: string) => tally(exits.filter((x) => x.combo === id), open.get(id) ?? [], cfg.gasUsdPerSwap);
   const all = new Map([...COMBOS, STOCK_ALL].map((c) => [c.id, of(c.id)]));
@@ -84,6 +95,7 @@ export async function paperReport(runsShown = 10) {
     since: runs.at(-1)?.at ?? null,
     settings: { virtualUsd: cfg.virtualUsd, buyUsd: cfg.buyUsd, maxPositions: cfg.maxPositions, exits: cfg.exits, gasUsdPerSwap: cfg.gasUsdPerSwap, minSells: cfg.minSells },
     combos,
+    runnerVsCurrent: runnerVsCurrent(exits),
     /** Every eligible stock, bought whenever "stock" bought one. */
     stockAll,
     /** Bought for the paper strategies only; not in any P&L above. */

@@ -19,6 +19,9 @@ const KEEP = 20_000;
 export const paperKey = (combo: string) => `trading:paper:${combo}:positions`;
 export const paperDayPrefix = (chain: ChainId) => `trading:paper:${chain}`;
 
+/** The live reasons, and the runner's own. */
+export type PaperReason = ExitReason | "trailing_stop";
+
 export interface PaperPosition {
   combo: string;
   chain: ChainId;
@@ -36,6 +39,9 @@ export interface PaperPosition {
   lockStreak?: number;
   lockedAt?: string | null;
   lockedPct?: number | null;
+  /** runner: kept past checkH since then, and the highest value since. */
+  runningSince?: string;
+  peakUsd?: number;
 }
 
 export interface PaperExit {
@@ -46,7 +52,7 @@ export interface PaperExit {
   runId: string;
   openedAt: string;
   at: string;
-  reason: ExitReason;
+  reason: PaperReason;
   costUsd: number;
   /** What the position's quote gave. */
   proceedsUsd: number;

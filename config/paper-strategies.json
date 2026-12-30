@@ -1,5 +1,5 @@
 {
-  "_about": "Paper strategies (src/trading/paper, docs/paper-strategies.md): six ways to pick and two ways to sell, run side by side without money. Nothing here touches the live trades. The results are not public.",
+  "_about": "Paper strategies (src/trading/paper, docs/paper-strategies.md): six ways to pick and three ways to sell, run side by side without money. Nothing here touches the live trades. The results are not public.",
   "virtualUsd": 200,
   "buyUsd": 25,
   "maxPositions": 8,
@@ -14,6 +14,7 @@
   "exits": {
     "current": { "takeProfitPct": 20, "stopLossPct": 5, "lockTriggerPct": 10, "lockFloorPct": 5, "maxHoldH": 48 },
     "short": { "takeProfitPct": 5, "stopLossPct": 5, "lockTriggerPct": null, "lockFloorPct": null, "maxHoldH": 12 },
+    "runner": { "takeProfitPct": 20, "stopLossPct": 5, "lockTriggerPct": 10, "lockFloorPct": 5, "maxHoldH": 168, "checkH": 48, "minPct": 2, "trailPct": 5 },
     "stock": { "takeProfitPct": 5, "stopLossPct": 3, "maxHoldTradingDays": 5 }
   },
   "review": {

@@ -21,7 +21,7 @@ import { COMBOS, DEFAULT_PAPER, paperConfig } from "../trading/paper/config";
 import { netflowRows, pickAll, type CycleData } from "../trading/paper/strategies";
 import { allExits, allRuns, openPositions, paperKey, savePositions, type PaperExit, type PaperPosition } from "../trading/paper/book";
 import { afterSelect, paperIdle, resetPaperForTest, review, setPaperDepsForTest } from "../trading/paper/engine";
-import { results } from "../trading/paper/report";
+import { results, runnerVsCurrent } from "../trading/paper/report";
 
 const U = USDC.toLowerCase();
 const NOW = new Date("2026-12-30T07:00:00Z");
@@ -102,9 +102,9 @@ const cycle = (o: Partial<CycleData> = {}): CycleData => ({ runId: "run-1", at: 
 const pick = (o: Partial<CycleData>) => pickAll(cycle(o), chain(), settings({}).filters, DEFAULT_PAPER);
 const syms = (l: Array<{ symbol: string | null }>) => l.map((x) => x.symbol);
 
-test("the settings: 13 sets, and the file says what the instructions say", () => {
-  assert.equal(COMBOS.length, 13);
-  assert.equal(new Set(COMBOS.map((c) => c.id)).size, 13);
+test("the settings: 19 sets, and the file says what the instructions say", () => {
+  assert.equal(COMBOS.length, 19);
+  assert.equal(new Set(COMBOS.map((c) => c.id)).size, 19);
   const { review: _r, ...c } = paperConfig();
   const { review: _d, ...d } = DEFAULT_PAPER;
   assert.deepEqual(c, d);
@@ -314,7 +314,7 @@ test("one buy, two exits: short takes +5%, current goes on to its profit lock; o
   assert.ok((await openPositions("claude-current"))[0].lockedAt);
   pct = 5;
   await review(t0 + 1_200_000);
-  assert.deepEqual((await allExits()).map((x) => [x.combo, x.reason]), [["claude-current", "profit_lock"], ["claude-short", "take_profit"]]);
+  assert.deepEqual((await allExits()).map((x) => [x.combo, x.reason]), [["claude-runner", "profit_lock"], ["claude-current", "profit_lock"], ["claude-short", "take_profit"]]);
 });
 
 test("different amounts of a token share a quote by their ratio; −5% stops both, 12h and 48h expire, stocks use +5/−3 and hours", async () => {
@@ -336,9 +336,57 @@ test("different amounts of a token share a quote by their ratio; −5% stops bot
   }
 });
 
+test("runner: like current until 48h; up 2% or more it is kept until 5% below its peak since, 7 days at most", async () => {
+  const H = 3_600_000;
+  const t0 = NOW.getTime();
+  let v = 25;
+  const start = async (combo = "major-runner") => {
+    setup({ quote: () => ({ valueUsd: v }) });
+    await savePositions(combo, [{ combo, chain: "base", token: T1, symbol: "X", venue: "uniswap", amount: "1", costUsd: 25, gasUsd: 0, openedAt: NOW.toISOString(), runId: "r", last: null }]);
+  };
+  const at = async (h: number, value: number) => {
+    v = value;
+    await review(t0 + h * H);
+    return (await allExits())[0]?.reason ?? null;
+  };
+  await start();
+  assert.equal(await at(48, 25.49), "expiry", "+1.96% at 48h");
+  await start();
+  assert.equal(await at(47.9, 25), null);
+  assert.equal(await at(48, 25.5), null, "+2% is kept");
+  assert.equal(await at(60, 27), null);
+  assert.equal(await at(61, 25.66), null, "4.96% below the peak");
+  assert.equal(await at(62, 25.65), "trailing_stop");
+  await start();
+  assert.equal(await at(48, 26), null);
+  assert.equal(await at(167.9, 26), null);
+  assert.equal(await at(168, 26), "expiry");
+  await start();
+  assert.equal(await at(48, 26), null);
+  assert.equal(await at(49, 30), "take_profit");
+  await start();
+  assert.equal(await at(10, 23.75), "stop_loss");
+  await start("major-current");
+  assert.equal(await at(48, 26), "expiry", "current is as before");
+});
+
+test("runner buys what current buys, and does not change what the other sets pick; the pairs are compared", async () => {
+  setup();
+  await afterSelect({ chain: "base", run: run("r1", { token: T2, symbol: "DIP" }), bought: live });
+  assert.deepEqual((await books())["rebound-runner"], ["DIP"]);
+  // current has sold it, runner still holds it: current buys it again, runner does not.
+  for (const id of ["rebound-current", "rebound-short"]) await savePositions(id, []);
+  await afterSelect({ chain: "base", run: run("r2"), bought: live });
+  assert.deepEqual([(await books())["rebound-current"], (await books())["rebound-runner"]], [["DIP"], ["DIP"]]);
+  assert.equal((await openPositions("rebound-runner"))[0].runId, "r1");
+  const x = (combo: string, runId: string, pnlUsd: number) => ({ combo, runId, pnlUsd, chain: "base", token: T1 }) as PaperExit;
+  const v = runnerVsCurrent([x("flow-runner", "a", 2), x("flow-current", "a", 0.5), x("flow-current", "b", 9), x("flow-short", "a", 1)]);
+  assert.deepEqual(v[0], { entry: "flow", pairs: 1, runnerUsd: 2, currentUsd: 0.5, diffUsd: 1.5 });
+});
+
 test("the sets' stores do not mix, and the live stores are untouched", async () => {
   setup({ quote: () => ({ valueUsd: 20 }) });
-  assert.equal(new Set(COMBOS.map((c) => paperKey(c.id))).size, 13);
+  assert.equal(new Set(COMBOS.map((c) => paperKey(c.id))).size, 19);
   const livePos = { token: T1, symbol: "LIVE", amount: "1", costUsd: 50, openedAt: NOW.toISOString() } as unknown as Position;
   await state.hashSet("trading:positions:live", T1, livePos);
   await afterSelect({ chain: "base", run: run("r1"), bought: live });
@@ -431,7 +479,7 @@ test("results: the P&L, without the best trade, against random; marked only when
   const exits = [...Array(20).fill(0).map(() => x("trend-short", 0.5)), ...Array(19).fill(0).map(() => x("flow-short", 0.5)), ...Array(20).fill(0).map((_, i) => x("major-short", i ? -0.1 : 5)), ...Array(20).fill(0).map(() => x("rebound-short", 0.1)), x("random-short", 0.2)];
   const open = new Map([["trend-short", [{ combo: "trend-short", chain: "base", token: T2, symbol: "Y", venue: null, amount: "1", costUsd: 25, gasUsd: 0.003, openedAt: "", runId: "r", last: { at: "", valueUsd: 26, pnlPct: 4 } } as PaperPosition]]]);
   const { combos } = results(exits, open, DEFAULT_PAPER);
-  assert.equal(combos.length, 13);
+  assert.equal(combos.length, 19);
   const of = (id: string) => combos.find((c) => c.combo === id)!;
   assert.deepEqual([of("trend-short").realizedUsd, of("trend-short").unrealizedUsd, of("trend-short").pnlWithoutBestUsd], [10, 0.994, 10]);
   assert.deepEqual([of("trend-short").wins, of("trend-short").losses, of("trend-short").byReason, of("trend-short").vsBaselineUsd], [20, 0, { take_profit: 20 }, 0.3]);
@@ -466,9 +514,9 @@ test("GET /api/trading/paper needs the token; no open endpoint carries a paper r
     assert.equal((await get("/api/trading/paper", { Authorization: "Bearer wrong-toke" })).status, 401);
     const ok = await get("/api/trading/paper", { Authorization: "Bearer test-token" });
     assert.equal(ok.status, 200);
-    assert.equal(JSON.parse(ok.body).combos.length, 13);
+    assert.equal(JSON.parse(ok.body).combos.length, 19);
     assert.match(ok.body, /PAPERONLY/);
-    const open = ["/", "/decisions", "/api/decisions", "/decisions/feed.json", "/decisions/feed.xml", "/api/trading/status", "/api/events", "/api/trading/performance", "/api/trading/smart-money-stats"];
+    const open = ["/", "/decisions", "/api/decisions", "/decisions/feed.json", "/decisions/feed.xml", "/api/trading/status", "/api/trading/health", "/api/events", "/api/trading/performance", "/api/trading/smart-money-stats"];
     for (const [i, r] of (await Promise.all(open.map((p) => get(p).catch((e) => ({ status: 0, body: String(e) }))))).entries()) assert.doesNotMatch(r.body, /PAPERONLY|flow-short|paper_runs|trading:paper/, open[i]);
   } finally {
     realHttp.createServer = make;
