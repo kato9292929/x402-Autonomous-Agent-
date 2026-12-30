@@ -395,7 +395,8 @@ test("an error or a hang on the paper side does not stop the live exit review an
     const seen: string[] = [];
     setAfterLive({ select: (a) => (seen.push(a.chain), (bad as () => Promise<void>)()), review: bad as () => Promise<void> });
     const before = (await state.listRange("select_runs")).length;
-    await tick(NOW.getTime() + (i + 1) * 4 * 3_600_000);
+    // A sale is stamped with the real time, so the ticks run from it too.
+    await tick(Date.now() + (i + 1) * 4 * 3_600_000);
     assert.equal(sold.length, i + 1, "the live position was sold");
     assert.equal((await positions(false)).length, 0);
     assert.equal((await state.listRange("select_runs")).length - before, 2, "both chains' cycles finished");

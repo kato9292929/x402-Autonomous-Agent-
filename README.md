@@ -14,7 +14,7 @@ Every claim in this README is backed by real on-chain transactions; see **[On-ch
 
 **Built from 1 December 2026.** AA existed before December (the daily x402 purchases, Seller Probe, the Arcium runs). Autonomous Trading is a new feature that sits apart from them, and everything in it was built from 2026-12-01 onwards. [docs/since-2026-12-01.md](docs/since-2026-12-01.md) lists each pull request with the date it was merged. [docs/trading.md](docs/trading.md) explains how it works.
 
-Every 3 hours, on Solana and on Base, the agent:
+Every 3 hours, and at once after a sale, on Solana and on Base, the agent:
 1. buys CoinGecko's trending pools for the chain (x402, $0.005);
 2. drops pools in code: liquidity, 24h volume, pool age, community "suspicious" reports, quote token, stablecoins;
 3. checks each survivor can be sold back, with a $5 round trip quoted on Jupiter (Solana) or Uniswap/KyberSwap (Base);

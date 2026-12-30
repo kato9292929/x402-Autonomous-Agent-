@@ -6,7 +6,8 @@
  * and confirmed before the swap, and what is idle goes back after each cycle. The same cycle runs on each chain in TRADING_CHAINS (Base, Solana);
  * what differs per chain is in chains.ts.
  *
- *   selectCycle()   every TRADING_SELECT_EVERY_MIN (180), per chain:
+ *   selectCycle()   every TRADING_SELECT_EVERY_MIN (180), per chain, and at once
+ *                   after a sale on that chain (selectDue):
  *                   trending list (x402) → code filters → sellability (round-trip
  *                   quotes) → token info for the top N (x402) → tokenized stocks
  *                   (x402, US market hours) → Claude picks 0 or 1 → caps → buy
@@ -346,6 +347,8 @@ export interface SelectOptions {
    * caps, the reserve and, for a tokenized stock, the US market hours.
    */
   force?: { token: string; usd: number; symbol?: string } | null;
+  /** Why it runs before its three hours are up; goes into the record. */
+  early?: string | null;
   /** Called with each answer the cycle bought (in memory only; the record keeps summaries). */
   onBought?: (b: Bought[]) => void;
 }
@@ -441,6 +444,7 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
     console.log(`[TRADING] ${chain.label} select ${r.id}${r.dryRun ? " (dry)" : ""}: ${r.decision.action}${r.decision.symbol ? ` ${r.decision.symbol} $${r.decision.sizeUsd}` : ""}${r.swap ? ` swap ${r.swap.error ?? r.swap.circle?.txHash ?? "built"}` : ""} — ${r.notes.at(-1) ?? ""}`);
     return r;
   };
+  if (opts.early) r.notes.push(opts.early);
   await state.addDay(day, { selects: 1 }, chain.prefix);
 
   // 0. Room to buy (positions on every chain count against one total): otherwise no data is bought this cycle.
@@ -668,13 +672,13 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
   // 4c. At most TRADING_CLAUDE_MAX_CANDIDATES go to Claude, chosen in code (rank.ts); Nansen and
   //     EDINET402 below are bought only for them.
   if (!opts.force) {
-    const rk = rankCandidates(cands, { max: cfg.claudeMaxCandidates, chain: chain.id, held: heldAll.map((p) => ({ token: p.token, symbol: p.symbol, stock: p.stock })), isStock: (c) => c.source === "stocks" || chain.isStock(c.pool.base), surgePct: cfg.surgeDeprioritizePct });
+    const rk = rankCandidates(cands, { max: cfg.claudeMaxCandidates, chain: chain.id, held: heldAll.map((p) => ({ token: p.token, symbol: p.symbol, stock: p.stock })), sold: dryRun ? [] : await justSold(at.getTime(), cfg.selectEveryMs / 2), isStock: (c) => c.source === "stocks" || chain.isStock(c.pool.base), surgePct: cfg.surgeDeprioritizePct });
     r.ranking = rk.ranking;
     cands.splice(0, cands.length, ...rk.chosen);
     r.candidates = rk.chosen.map((c) => r.candidates.find((x) => x.token === c.pool.base.address)).filter((x): x is SelectRun["candidates"][number] => !!x);
-    if (rk.ranking.cut.length || rk.ranking.held.length) r.notes.push(`${rk.chosen.length} of ${rk.ranking.passed} candidates given to Claude (limit ${rk.ranking.max}${rk.ranking.held.length ? `; ${rk.ranking.held.length} the same as a held position` : ""})`);
+    if (rk.ranking.cut.length || rk.ranking.held.length) r.notes.push(`${rk.chosen.length} of ${rk.ranking.passed} candidates given to Claude (limit ${rk.ranking.max}${rk.ranking.held.length ? `; ${rk.ranking.held.length} the same as a held position or one just sold` : ""})`);
     if (!cands.length) {
-      r.notes.push("every candidate is the same as a position held: nothing to decide on");
+      r.notes.push("every candidate is the same as a position held or one just sold: nothing to decide on");
       return finish();
     }
   }
@@ -1285,6 +1289,49 @@ export function exitRule(
 
 let exiting = false;
 
+/** The newest live sales, newest first: read once from the exit records, then kept as this process sells. */
+interface Sale {
+  at: string;
+  chain: ChainId;
+  token: string;
+  symbol: string | null;
+  stock?: boolean;
+}
+let sales: Sale[] | null = null;
+async function recentSales(): Promise<Sale[]> {
+  if (!sales) {
+    const rows = await state.listRange<ExitRun>(EXIT_RUNS_KEY, 0, 19);
+    sales = rows.filter((x) => !x.dryRun && x.realizedUsd !== null).map((x) => ({ at: x.at, chain: x.chain ?? "base", token: x.token, symbol: x.symbol, stock: x.position?.stock }));
+  }
+  return sales;
+}
+/** What was sold less than `withinMs` ago: the cycle a sale starts must not buy the same thing straight back. */
+async function justSold(nowMs: number, withinMs: number): Promise<Sale[]> {
+  return (await recentSales()).filter((s) => nowMs - Date.parse(s.at) < withinMs);
+}
+export function resetSalesForTest(): void {
+  sales = null;
+}
+
+/**
+ * Whether a chain's cycle is due, and why if early. Every `everyMs`; at once
+ * after a sale on the chain (its USDC is back and a place is free: a 48-hour
+ * sale comes minutes after a cycle, so the place used to stay empty for three
+ * hours); and, for a sale on another chain, half of `everyMs` after that
+ * chain's own look, so the two chains take turns.
+ */
+export function selectDue(o: { id: ChainId; nowMs: number; everyMs: number; last: Partial<Record<ChainId, string | null>>; sales: Array<{ at: string; chain: ChainId; symbol: string | null }> }): { due: boolean; early: string | null } {
+  const last = o.last[o.id];
+  if (!last || o.nowMs - Date.parse(last) >= o.everyMs - 5_000) return { due: true, early: null };
+  const since = o.sales.filter((s) => Date.parse(s.at) > Date.parse(last));
+  const own = since.find((s) => s.chain === o.id);
+  if (own) return { due: true, early: `started early: ${own.symbol ?? "a token"} was sold at ${own.at}` };
+  const other = since[0];
+  if (other && o.nowMs - Math.max(Date.parse(other.at), Date.parse(o.last[other.chain] ?? other.at)) >= o.everyMs / 2 - 5_000)
+    return { due: true, early: `started early: ${other.symbol ?? "a token"} was sold on ${other.chain} at ${other.at}` };
+  return { due: false, early: null };
+}
+
 /** Quote every position on every chain back to USDC and sell those that meet a rule. */
 export async function exitReview(nowMs = Date.now()): Promise<ExitRun[]> {
   if (exiting) return [];
@@ -1386,7 +1433,10 @@ export async function exitPosition(
   }
   if (x.realizedUsd !== null) {
     await state.hashDel(posKey(chain, p.dryRun), p.token);
-    if (!p.dryRun) await state.addDay(x.day, { sells: 1 }, chain.prefix);
+    if (!p.dryRun) {
+      sales?.unshift({ at: x.at, chain: chain.id, token: p.token, symbol: p.symbol, stock: p.stock });
+      await state.addDay(x.day, { sells: 1 }, chain.prefix);
+    }
   } else {
     await state.hashSet(posKey(chain, p.dryRun), p.token, { ...p, sellFailedAt: at.toISOString() });
   }
@@ -1426,13 +1476,20 @@ export async function tick(nowMs = Date.now()): Promise<void> {
     follow("review", () => after.review?.(nowMs));
   }
   if (!cfg.select) return;
-  for (const id of cfg.chains) {
+  const sold = await recentSales().catch((e) => (console.warn(`[TRADING] recent sales: ${err(e)}`), [] as Sale[]));
+  const last: Partial<Record<ChainId, string | null>> = {};
+  for (const id of cfg.chains) last[id] = await state.getString(lastKey(ops(id)));
+  // The chain with a sale goes first: its USDC is free.
+  const newSale = (id: ChainId) => sold.some((s) => s.chain === id && s.at > (last[id] ?? ""));
+  for (const id of [...cfg.chains].sort((a, b) => Number(newSale(b)) - Number(newSale(a)))) {
     const chain = ops(id);
-    const last = await state.getString(lastKey(chain));
-    if (last && nowMs - Date.parse(last) < cfg.selectEveryMs - 5_000) continue;
-    await state.setString(lastKey(chain), new Date(nowMs).toISOString(), 7 * 86_400);
+    const { due, early } = selectDue({ id, nowMs, everyMs: cfg.selectEveryMs, last, sales: sold });
+    if (!due) continue;
+    // A sale in this very tick is later than nowMs; the stamp must cover it, or it would start a second cycle.
+    last[id] = new Date(Math.max(nowMs, ...sold.map((s) => Date.parse(s.at)))).toISOString();
+    await state.setString(lastKey(chain), last[id] as string, 7 * 86_400);
     const bought: Bought[] = [];
-    const run = await selectCycle({ chain: id, onBought: (b) => bought.push(...b) }).catch((e) => {
+    const run = await selectCycle({ chain: id, early, onBought: (b) => bought.push(...b) }).catch((e) => {
       console.warn(`[TRADING] ${chain.label} select: ${err(e)}`);
       return null;
     });
