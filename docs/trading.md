@@ -394,4 +394,4 @@ The stored records and what Claude is given do not change. The names are read fr
 
 ## Updates (2026-12-30)
 
-`/updates` lists the articles and `/updates/<name>` shows one (`src/updates.ts`). A new article is one new file, `site/updates/<YYYY-MM-DD>.md`: the `# ` line is the title, a line in `*…*` under it the byline, and the first sentence goes in the list. Add `<YYYY-MM-DD>-og.jpg` for the picture on social cards. The top page's banner is in `site/index.html` and names its article and its two pictures.
+`/updates` lists the articles and `/updates/<name>` shows one (`src/updates.ts`). A new article is one new file, `site/updates/<YYYY-MM-DD>.md`: the `# ` line is the title, a line in `*…*` under it the byline, and the first sentence goes in the list. Add `<YYYY-MM-DD>-og.jpg` for the picture on social cards. The top page shows the three newest as cards under "Latest update", side by side (they scroll sideways on a phone); add `<YYYY-MM-DD>-banner.webp` (2000 × 857) for a card's picture.

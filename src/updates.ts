@@ -3,8 +3,9 @@
  * Markdown file in site/updates: its name is its address (2026-12-30.md →
  * /updates/2026-12-30), so a new article is one new file. The title is its
  * "# " line, the date its name's (or the "*December 30, 2026 · …*" line under
- * the title), the list's sentence the first of its first paragraph, and the
- * picture for social cards site/updates/<name>-og.jpg when there is one.
+ * the title), the list's sentence the first of its first paragraph. Pictures,
+ * when there are any: <name>-banner.webp (2000 × 857) on the top page's card,
+ * <name>-og.jpg on social cards.
  *
  * Rendered on the server: the text reads without JavaScript.
  */
@@ -24,7 +25,10 @@ export interface Article {
   /** The first sentence of the first paragraph. */
   lead: string;
   html: string;
+  /** For social cards. */
   image: string | null;
+  /** On the top page's card. */
+  banner?: string | null;
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -121,7 +125,8 @@ export function articles(dir = DIR): Article[] {
     .filter((n) => /^[a-z0-9][a-z0-9-]*\.md$/.test(n))
     .map((n) => {
       const slug = n.slice(0, -3);
-      return parseArticle(slug, fs.readFileSync(path.join(dir, n), "utf8"), names.includes(`${slug}-og.jpg`) ? `/updates/${slug}-og.jpg` : null);
+      const picture = (file: string) => (names.includes(file) ? `/updates/${file}` : null);
+      return { ...parseArticle(slug, fs.readFileSync(path.join(dir, n), "utf8"), picture(`${slug}-og.jpg`)), banner: picture(`${slug}-banner.webp`) };
     })
     .sort((a, b) => (a.date === b.date ? (a.slug < b.slug ? 1 : -1) : a.date < b.date ? 1 : -1));
   if (dir === DIR) cache = list;
@@ -218,4 +223,25 @@ export function listPage(list: Article[]): string {
 <ul class="art__list">${list.map((a) => `<li><time datetime="${a.date}">${esc(dateText(a.date))}</time><h2><a href="/updates/${a.slug}">${esc(a.title)}</a></h2><p>${esc(a.lead)}</p></li>`).join("")}</ul>
 </div>`,
   });
+}
+
+/** What a card's picture shows; without a line here the title beside it is its only text. */
+const BANNER_ALT: Record<string, string> = {
+  "2026-12-30": "A phone showing the services x402 Autonomous Agent uses, connected to three steps: buy data, Claude decides, code checks and executes. Read the update.",
+};
+export const LATEST_MARK = "<!-- latest-updates: the newest articles as cards, filled in by the server (src/updates.ts) -->";
+
+/** The top page's section: the three newest articles side by side. */
+export function latestCards(list: Article[], n = 3): string {
+  if (!list.length) return "";
+  const cards = list
+    .slice(0, n)
+    .map((a) => `<li><a class="upd__card" href="/updates/${a.slug}">${a.banner ? `<img src="${a.banner}" width="2000" height="857" decoding="async" loading="lazy" alt="${esc(BANNER_ALT[a.slug] ?? "")}" />` : ""}<span class="upd__text"><time datetime="${a.date}">${esc(dateText(a.date))}</time><span class="upd__name">${esc(a.title)}</span></span></a></li>`)
+    .join("");
+  return `<section class="upd" aria-labelledby="upd-title">
+      <div class="wrap">
+        <div class="upd__head"><h2 class="upd__title" id="upd-title">Latest update${list.length > 1 ? "s" : ""}</h2><a class="upd__all" href="/updates">All updates →</a></div>
+        <ul class="upd__row">${cards}</ul>
+      </div>
+    </section>`;
 }
