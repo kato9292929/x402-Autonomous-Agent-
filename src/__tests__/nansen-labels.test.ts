@@ -79,6 +79,19 @@ test("a label becomes the wallet's short address, by the row the claim cites", (
   assert.equal(redactText("Acmecorp bought", [], { others }), `${REMOVED} bought`, "a name known only from other runs, with several wallets: no guess");
 });
 
+test("a leaderboard label said in words, with or without \"top\"", () => {
+  const ls = labelsIn(INPUT);
+  const o = { rows: new Set([row("BBB", 1)]), symbols: new Set(["AAA", "BBB"]) };
+  for (const [said, shown] of [
+    ["led by a BBB leaderboard wallet with net 5 USD", "led by 9Yk3mZqT… with net 5 USD"],
+    ["a wallet on the BBB leaderboard bought", "a wallet 9Yk3mZqT… bought"],
+    ["a top-100 BBB leaderboard trader bought", "9Yk3mZqT… bought"],
+    ["an AAA leaderboard wallet bought", `${REMOVED} bought`],
+    ["not Smart Money leaderboard traders", "not Smart Money leaderboard traders"],
+  ])
+    assert.equal(redactText(said, ls, o), shown);
+});
+
 test("the public copy: claims, reason, cited values, check and notes without labels, tracked trades left out, the stored record as it was", () => {
   const r = run();
   const before = JSON.stringify(r);

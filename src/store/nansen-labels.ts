@@ -141,6 +141,14 @@ export function redactText(text: string, own: RunLabel[], o: { rows?: Set<string
   // "labelled as a top RAY leaderboard trader": Nansen's "Top 100 on … Leaderboard", said in words.
   const board = own.filter((l) => /^Top \d+ on .* Leaderboard$/.test(nameOf(l.label)) && (!o.rows?.size || o.rows.has(l.path)));
   t = t.replace(/(?:labell?ed (?:as )?)?(?:an? )?top (?:\d+ )?(?:on )?[\w$]+ leaderboard (?:trader|wallet)s?/gi, () => (board.length ? which(board) : REMOVED));
+  // The same without "top": "a RAY leaderboard wallet", "a wallet on the RAY leaderboard" (2026-12-31). Only for a
+  // token of this run: "the Smart Money leaderboard" is Nansen's product, not a wallet's label.
+  const boardOf = (l: RunLabel) => nameOf(l.label).match(/^Top \d+ on (.*) Leaderboard$/)?.[1];
+  for (const sym of new Set([...own.flatMap((l) => boardOf(l) ?? []), ...(o.symbols ?? [])])) {
+    const wallets = board.filter((l) => boardOf(l)?.toLowerCase() === sym.toLowerCase());
+    const re = new RegExp(String.raw`(?<![\p{L}\p{N}_])(?:labell?ed (?:as )?)?(?:(?:on|from) )?(?:(?:an?|the) )?(?:top[- ]?(?:\d+ )?(?:on )?(?:the )?)?\$?${escRe(sym)}(?:'s)? leaderboard(?:[- ](?:trader|wallet|holder|account|address)(?:e?s)?)?(?![\p{L}\p{N}_])`, "giu");
+    t = t.replace(re, () => (wallets.length ? which(wallets) : REMOVED));
+  }
   // "a wallet labeled 0x12ab34…" reads as "a wallet 0x12ab34…".
   return t.replace(new RegExp(String.raw`labell?ed (?:as )?(?:an? )?(?=(?:${SHORT})…)`, "g"), "");
 }
