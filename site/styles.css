@@ -353,18 +353,14 @@ html[lang="ja"] .h2 { letter-spacing: -0.01em; max-width: 24em; }
 }
 .stat__l { font-size: 0.66rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); }
 
-/* The record list: a tile grid inside its own scroll box (EDINET pages in as
-   the box is scrolled to its end). Headings and notes span the full width. */
+/* The record list. ui.js shows its rows as a Cover Flow (.flow, below); the
+   list itself is seen only while it has no rows. */
 .settle {
   list-style: none; margin: 0; padding: 1rem;
-  max-height: 680px; overflow-y: auto;
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; align-content: start;
-  scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
 }
 @media (min-width: 720px) { .settle { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 1.25rem 1.5rem 1.5rem; } }
 @media (min-width: 1080px) { .settle { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-.settle::-webkit-scrollbar { width: 6px; }
-.settle::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.16); border-radius: 3px; }
 .settle__group, .settle__note, .settle__empty, .settle__more, .settle > .settle__reason { grid-column: 1 / -1; }
 
 .settle__group {
@@ -412,6 +408,65 @@ html[lang="ja"] .h2 { letter-spacing: -0.01em; max-width: 24em; }
 }
 .settle__facts--raw { font-family: var(--mono); font-size: 0.66rem; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .settle__reason { font-size: 0.75rem; line-height: 1.55; color: var(--warn); overflow-wrap: anywhere; }
+
+/* ── Cover Flow (ui.js, coverFlow) ───────────────────────────────────────── */
+.flow { --w: clamp(188px, 54vw, 248px); padding: 1.1rem 0 1.4rem; overflow: hidden; }
+.perf .flow { margin: 0 -1.25rem; }
+@media (min-width: 768px) { .perf .flow { margin: 0 -1.75rem; } }
+.flow__tabs { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.4rem; padding: 0 1rem 0.4rem; }
+.flow__tab {
+  min-height: 34px; padding: 0.3rem 0.8rem; border: 1px solid var(--line); border-radius: 999px;
+  font-family: var(--mono); font-size: 0.7rem; letter-spacing: 0.02em; color: var(--muted); cursor: pointer; transition: color 0.2s, border-color 0.2s;
+}
+.flow__tab:hover { color: var(--text); }
+.flow__tab[aria-pressed="true"] { color: var(--cyan); border-color: rgba(143, 245, 255, 0.45); }
+.flow__stage {
+  position: relative; height: calc(var(--w) * 1.44); perspective: 900px; perspective-origin: 50% 42%;
+  touch-action: pan-y; user-select: none; -webkit-user-select: none; cursor: grab;
+  background: linear-gradient(transparent 58%, rgba(255, 255, 255, 0.03) 76%, transparent);
+}
+.flow__stage:active { cursor: grabbing; }
+/* The covers stand behind this box's own plane, so it must let taps through to them. */
+.flow__covers { position: absolute; inset: 0; transform-style: preserve-3d; pointer-events: none; }
+.cover { pointer-events: auto; }
+.cover {
+  --shade: 0; position: absolute; left: 50%; top: calc(var(--w) * 0.07); width: var(--w); height: var(--w); margin-left: calc(var(--w) / -2);
+  will-change: transform; -webkit-box-reflect: below 2px linear-gradient(transparent 66%, rgba(255, 255, 255, 0.2));
+}
+/* Printed like the notes in the hero: one ink, dots, dark type. */
+.cover__face {
+  position: absolute; inset: 0; display: grid; grid-template-rows: auto 1fr auto auto; padding: 0.9rem 1rem; overflow: hidden;
+  color: #0d0e12; background: var(--ink); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+.cover__face::before {
+  content: ''; position: absolute; inset: 0; background: radial-gradient(circle, rgba(13, 14, 18, 0.55) 34%, transparent 38%) 0 0 / 6px 6px;
+  -webkit-mask: radial-gradient(120% 95% at 82% 100%, #000, transparent 62%); mask: radial-gradient(120% 95% at 82% 100%, #000, transparent 62%);
+}
+.cover__face::after { content: ''; position: absolute; inset: 0; background: #08090c; opacity: var(--shade); }
+.cover__face > span { position: relative; min-width: 0; }
+.cover__k, .cover__d { font-family: var(--mono); font-size: 0.68rem; line-height: 1.4; }
+.cover__k { min-height: 1.4em; }
+.cover__d { min-height: 1.4em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cover__big { align-self: center; font-size: calc(var(--w) * 0.245); font-weight: 500; line-height: 1; letter-spacing: -0.045em; white-space: nowrap; }
+.cover__big--m { font-size: calc(var(--w) * 0.165); }
+.cover__big--s { font-size: calc(var(--w) * 0.092); line-height: 1.2; letter-spacing: -0.02em; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.cover__n { width: max-content; max-width: 100%; margin: 0 0 0.35rem -0.3rem; padding: 0.1rem 0.4rem; font-family: var(--mono); font-size: 0.95rem; font-weight: 500; color: var(--ink); background: #0d0e12; }
+.cover__n:empty { display: none; }
+.cover__n--up { color: var(--ok); }
+.cover__n--down { color: var(--bad); }
+.cover--off .cover__face { color: #e6e8ee; background: #333743; }
+.cover--off .cover__face::before { background-image: radial-gradient(circle, rgba(230, 232, 238, 0.4) 30%, transparent 35%); }
+.cover--off .cover__n { padding: 0; margin-left: 0; color: #c3c7d1; background: none; }
+.flow__nav { display: flex; align-items: center; justify-content: center; gap: 0.75rem; }
+.flow__btn { display: grid; place-items: center; width: 44px; height: 44px; padding-bottom: 5px; font-size: 1.9rem; line-height: 1; color: var(--text); cursor: pointer; border-radius: 50%; }
+.flow__btn:hover:not(:disabled) { color: var(--cyan); }
+.flow__btn:disabled { opacity: 0.25; cursor: default; }
+.flow__count { min-width: 5.5em; text-align: center; font-family: var(--mono); font-size: 0.75rem; color: var(--dim); font-variant-numeric: tabular-nums; }
+.flow__stage:focus-visible, .flow__btn:focus-visible, .flow__tab:focus-visible { outline: 2px solid var(--cyan); outline-offset: -2px; }
+.flow__text { min-height: 8.5rem; max-width: 60rem; margin: 0.35rem auto 0; padding: 0 1.25rem; }
+.flow__row { display: grid; gap: 0.55rem; }
+.flow__row .settle__facts span { white-space: normal; }
+.flow__notes { display: grid; gap: 0.3rem; max-width: 60rem; margin: 0.75rem auto 0; padding: 0 1.25rem; }
 
 /* ── Endpoint catalog (overlay) ──────────────────────────────────────────── */
 .pill { flex: none; font-family: var(--mono); font-size: 0.66rem; padding: 0.04rem 0.4rem; border-radius: 5px; border: 1px solid; }
@@ -525,11 +580,11 @@ html[lang="ja"] .h2 { letter-spacing: -0.01em; max-width: 24em; }
 .perf__table td { padding: 0.5rem; border-bottom: 1px solid var(--line); vertical-align: top; color: var(--text); }
 .perf__table .num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .perf__sub { font-size: 0.7rem; color: var(--dim); margin-top: 0.1rem; }
-.perf__scroll { overflow-x: auto; max-height: 560px; overflow-y: auto; }
-.perf__trades { min-width: 860px; }
-.perf__tx { white-space: nowrap; }
-.perf__why { min-width: 240px; max-width: 360px; font-size: 0.74rem; line-height: 1.55; color: var(--muted); }
-.perf__claim { margin-bottom: 0.45rem; }
+.perf__scroll { overflow-x: auto; scrollbar-width: none; }
+.perf__scroll::-webkit-scrollbar { display: none; }
+.perf__why { display: grid; gap: 0.5rem 1.75rem; font-size: 0.8125rem; line-height: 1.6; color: var(--muted); }
+@media (min-width: 900px) { .perf__why { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.perf__more summary { width: max-content; font-size: 0.72rem; color: var(--cyan); cursor: pointer; }
 .perf__cites { list-style: none; margin: 0.2rem 0 0; padding: 0; }
 .perf__cite { font-size: 0.68rem; color: var(--dim); line-height: 1.5; overflow-wrap: anywhere; }
 .perf__cite code { font-family: var(--mono); color: var(--muted); }

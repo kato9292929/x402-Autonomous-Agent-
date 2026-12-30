@@ -396,13 +396,22 @@ The stored records and what Claude is given do not change. The names are read fr
 
 `/updates` lists the articles and `/updates/<name>` shows one (`src/updates.ts`). A new article is one new file, `site/updates/<YYYY-MM-DD>.md`: the `# ` line is the title, a line in `*…*` under it the byline, and the first sentence goes in the list. Add `<YYYY-MM-DD>-og.jpg` for the picture on social cards. The top page shows the three newest as cards under "Latest update", side by side (they scroll sideways on a phone); add `<YYYY-MM-DD>-banner.webp` (2000 × 857) for a card's picture.
 
-## The hero picture (2026-12-30)
+## The hero picture (2026-12-31)
 
-`site/hero/money.webp` (and a 1000-pixel copy) is our own collage, printed in halftone dots:
+`site/hero/world.webp` (and a 1000-pixel copy) is our own collage of money from different places and times, printed in halftone dots:
 
 - the dollar: the specimen $1 on uscurrency.gov, a US government picture, one-sided and with its left side turned into bits
-- the yen: our own design, not a copy of a real note, marked 見本 (specimen); its picture is Hokusai's *Under the Wave off Kanagawa* (Art Institute of Chicago, CC0)
-- the oval coin: a Tenpō Tsūhō, Cleveland Museum of Art 1918.680 (CC0)
-- the PC and the Bitcoin coins: modelled and rendered for it in Blender
+- the torn violet note: 5,000 Mark, Germany, 1922 (Heimatmuseum und -Archiv Bad Bodendorf, on archive.org, CC0)
+- the big stone: rai, the stone money of Yap; our own model, rendered in Blender
+- the copper plate: Swedish plate money, half a daler, 1731, Cleveland Museum of Art 1916.763 (CC0)
+- the knife: a Chinese knife coin, Metropolitan Museum of Art object 61140 (public domain)
+- the owl: a silver tetradrachm of Athens, 480–449 BCE, Cleveland Museum of Art 1920.267 (CC0)
+- the open ring: a manilla, West Africa, 16th–19th century, Metropolitan Museum of Art object 316620 (public domain)
+- the gold coin: Kushan, King Havishka, 2nd century, Cleveland Museum of Art 1999.227 (CC0)
+- the PC and the Bitcoin coin: modelled and rendered for it in Blender
 
 `haze.webp` (smoke) and `snow.png` (TV static) are generated noise. These files are cached for a day, so a changed picture gets a new name.
+
+## Cover Flow (2026-12-31)
+
+The record lists on the top page are shown as covers, not in scroll boxes (`coverFlow` in `site/ui.js`): the front cover faces you, the others stand turned to its sides, and the front one's details are written out below. Turn them with a swipe or drag, a sideways wheel stroke, the arrow keys, the two buttons, or a tap on a cover; the labels above jump to a group. The loaders still fill the `<ul class="settle">`, which stays in the page hidden. A row can name its cover with `art: { k, big, n, tone, d, off }`; without it the row's name and price are used. With reduced motion set, covers change without moving.
