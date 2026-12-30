@@ -524,12 +524,27 @@ html[lang="ja"] .h2 { letter-spacing: -0.01em; max-width: 24em; }
 .perf__sub-title { margin: 1.25rem 0 0.5rem; font-size: 0.9rem; font-weight: 600; color: var(--text); }
 [hidden] { display: none !important; }
 
-/* ── Update banner (index.html) and articles (/updates, src/updates.ts) ── */
+/* ── Latest updates (index.html) and articles (/updates), src/updates.ts ── */
 .upd { padding: 0 0 72px; }
-.upd__link { display: block; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; transition: border-color 0.2s; }
-.upd__link:hover { border-color: var(--line-2); }
-.upd__link:focus-visible { outline: 2px solid var(--cyan); outline-offset: 4px; }
-.upd__link img { display: block; width: 100%; height: auto; }
+.upd__head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
+.upd__title { font-weight: 500; font-size: 1.25rem; letter-spacing: -0.01em; }
+.upd__all { color: var(--muted); font-size: 0.875rem; text-decoration: none; }
+.upd__all:hover { color: var(--text); }
+/* Three to a row; on a narrow screen one card fills it, and more scroll sideways. */
+.upd__row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.25rem; margin: 0; padding: 0; list-style: none; }
+.upd__card { display: flex; flex-direction: column; height: 100%; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; background: var(--panel); text-decoration: none; transition: border-color 0.2s; }
+.upd__card:hover { border-color: var(--line-2); }
+.upd__card:focus-visible, .upd__all:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+.upd__card img { display: block; width: 100%; height: auto; border-bottom: 1px solid var(--line); }
+.upd__text { display: grid; gap: 0.35rem; padding: 0.9rem 1rem 1.1rem; }
+.upd__text time { color: var(--muted); font-size: 0.8125rem; }
+.upd__name { font-weight: 400; font-size: 1rem; line-height: 1.4; }
+@media (max-width: 859.98px) {
+  .upd__row { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: min(84%, 340px); gap: 0.875rem; overflow-x: auto; scroll-snap-type: x proximity; scroll-padding: 0 4px; padding: 4px; margin: -4px; }
+  .upd__row > li { scroll-snap-align: start; }
+  .upd__row > li:only-child { width: min(100%, 420px); }
+  .upd__row:has(> li:only-child) { grid-auto-columns: 100%; }
+}
 
 .art { padding: 116px 16px 96px; }
 /* 58ch of Outfit is about 70 letters of text. */

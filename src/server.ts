@@ -23,7 +23,7 @@ import { loadProbeRuns } from "./store/probe-store";
 import { buildPaidList } from "./paid-apis";
 import { scheduledBuysStopped } from "./scheduled-buys";
 import { isSiteAsset as siteAsset, isUpdateImage } from "./site-assets";
-import { articlePage, articles, listPage } from "./updates";
+import { articlePage, articles, LATEST_MARK, latestCards, listPage } from "./updates";
 import { publicRuns } from "./store/nansen-labels";
 import { loadEventReviews, loadEventRuns, loadExitRuns, loadPerformanceRuns, loadPositions, loadSelectRuns, poolPriceUsd, summarizeEvents, walletHoldings } from "./store/event-store";
 import { buildPerformance } from "./store/performance";
@@ -566,7 +566,8 @@ export function startHttpServer(): void {
         ".jpg": "image/jpeg",
       };
       try {
-        const body = fs.readFileSync(filePath);
+        const file = fs.readFileSync(filePath);
+        const body = rel === "index.html" ? file.toString("utf8").replace(LATEST_MARK, () => latestCards(articles())) : file;
         res.setHeader("Content-Type", types[path.extname(filePath)] ?? "application/octet-stream");
         // The operators' logos (site/logos) come from other sites: an SVG opened on its own runs no script.
         if (path.extname(filePath) === ".svg") res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:");

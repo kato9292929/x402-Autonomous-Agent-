@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { articlePage, articles, inline, listPage, markdown, parseArticle } from "../updates";
+import { articlePage, articles, inline, LATEST_MARK, latestCards, listPage, markdown, parseArticle } from "../updates";
 import { isSiteAsset } from "../site-assets";
 
 const site = path.join(process.cwd(), "site");
@@ -43,17 +43,25 @@ test("the article of 2026-12-30: its text, its head and its pictures", () => {
   assert.equal(parseArticle("x", "# T\n\nOne.").date, "");
 });
 
-test("the banner opens the article, and the server serves every picture it asks for", () => {
+test("the top page: the newest articles as cards, three at most, between the figures and Trading", () => {
   const index = fs.readFileSync(path.join(site, "index.html"), "utf8");
-  const banner = index.match(/<section class="upd"[\s\S]*?<\/section>/)![0];
-  const slug = banner.match(/href="\/updates\/([^"]+)"/)![1];
-  assert.ok(articles().some((a) => a.slug === slug));
-  const pictures = [...banner.matchAll(/(?:src|srcset)="([^"]+)"/g)].map((m) => m[1]);
-  assert.equal(pictures.length, 2);
-  for (const p of [...pictures, "/updates/2026-12-30-og.jpg"]) {
+  assert.equal(index.split(LATEST_MARK).length, 2, "one place for the cards");
+  assert.ok(index.indexOf('class="kpis"') < index.indexOf(LATEST_MARK) && index.indexOf(LATEST_MARK) < index.indexOf('id="trading"'));
+  const one = latestCards(articles().filter((a) => a.slug === "2026-12-30"));
+  assert.match(one, /href="\/updates\/2026-12-30"/);
+  assert.match(one, />Latest update</);
+  assert.match(one, /alt="A phone showing the services/);
+  const pictures = articles().flatMap((a) => [a.banner, a.image]).filter((p): p is string => !!p);
+  assert.ok(pictures.length >= 2);
+  for (const p of pictures) {
     assert.ok(isSiteAsset(p), p);
     assert.ok(fs.existsSync(path.join(site, p)), p);
   }
-  assert.ok(index.indexOf('class="kpis"') < index.indexOf('class="upd"') && index.indexOf('class="upd"') < index.indexOf('id="trading"'));
+  const many = ["2027-01-04", "2027-01-03", "2027-01-02", "2027-01-01"].map((d) => parseArticle(d, `# T ${d}\n\nOne.`));
+  const html = latestCards(many);
+  assert.deepEqual([...html.matchAll(/href="\/updates\/(\d[^"]+)"/g)].map((m) => m[1]), ["2027-01-04", "2027-01-03", "2027-01-02"]);
+  assert.match(html, />Latest updates</);
+  assert.doesNotMatch(html, /<img/, "no picture: the date and the title alone");
+  assert.equal(latestCards([]), "");
   for (const bad of ["/updates/2026-12-30.md", "/updates/../server.ts", "/updates/a/b.webp"]) assert.equal(isSiteAsset(bad), false, bad);
 });
