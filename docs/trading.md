@@ -23,6 +23,19 @@ Each chain's cycle runs every 3 hours. Since 2026-12-31 a live sale starts one e
 
 Either cycle starts the chain's 3 hours again. What was sold less than 90 minutes ago, or the same stock on the other chain, is left out of the candidates, so a stop loss is not bought straight back. The caps, the reserve and the data limits are the same as in any cycle, and the record's first note says which sale started it.
 
+## When Upstash does not answer
+
+On 2026-12-31 Upstash refused every command for about five hours (its plan's limit), and nothing was sold in that time: the exit review stopped at its first read. Since then (`holdings.ts`):
+
+- **Sells go on.** The server keeps a copy of the open positions, in memory and in a file, and the review uses it. A sold position leaves the copy at once, so it is not sold again.
+- **Records are written later.** What Upstash did not take waits in order and is written when it answers. A write that had arrived without its answer is not added twice.
+- **Buys wait** while the positions cannot be read or a record is waiting. The cycle is not used up; it runs once they can.
+- One position's error no longer keeps the others from being checked, and a manual sell and the review cannot sell the same position together.
+
+The file does not outlive a new deployment unless Railway has a volume (`RAILWAY_VOLUME_MOUNT_PATH`). A deployment made while Upstash is down therefore has nothing to sell from, and the watch reports it.
+
+**The watch.** `GET /api/trading/health` answers from memory: 200, or 503 with `problems` when for 15 minutes there was no whole review (`review_stopped`), a position had no quote (`unquoted`), or Upstash did not answer (`store_down`). `.github/workflows/trading-watch.yml` asks every 10 minutes and fails when it is not 200, at most once an hour; GitHub mails failed runs. Schedules run from the repository's default branch only.
+
 ## V2: one select cycle
 
 **Data (CoinGecko over x402, $0.005 a call on Base).**

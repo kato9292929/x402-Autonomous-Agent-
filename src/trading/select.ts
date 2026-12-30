@@ -49,6 +49,7 @@ import { curated, keepLlm, KEEP_S } from "./agent";
 import type { EventRun } from "./agent";
 import { chainOps, type ChainId, type ChainOps, type Token2022Read } from "./chains";
 import type { ProbeClient } from "../probe/types";
+import * as holdings from "./holdings";
 import * as state from "./state";
 import { rankCandidates, type Ranking } from "./rank";
 import { CLAUDE_USD_PER_MTOK } from "../store/event-ledger";
@@ -308,11 +309,16 @@ export function setSelectDepsForTest(d: Partial<typeof outside>): void {
 
 const ops = (id: ChainId = "base") => outside.chain(id, settings());
 
+/** Open positions as Upstash has them; throws when it does not answer, so nothing is bought on an old copy. */
 export async function positions(dryRun: boolean, chain: ChainId = "base"): Promise<Position[]> {
-  const c = ops(chain);
-  return Object.values(await state.hashGetAll<Position>(posKey(c, dryRun)))
-    .map((p) => ({ ...p, chain: p.chain ?? chain }))
-    .sort((a, b) => (a.openedAt < b.openedAt ? -1 : 1));
+  const got = await positionsOrCopy(dryRun, chain);
+  if (got.from === "copy") throw new Error("the positions cannot be read now");
+  return got.list;
+}
+/** The same for selling and showing: the copy while Upstash does not answer. */
+async function positionsOrCopy(dryRun: boolean, chain: ChainId): Promise<{ list: Position[]; from: "store" | "copy" }> {
+  const { rows, from } = await holdings.read<Position>(posKey(ops(chain), dryRun));
+  return { from, list: Object.values(rows).map((p) => ({ ...p, chain: p.chain ?? chain })).sort((a, b) => (a.openedAt < b.openedAt ? -1 : 1)) };
 }
 /** Open positions on every chain that runs (and `also`), the caps' one pool. */
 export async function positionsAll(dryRun: boolean, also?: ChainId): Promise<Position[]> {
@@ -382,6 +388,7 @@ export async function selectCycle(opts: SelectOptions = {}): Promise<SelectRun |
   if (selecting.has(id)) return null;
   selecting.add(id);
   try {
+    if (!(await holdings.ready())) throw new Error("the positions cannot be read or written now: no buys");
     return await runSelect(ops(id), opts);
   } finally {
     selecting.delete(id);
@@ -438,9 +445,12 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
         r.errors.push(`Morpho after the select: ${err(e)}`);
       }
     }
-    await state.setString(`trading:run:${r.id}`, JSON.stringify(r), KEEP_S);
-    await state.publish(SELECT_RUNS_KEY, r);
-    if (!r.dryRun) await state.publish(PERF_SELECTS_KEY, perfSelect(r), PERF_KEEP);
+    await state.setString(`trading:run:${r.id}`, JSON.stringify(r), KEEP_S).catch((e) => console.warn(`[TRADING] run ${r.id}: ${err(e)}`));
+    if (r.position && !r.dryRun) await holdings.write({ fn: "publish", list: SELECT_RUNS_KEY, value: r }, { fn: "publish", list: PERF_SELECTS_KEY, value: perfSelect(r), keep: PERF_KEEP });
+    else {
+      await state.publish(SELECT_RUNS_KEY, r);
+      if (!r.dryRun) await state.publish(PERF_SELECTS_KEY, perfSelect(r), PERF_KEEP);
+    }
     console.log(`[TRADING] ${chain.label} select ${r.id}${r.dryRun ? " (dry)" : ""}: ${r.decision.action}${r.decision.symbol ? ` ${r.decision.symbol} $${r.decision.sizeUsd}` : ""}${r.swap ? ` swap ${r.swap.error ?? r.swap.circle?.txHash ?? "built"}` : ""} — ${r.notes.at(-1) ?? ""}`);
     return r;
   };
@@ -900,9 +910,10 @@ async function buyStep(
     ...(r.token2022 !== undefined ? { token2022: r.token2022 } : {}),
     last: null,
   };
-  await state.hashSet(posKey(chain, dryRun), pos.token, pos);
+  // Bought: whatever Upstash does, the position is kept and its exits run.
+  await holdings.write({ fn: "hashSet", key: posKey(chain, dryRun), field: pos.token, value: pos });
   r.position = pos;
-  if (!dryRun) await state.addDay(day, { buys: 1, swap_usd: pos.costUsd }, chain.prefix);
+  if (!dryRun) await holdings.write({ fn: "count", day, prefix: chain.prefix, field: "buys", add: 1 }, { fn: "count", day, prefix: chain.prefix, field: "swap_usd", add: pos.costUsd });
   r.notes.push(`${dryRun ? "paper " : ""}bought ${d.symbol} for $${pos.costUsd.toFixed(2)}`);
 
   // A transfer fee the quotes did not show: the wallet received clearly less than quoted.
@@ -913,7 +924,7 @@ async function buyStep(
     if (BigInt(got) < floor) {
       const short = 100 - Number((BigInt(got) * 10_000n) / quoted) / 100;
       r.notes.push(`received ${short.toFixed(2)}% less than quoted: treated as a transfer fee, token blocked and sold`);
-      await state.hashSet(blockedKey(chain), pos.token, { at: new Date().toISOString(), reason: `received ${short.toFixed(2)}% less than quoted (${r.id})` });
+      await holdings.write({ fn: "hashSet", key: blockedKey(chain), field: pos.token, value: { at: new Date().toISOString(), reason: `received ${short.toFixed(2)}% less than quoted (${r.id})` } });
       await exitPosition(pos.token, "transfer_fee", { dryRun: false, chain: chain.id }).catch((e) => r.errors.push(`transfer-fee exit: ${err(e)}`));
     }
   }
@@ -1332,10 +1343,42 @@ export function selectDue(o: { id: ChainId; nowMs: number; everyMs: number; last
   return { due: false, early: null };
 }
 
-/** Quote every position on every chain back to USDC and sell those that meet a rule. */
+/** For the watch outside: when the review last went through every live position, and when each was last quoted. */
+const startedAt = Date.now();
+let reviewedAt: number | null = null;
+const quotedAt = new Map<string, number>();
+export const WATCH_LIMIT_MS = 15 * 60_000;
+
+export interface TradingHealth {
+  ok: boolean;
+  /** review_stopped: no whole review for 15 min. unquoted: a position without a quote for 15 min. store_down: Upstash not answering for 15 min (sells go on, buys wait). */
+  problems: Array<"review_stopped" | "unquoted" | "store_down">;
+  at: string;
+  reviewedAt: string | null;
+  positions: number;
+  unquoted: number;
+  store: { ok: boolean; downSince: string | null; waiting: number };
+}
+/** From memory only: it answers while Upstash does not. */
+export function tradingHealth(nowMs = Date.now()): TradingHealth {
+  const cfg = settings();
+  const late = (ms: number) => nowMs - ms > WATCH_LIMIT_MS;
+  const live = cfg.chains.flatMap((id) => holdings.inCopy<Position>(posKey(ops(id), false)).map((p) => ({ p, key: `${id}:${p.token}` })));
+  const unquoted = live.filter(({ p, key }) => late(Math.max(quotedAt.get(key) ?? 0, startedAt, Date.parse(p.openedAt)))).length;
+  const s = holdings.storeStatus();
+  const problems: TradingHealth["problems"] = [];
+  if (late(reviewedAt ?? startedAt)) problems.push("review_stopped");
+  if (unquoted) problems.push("unquoted");
+  if (s.downSince !== null && late(s.downSince)) problems.push("store_down");
+  const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
+  return { ok: !problems.length, problems, at: new Date(nowMs).toISOString(), reviewedAt: iso(reviewedAt), positions: live.length, unquoted, store: { ok: s.downSince === null, downSince: iso(s.downSince), waiting: s.waiting } };
+}
+
+/** Quote every position on every chain back to USDC and sell those that meet a rule; from the copy while Upstash does not answer. */
 export async function exitReview(nowMs = Date.now()): Promise<ExitRun[]> {
   if (exiting) return [];
   exiting = true;
+  let whole = true;
   try {
     const cfg = settings();
     const out: ExitRun[] = [];
@@ -1343,37 +1386,59 @@ export async function exitReview(nowMs = Date.now()): Promise<ExitRun[]> {
       const chain = ops(id);
       if (!chain.wallet()) continue;
       for (const dryRun of [false, true]) {
-        for (const p of await positions(dryRun, id)) {
+        const list = await positionsOrCopy(dryRun, id).then((x) => x.list, (e) => {
+          if (!dryRun) whole = false;
+          console.warn(`[TRADING] exit review, ${chain.label}: positions not read, and no copy (${err(e)})`);
+          return [] as Position[];
+        });
+        // One position's error does not keep the others from being sold.
+        for (const p of list) try {
           const q = await chain.quoteBack(p.token, p.amount, p.venue);
           const pnlPct = q.valueUsd === null ? null : Math.round((q.valueUsd / p.costUsd - 1) * 10_000) / 100;
           p.last = { at: new Date(nowMs).toISOString(), valueUsd: q.valueUsd, pnlPct, error: q.error };
           const wasLocked = !!p.lockedAt;
           Object.assign(p, lockAfter(p, pnlPct, cfg, nowMs));
           if (p.lockedAt && !wasLocked) console.log(`[TRADING] ${chain.label} ${p.symbol}${dryRun ? " (paper)" : ""}: profit locked at +${pnlPct}% (sold at +${cfg.lockFloorPct}% or below from now on)`);
-          await state.hashSet(posKey(chain, dryRun), p.token, p);
+          if (!dryRun && q.valueUsd !== null) quotedAt.set(`${id}:${p.token}`, Date.now());
+          // Sold by hand while it was being quoted: not written back.
+          if (!holdings.has(posKey(chain, dryRun), p.token)) continue;
+          await holdings.write({ fn: "hashSet", key: posKey(chain, dryRun), field: p.token, value: p });
           const rule = exitRule(p, pnlPct, cfg, nowMs, outside.market(nowMs));
           if (!rule) continue;
           if (p.sellFailedAt && nowMs - Date.parse(p.sellFailedAt) < SELL_RETRY_MS) continue;
           const x = await exitPosition(p.token, rule, { dryRun, valueUsd: q.valueUsd, pnlPct, chain: id });
           if (x) out.push(x);
+        } catch (e) {
+          console.warn(`[TRADING] exit review, ${chain.label} ${p.symbol}: ${err(e)}`);
         }
       }
     }
+    if (whole) reviewedAt = Date.now();
     return out;
   } finally {
     exiting = false;
   }
 }
 
+/** Being sold now: a manual sell and the review do not sell the same position twice. */
+const selling = new Set<string>();
+
 /** Sell one position back to USDC (a rule, or a manual request). */
-export async function exitPosition(
-  token: string,
-  reason: ExitReason,
-  o: { dryRun: boolean; valueUsd?: number | null; pnlPct?: number | null; chain?: ChainId }
-): Promise<ExitRun | null> {
+export async function exitPosition(token: string, reason: ExitReason, o: { dryRun: boolean; valueUsd?: number | null; pnlPct?: number | null; chain?: ChainId }): Promise<ExitRun | null> {
   const chain = ops(o.chain ?? "base");
+  const key = `${posKey(chain, o.dryRun)}:${chain.norm(token)}`;
+  if (selling.has(key)) return null;
+  selling.add(key);
+  try {
+    return await sellPosition(chain, token, reason, o);
+  } finally {
+    selling.delete(key);
+  }
+}
+
+async function sellPosition(chain: ChainOps, token: string, reason: ExitReason, o: { dryRun: boolean; valueUsd?: number | null; pnlPct?: number | null }): Promise<ExitRun | null> {
   const isBase = chain.id === "base";
-  const p = (await state.hashGetAll<Position>(posKey(chain, o.dryRun)))[chain.norm(token)];
+  const p = (await holdings.read<Position>(posKey(chain, o.dryRun))).rows[chain.norm(token)];
   if (!p) return null;
   const at = new Date();
   const x: ExitRun = {
@@ -1409,7 +1474,7 @@ export async function exitPosition(
   const facts = chain.tokenFacts ? await chain.tokenFacts(p.token) : null;
   if (facts?.paused) {
     x.errors.push("the issuer has paused the token: it cannot be sold now");
-    await state.hashSet(blockedKey(chain), p.token, { at: at.toISOString(), reason: "paused by the issuer at a sell" });
+    await holdings.write({ fn: "hashSet", key: blockedKey(chain), field: p.token, value: { at: at.toISOString(), reason: "paused by the issuer at a sell" } });
   } else if (amount <= 0n) x.errors.push("nothing to sell");
   else {
     // The position's venue; if it has no route now, the other.
@@ -1432,16 +1497,15 @@ export async function exitPosition(
     }
   }
   if (x.realizedUsd !== null) {
-    await state.hashDel(posKey(chain, p.dryRun), p.token);
+    await holdings.write({ fn: "hashDel", key: posKey(chain, p.dryRun), field: p.token });
     if (!p.dryRun) {
       sales?.unshift({ at: x.at, chain: chain.id, token: p.token, symbol: p.symbol, stock: p.stock });
-      await state.addDay(x.day, { sells: 1 }, chain.prefix);
+      await holdings.write({ fn: "count", day: x.day, prefix: chain.prefix, field: "sells", add: 1 });
     }
   } else {
-    await state.hashSet(posKey(chain, p.dryRun), p.token, { ...p, sellFailedAt: at.toISOString() });
+    await holdings.write({ fn: "hashSet", key: posKey(chain, p.dryRun), field: p.token, value: { ...p, sellFailedAt: at.toISOString() } });
   }
-  await state.publish(EXIT_RUNS_KEY, x);
-  if (!x.dryRun) await state.publish(PERF_EXITS_KEY, perfExit(x), PERF_KEEP);
+  await holdings.write({ fn: "publish", list: EXIT_RUNS_KEY, value: x }, ...(x.dryRun ? [] : [{ fn: "publish" as const, list: PERF_EXITS_KEY, value: perfExit(x), keep: PERF_KEEP }]));
   console.log(`[TRADING] ${chain.label} exit ${x.symbol}${x.dryRun ? " (paper)" : ""} ${reason}: ${x.realizedUsd !== null ? `realized $${x.realizedUsd}` : x.errors.join("; ")}`);
   return x;
 }
@@ -1476,6 +1540,8 @@ export async function tick(nowMs = Date.now()): Promise<void> {
     follow("review", () => after.review?.(nowMs));
   }
   if (!cfg.select) return;
+  // No buys while the positions cannot be read, or a sale is not recorded yet; the cycle runs as soon as they can.
+  if (!(await holdings.ready())) return;
   const sold = await recentSales().catch((e) => (console.warn(`[TRADING] recent sales: ${err(e)}`), [] as Sale[]));
   const last: Partial<Record<ChainId, string | null>> = {};
   for (const id of cfg.chains) last[id] = await state.getString(lastKey(ops(id)));
@@ -1517,6 +1583,7 @@ export async function selectStatus() {
   return {
     enabled: cfg.select,
     chainsEnabled: cfg.chains,
+    health: tradingHealth(),
     everyMin: cfg.selectEveryMs / 60_000,
     exitEveryMin: cfg.exitEveryMs / 60_000,
     lastSelectAt: base?.lastSelectAt ?? null,

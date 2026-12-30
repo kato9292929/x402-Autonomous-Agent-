@@ -1,0 +1,46 @@
+# Watches the exit review from outside the server and Upstash. When no position has been
+# checked for 15 minutes (or the server does not answer), the run fails, and GitHub mails
+# the failure. At most one failure an hour, so a long stop does not send a mail every run.
+# GitHub runs schedules from the default branch only, and may start them some minutes late.
+name: trading-watch
+
+on:
+  schedule:
+    - cron: "4-59/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+
+concurrency:
+  group: trading-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Is the exit review running?
+        env:
+          GH_TOKEN: ${{ github.token }}
+          URL: https://aa.x402jp.com/api/trading/health
+        run: |
+          # Three tries over two minutes: a deployment takes the server away for a moment.
+          for i in 1 2 3; do
+            code=$(curl -s -m 20 -o health.json -w '%{http_code}' "$URL" || true)
+            if [ "$code" = 200 ] && jq -e '.ok == true' health.json >/dev/null 2>&1; then
+              jq -r '"ok: \(.positions) positions, last review \(.reviewedAt)"' health.json
+              exit 0
+            fi
+            [ "$i" = 3 ] || sleep 60
+          done
+          what=$(jq -r '"\(.problems | join(", ")); last review \(.reviewedAt // "none since the start")"' health.json 2>/dev/null || echo "the server does not answer (HTTP $code)")
+          since=$(date -u -d '-55 minutes' +%Y-%m-%dT%H:%M:%SZ)
+          told=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/trading-watch.yml/runs?status=failure&created=%3E%3D$since&per_page=1" --jq .total_count || echo 0)
+          if [ "${told:-0}" != 0 ]; then
+            echo "::warning::AA exit review: $what (already reported within the hour)"
+            exit 0
+          fi
+          echo "::error::AA exit review: $what"
+          exit 1

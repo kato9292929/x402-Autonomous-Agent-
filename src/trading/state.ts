@@ -101,20 +101,22 @@ export async function setUnusedStreak(key: string, streak: number): Promise<void
 
 /** Append to a list aa.x402jp.com reads (newest first, last 1000). */
 export async function publish(list: string, value: unknown, keep = 1000): Promise<void> {
+  await publishOrThrow(list, value, keep).catch((err) => console.warn(`[TRADING] upstash ${list}: ${String(err)}`));
+}
+
+/** The same, for a record that must not be lost (holdings.ts writes it again later). */
+export async function publishOrThrow(list: string, value: unknown, keep = 1000): Promise<void> {
   if (!up()) {
     const l = mem.lists.get(list) ?? [];
     l.unshift(JSON.stringify(value));
     mem.lists.set(list, l.slice(0, keep));
     return;
   }
-  try {
-    const raw = JSON.stringify(value);
-    await upstashCommand(["LPUSH", list, raw]);
-    notePublished(list, raw, keep);
-    await upstashCommand(["LTRIM", list, 0, keep - 1]);
-  } catch (err) {
-    console.warn(`[TRADING] upstash ${list}: ${String(err)}`);
-  }
+  const raw = JSON.stringify(value);
+  await upstashCommand(["LPUSH", list, raw]);
+  notePublished(list, raw, keep);
+  // The record is in: a failed trim is made up for by the next one.
+  await upstashCommand(["LTRIM", list, 0, keep - 1]).catch((err) => console.warn(`[TRADING] upstash ${list}: ${String(err)}`));
 }
 
 /** Entries start..stop of a published list (newest first; stop −1 = all). */
