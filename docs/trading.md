@@ -385,3 +385,13 @@ CoinGecko's prices and liquidity, which the ranking needs, are still bought for 
 ## Paper strategies beside the live trades (2026-12-30)
 
 Six ways to pick and two ways to sell run side by side without money, from `src/trading/paper/`. They change nothing here: see [paper-strategies.md](paper-strategies.md).
+
+## Nansen's wallet labels are not public (2026-12-30)
+
+Nansen's redistribution guidelines rule out its wallet labels on any page or API. Every public answer built from the select runs (`/api/events`, `/api/trading/performance`, `/decisions`, its feeds and `/api/decisions`) goes through `publicRuns()` in `src/store/nansen-labels.ts`: a label becomes the wallet's short address (`0x12ab34…`), Claude's raw answer is left out, and `/api/events` no longer has the tracked wallets' trades (`smartMoney.trackedBuys`). A name that cannot be tied to a wallet becomes `[label removed]`. Figures, wallets' trades and flows that Claude quotes stay, with "Powered by Nansen API" beside them.
+
+The stored records and what Claude is given do not change. The names are read from each run's own data (`trading:llm:<run>`, kept 30 days) and kept in `trading:nansen:labels`, which no endpoint serves. If a run cannot be checked, the endpoint answers an error instead of the unchecked text.
+
+## Updates (2026-12-30)
+
+`/updates` lists the articles and `/updates/<name>` shows one (`src/updates.ts`). A new article is one new file, `site/updates/<YYYY-MM-DD>.md`: the `# ` line is the title, a line in `*…*` under it the byline, and the first sentence goes in the list. Add `<YYYY-MM-DD>-og.jpg` for the picture on social cards. The top page's banner is in `site/index.html` and names its article and its two pictures.

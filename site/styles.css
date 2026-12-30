@@ -523,3 +523,47 @@ html[lang="ja"] .h2 { letter-spacing: -0.01em; max-width: 24em; }
 .perf__cite code { font-family: var(--mono); color: var(--muted); }
 .perf__sub-title { margin: 1.25rem 0 0.5rem; font-size: 0.9rem; font-weight: 600; color: var(--text); }
 [hidden] { display: none !important; }
+
+/* ── Update banner (index.html) and articles (/updates, src/updates.ts) ── */
+.upd { padding: 0 0 72px; }
+.upd__link { display: block; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; transition: border-color 0.2s; }
+.upd__link:hover { border-color: var(--line-2); }
+.upd__link:focus-visible { outline: 2px solid var(--cyan); outline-offset: 4px; }
+.upd__link img { display: block; width: 100%; height: auto; }
+
+.art { padding: 116px 16px 96px; }
+/* 58ch of Outfit is about 70 letters of text. */
+.art__body { max-width: 58ch; margin: 0 auto; font-size: 1.0625rem; line-height: 1.7; overflow-wrap: break-word; }
+.art__body > * + * { margin-top: 1.25rem; }
+.art__body .eyebrow { margin: 0; }
+.art__body .eyebrow a { color: inherit; text-decoration: none; }
+.art__title { font-weight: 500; font-size: clamp(1.75rem, 1.3rem + 2vw, 2.5rem); line-height: 1.2; letter-spacing: -0.02em; text-wrap: balance; }
+.art__by { color: var(--dim); font-size: 0.9375rem; }
+.art__body h2 { margin-top: 3rem; font-weight: 500; font-size: 1.5rem; line-height: 1.3; letter-spacing: -0.01em; }
+.art__body h3 { margin-top: 2rem; font-weight: 500; font-size: 1.2rem; }
+.art__body strong { font-weight: 500; color: #fff; }
+.art__body p a, .art__body li a, .art__body td a { color: var(--cyan); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.art-page a:focus-visible, .art__table:focus-visible, .art__body pre:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; border-radius: 4px; }
+.art__body ul, .art__body ol { padding-left: 1.25rem; }
+.art__body li + li { margin-top: 0.4rem; }
+.art__body code { font-size: 0.875em; }
+.art__body pre { overflow-x: auto; margin-bottom: 0; padding: 1rem 1.1rem; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel-solid); font-size: 0.875rem; line-height: 1.6; }
+.art__body pre code { font-size: inherit; }
+.art__body hr { margin: 3rem 0 0; border: 0; border-top: 1px solid var(--line); }
+.art__body hr ~ p { color: var(--muted); font-size: 0.875rem; line-height: 1.6; }
+.art__body blockquote { margin-left: 0; margin-right: 0; padding-left: 1rem; border-left: 2px solid var(--line-2); color: var(--muted); }
+.art__table { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r); }
+.art__table table { width: 100%; min-width: 30rem; border-collapse: collapse; font-size: 0.9375rem; line-height: 1.5; }
+.art__table th, .art__table td { padding: 0.65rem 1rem; text-align: left; vertical-align: top; border-top: 1px solid var(--line); }
+.art__table thead tr > * { border-top: 0; color: var(--muted); font-weight: 400; font-size: 0.875rem; background: rgba(255, 255, 255, 0.02); }
+.art__table tbody th { width: 42%; font-weight: 400; color: var(--muted); }
+.art__body .art__list { padding: 0; margin-top: 2.5rem; list-style: none; }
+.art__list li { padding: 1.5rem 0; border-top: 1px solid var(--line); }
+.art__body .art__list li + li { margin-top: 0; }
+.art__list time { color: var(--dim); font-size: 0.875rem; }
+.art__body .art__list h2 { margin: 0.35rem 0 0.5rem; font-size: 1.3rem; }
+.art__body .art__list h2 a { color: var(--text); text-decoration: none; }
+.art__body .art__list h2 a:hover { color: var(--cyan); }
+.art__list p { color: var(--muted); }
+.art-page .nav__links { display: flex; margin-left: auto; }
+@media (max-width: 559.98px) { .art-page .nav__links { gap: 1rem; } .art-page .nav__wide { display: none; } }
