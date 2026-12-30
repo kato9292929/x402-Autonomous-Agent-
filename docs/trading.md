@@ -398,4 +398,11 @@ The stored records and what Claude is given do not change. The names are read fr
 
 ## The hero picture (2026-12-30)
 
-`site/hero/david-crt.webp` (and a 780-pixel copy) is our own render in Blender: the PC, the column, the rings and the lights are modelled for it. The bust is Michelangelo's David from Cosmo Wenman's scan (Scan the World), in the version Kyle Greves published as CC0 ([thing 5156259](https://archive.org/details/thingiverse-5156259)); the page's footer names the scan. `smoke.webp` and `snow.png` (TV static) are generated noise. These files are cached for a day, so a changed picture gets a new name.
+`site/hero/money.webp` (and a 1000-pixel copy) is our own collage, printed in halftone dots:
+
+- the dollar: the specimen $1 on uscurrency.gov, a US government picture, one-sided and with its left side turned into bits
+- the yen: our own design, not a copy of a real note, marked 見本 (specimen); its picture is Hokusai's *Under the Wave off Kanagawa* (Art Institute of Chicago, CC0)
+- the oval coin: a Tenpō Tsūhō, Cleveland Museum of Art 1918.680 (CC0)
+- the PC and the Bitcoin coins: modelled and rendered for it in Blender
+
+`haze.webp` (smoke) and `snow.png` (TV static) are generated noise. These files are cached for a day, so a changed picture gets a new name.
