@@ -18,7 +18,8 @@ import { startHttpServer } from "./server";
 import { scheduledBuysOn, STOPPED_AT } from "./scheduled-buys";
 import { accept as acceptTrade, reviewDue as reviewDueTrades } from "./trading/agent";
 import { watchOnce } from "./trading/watch";
-import { tick as selectTick } from "./trading/select";
+import { setAfterLive, tick as selectTick } from "./trading/select";
+import { afterSelect as paperAfterSelect, review as paperReview } from "./trading/paper/engine";
 import { settings as tradingSettings } from "./trading/config";
 
 async function dailyRun(): Promise<void> {
@@ -153,6 +154,8 @@ async function main(): Promise<void> {
   //   open positions (every 5 min); TRADING_SELECT=false stops the select.
   //   V1: the WETH pool's Swap-log watcher, only with TRADING_WATCH=true; its
   //   swaps are reviewed an hour later (Upstash holds what is due).
+  // The paper strategies follow each live cycle and review (src/trading/paper; TRADING_PAPER_STRATEGIES=false stops them).
+  setAfterLive({ select: paperAfterSelect, review: paperReview });
   setInterval(() => {
     if (tradingSettings().watch) void watchOnce((e) => acceptTrade(e, {}));
     reviewDueTrades().catch((err) => console.warn(`[TRADING] review loop: ${String(err)}`));

@@ -346,7 +346,31 @@ export interface SelectOptions {
    * caps, the reserve and, for a tokenized stock, the US market hours.
    */
   force?: { token: string; usd: number; symbol?: string } | null;
+  /** Called with each answer the cycle bought (in memory only; the record keeps summaries). */
+  onBought?: (b: Bought[]) => void;
 }
+
+/** What a scheduled live cycle leaves for the paper strategies (paper/engine.ts): its record and the answers it bought. */
+export interface AfterSelect {
+  chain: ChainId;
+  /** Null when the cycle threw or another one was running. */
+  run: SelectRun | null;
+  bought: Bought[];
+}
+/** Work that follows the live work and never holds it up: not awaited, and an error in it stops here. */
+let after: { select?: (a: AfterSelect) => Promise<void>; review?: (nowMs: number) => Promise<void> } = {};
+export function setAfterLive(h: typeof after): void {
+  after = h;
+}
+const follow = (name: string, f: () => Promise<void> | undefined) => {
+  try {
+    void Promise.resolve(f()).catch((e) => console.warn(`[TRADING] after ${name}: ${err(e)}`));
+  } catch (e) {
+    console.warn(`[TRADING] after ${name}: ${err(e)}`);
+  }
+};
+/** Whether a live cycle or exit review is running now. */
+export const liveBusy = () => exiting || selecting.size > 0;
 
 const selecting = new Set<ChainId>();
 
@@ -513,6 +537,7 @@ async function runSelect(chain: ChainOps, opts: SelectOptions): Promise<SelectRu
     r.research.skipped.push(...res.skipped);
     r.research.considered += list.length;
     for (const b of res.bought) r.research.bought.push(summarize(b));
+    opts.onBought?.(res.bought);
     await state.addDay(day, { data_usd: res.spentUsd + res.pendingUsd }, chain.prefix);
     return res;
   };
@@ -1398,6 +1423,7 @@ export async function tick(nowMs = Date.now()): Promise<void> {
   if (nowMs - lastExit >= cfg.exitEveryMs - 5_000) {
     lastExit = nowMs;
     await exitReview(nowMs).catch((e) => console.warn(`[TRADING] exit review: ${err(e)}`));
+    follow("review", () => after.review?.(nowMs));
   }
   if (!cfg.select) return;
   for (const id of cfg.chains) {
@@ -1405,7 +1431,12 @@ export async function tick(nowMs = Date.now()): Promise<void> {
     const last = await state.getString(lastKey(chain));
     if (last && nowMs - Date.parse(last) < cfg.selectEveryMs - 5_000) continue;
     await state.setString(lastKey(chain), new Date(nowMs).toISOString(), 7 * 86_400);
-    await selectCycle({ chain: id }).catch((e) => console.warn(`[TRADING] ${chain.label} select: ${err(e)}`));
+    const bought: Bought[] = [];
+    const run = await selectCycle({ chain: id, onBought: (b) => bought.push(...b) }).catch((e) => {
+      console.warn(`[TRADING] ${chain.label} select: ${err(e)}`);
+      return null;
+    });
+    follow("select", () => after.select?.({ chain: id, run, bought }));
   }
 }
 
