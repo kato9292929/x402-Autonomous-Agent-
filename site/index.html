@@ -29,6 +29,7 @@
       <a href="#paid">Paid APIs</a>
       <a href="#external" data-ja="外部の購入" data-en="External">External</a>
       <a href="#run" data-ja="毎朝の実行" data-en="Daily run">Daily run</a>
+      <a href="/updates">Updates</a>
     </nav>
     <div class="nav__right">
       <button class="nav__btn nav__cta" type="button" id="endpoints-open" aria-expanded="false" aria-controls="endpoints">
@@ -85,6 +86,19 @@
           <div class="kpi"><dt data-ja="他社への支払い · 7日" data-en="Paid to third parties · 7 days">Paid to third parties · 7 days</dt><dd id="kpi-third">—</dd><span class="kpi__sub" id="kpi-third-sub"></span></div>
           <div class="kpi"><dt data-ja="自社への支払い · 7日" data-en="Paid to our own APIs · 7 days">Paid to our own APIs · 7 days</dt><dd id="kpi-own">—</dd><span class="kpi__sub" id="kpi-own-sub"></span></div>
         </dl>
+      </div>
+    </section>
+
+    <!-- ── The latest update: the picture carries its own headline and button. ── -->
+    <section class="upd" aria-label="Latest update">
+      <div class="wrap">
+        <a class="upd__link" href="/updates/2026-12-30">
+          <picture>
+            <source media="(max-width: 720px)" srcset="/updates/2026-12-30-banner-mobile.webp" width="1080" height="1410" />
+            <img src="/updates/2026-12-30-banner.webp" width="2000" height="857" decoding="async" loading="lazy"
+                 alt="A phone showing the services x402 Autonomous Agent uses, connected to three steps: buy data, Claude decides, code checks and executes. Read the update." />
+          </picture>
+        </a>
       </div>
     </section>
 
@@ -231,6 +245,7 @@
     <div class="wrap foot__inner">
       <span class="foot__brand">x402 Autonomous Agent · <a href="https://x402jp.com" target="_blank" rel="noopener">x402 Inc.</a></span>
       <nav class="foot__links">
+        <a href="/updates">Updates</a>
         <a href="https://agentpay.x402jp.com" target="_blank" rel="noopener">AgentPay402</a>
         <a href="https://probe.x402jp.com" target="_blank" rel="noopener">Seller Probe</a>
         <a href="#" data-open-endpoints>Endpoints</a>
@@ -280,6 +295,7 @@
         <a class="menu__link" href="#paid"><span class="menu__linkText">Paid APIs</span></a>
         <a class="menu__link" href="#external"><span class="menu__linkText" data-ja="外部の購入" data-en="External">External</span></a>
         <a class="menu__link" href="#run"><span class="menu__linkText" data-ja="毎朝の実行" data-en="Daily run">Daily run</span></a>
+        <a class="menu__link" href="/updates"><span class="menu__linkText">Updates</span></a>
         <a class="menu__link" href="#" data-open-endpoints><span class="menu__linkText">Endpoints</span></a>
       </nav>
 

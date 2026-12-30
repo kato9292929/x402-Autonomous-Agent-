@@ -866,7 +866,7 @@ function v1Row(r) {
   });
 }
 
-const CG_ATTR = '<a class="cg-attr" href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">Data by CoinGecko API</a>';
+const DATA_ATTR = '<a class="cg-attr" href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">Data by CoinGecko API</a> · <a class="cg-attr" href="https://www.nansen.ai/" target="_blank" rel="noopener">Powered by Nansen API</a>';
 /** "CoinGecko $0.120 · Nansen $0.480": the data cost per seller. */
 const sellerSplit = (m) => {
   const xs = Object.entries(m || {}).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
@@ -994,7 +994,7 @@ async function loadTrading() {
       <div class="pnl__chains" id="pnl-chains"></div>` + walletLine;
     paintHeadline();
     const last = tk.selects && tk.selects[0];
-    document.getElementById('trading-when').innerHTML = `${esc(last ? jstTime(last.at) : runs[0] ? jstTime(runs[0].at) : 'not started')} · ${CG_ATTR}`;
+    document.getElementById('trading-when').innerHTML = `${esc(last ? jstTime(last.at) : runs[0] ? jstTime(runs[0].at) : 'not started')} · ${DATA_ATTR}`;
     const parts = [];
     for (const [id, label] of [['base', 'Base'], ['solana', 'Solana']]) {
       const held = pos.filter((x) => chainOf(x) === id);
@@ -1004,14 +1004,14 @@ async function loadTrading() {
       parts.push(`<li class="settle__chain">${esc(label)}</li>`);
       if (held.length) parts.push(group('Held'), ...held.filter((x) => !x.dryRun).map(positionRow), ...held.filter((x) => x.dryRun).map(positionRow));
       if (sold.length) parts.push(group('Sold'), ...sold.slice(0, 15).map(exitRow));
-      if (sel.length) parts.push(`<li class="settle__group">Selection (every 3 hours) · ${CG_ATTR}</li>`, ...sel.slice(0, 16).map(selectRow));
+      if (sel.length) parts.push(`<li class="settle__group">Selection (every 3 hours) · ${DATA_ATTR}</li>`, ...sel.slice(0, 16).map(selectRow));
       if (id === 'base' && runs.length) parts.push(group('V1: large swaps in the WETH pool'), ...runs.slice(0, 10).map(v1Row));
     }
     if (!parts.length) {
       list.innerHTML = empty('No runs yet. It starts in dry-run mode (buys the data, asks Claude, quotes and signs, sends nothing).');
       return;
     }
-    list.innerHTML = parts.join('') + note('Trading P&amp;L = realized on sells + unrealized (each held token quoted back to USDC where it was bought — Uniswap or KyberSwap on Base, Jupiter on Solana — refreshed every 5 minutes). The costs of the trial (x402 data, gas, Claude) are counted apart, in the track record. Sells are made by code, not Claude: +20% take profit, −5% stop loss, or after 48 hours; once a token has been up 10% in two checks in a row, it is sold at +5% or below instead of −5% (profit lock); tokenized stocks +5%, −3% or after 5 US trading days, and only the stop loss while the US market is closed (new stock buys wait for the open). Dry runs: paper fills from the quote, paper gas from its estimate; their data and Claude costs are real. Market data: ' + CG_ATTR + '.');
+    list.innerHTML = parts.join('') + note('Trading P&amp;L = realized on sells + unrealized (each held token quoted back to USDC where it was bought — Uniswap or KyberSwap on Base, Jupiter on Solana — refreshed every 5 minutes). The costs of the trial (x402 data, gas, Claude) are counted apart, in the track record. Sells are made by code, not Claude: +20% take profit, −5% stop loss, or after 48 hours; once a token has been up 10% in two checks in a row, it is sold at +5% or below instead of −5% (profit lock); tokenized stocks +5%, −3% or after 5 US trading days, and only the stop loss while the US market is closed (new stock buys wait for the open). Dry runs: paper fills from the quote, paper gas from its estimate; their data and Claude costs are real. Market data: ' + DATA_ATTR + '.');
   } catch (e) { list.innerHTML = empty(`Could not load (${e})`); }
 }
 loadTrading();
@@ -1118,6 +1118,7 @@ async function loadPerf() {
       ${esc(L('手動指定', 'Manual'))}: ${esc(tally(p.manual))} · ${esc(L('実現', 'realized'))} ${sgn(p.manual.realizedUsd)} · ${esc(L('含み', 'unrealized'))} ${sgn(p.manual.unrealizedUsd)}<br>
       ${esc(L(`判断 ${t.decisions} 回（選定 ${t.cycles} 回）`, `${t.decisions} decisions (${t.cycles} cycles)`))}${p.byEvidence ? `<br>${esc(L('判断の根拠', 'Resting on'))}: Nansen ${esc(tally(p.byEvidence.nansen))} · ${esc(L('SEC 開示（EDINET402）', 'SEC filings (EDINET402)'))} ${esc(tally(p.byEvidence.edinet))}` : ''}</p>
       <p class="perf__line">${cfLine}</p>
+      <p class="perf__line">${DATA_ATTR}</p>
       ${group}
       ${bySource}
       ${list}

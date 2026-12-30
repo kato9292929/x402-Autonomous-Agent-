@@ -22,10 +22,12 @@ import { loadSweepItems } from "./store/sweep-items";
 import { loadProbeRuns } from "./store/probe-store";
 import { buildPaidList } from "./paid-apis";
 import { scheduledBuysStopped } from "./scheduled-buys";
-import { isSiteAsset as siteAsset } from "./site-assets";
+import { isSiteAsset as siteAsset, isUpdateImage } from "./site-assets";
+import { articlePage, articles, listPage } from "./updates";
+import { publicRuns } from "./store/nansen-labels";
 import { loadEventReviews, loadEventRuns, loadExitRuns, loadPerformanceRuns, loadPositions, loadSelectRuns, poolPriceUsd, summarizeEvents, walletHoldings } from "./store/event-store";
 import { buildPerformance } from "./store/performance";
-import { buildLog, dayPage, daysOf, indexPage, jsonFeed, rssFeed, type LogEntry } from "./store/decision-log";
+import { ATTRIBUTION, buildLog, dayPage, daysOf, indexPage, jsonFeed, rssFeed, type LogEntry } from "./store/decision-log";
 import * as morpho from "./trading/morpho";
 import * as tradingState from "./trading/state";
 import { buildLedger, buildTokenLedger } from "./store/event-ledger";
@@ -200,7 +202,7 @@ let logCache: { at: number; value: LogEntry[] } | null = null;
 async function decisionLog(): Promise<LogEntry[]> {
   if (logCache && Date.now() - logCache.at < 20_000) return logCache.value;
   const [{ selects, exits }, runs] = await Promise.all([loadPerformanceRuns(), tradingState.listRange<morpho.MorphoRun>(morpho.MORPHO_RUNS_KEY).catch(() => [] as morpho.MorphoRun[])]);
-  logCache = { at: Date.now(), value: buildLog({ selects, exits, morpho: runs }) };
+  logCache = { at: Date.now(), value: buildLog({ selects: await publicRuns(selects), exits, morpho: runs }) };
   return logCache.value;
 }
 
@@ -560,19 +562,37 @@ export function startHttpServer(): void {
         ".json": "application/json; charset=utf-8",
         ".png": "image/png",
         ".ico": "image/x-icon",
+        ".webp": "image/webp",
+        ".jpg": "image/jpeg",
       };
       try {
         const body = fs.readFileSync(filePath);
         res.setHeader("Content-Type", types[path.extname(filePath)] ?? "application/octet-stream");
         // The operators' logos (site/logos) come from other sites: an SVG opened on its own runs no script.
         if (path.extname(filePath) === ".svg") res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:");
-        res.setHeader("Cache-Control", "no-store");
+        // An update's pictures do not change under the same name; everything else is read fresh.
+        res.setHeader("Cache-Control", isUpdateImage(urlPath) ? "public, max-age=86400" : "no-store");
         res.writeHead(200);
         res.end(body);
       } catch {
         res.writeHead(404);
         res.end("not found");
       }
+      return;
+    }
+
+    // The update articles: a list and one page per file in site/updates (updates.ts).
+    const update = urlPath.match(/^\/updates(?:\/([a-z0-9][a-z0-9-]*)?)?$/);
+    if (update && req.method === "GET") {
+      const list = articles();
+      const one = update[1] ? list.find((a) => a.slug === update[1]) : null;
+      if (update[1] && !one) {
+        res.writeHead(404);
+        res.end("not found");
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=60" });
+      res.end(one ? articlePage(one) : listPage(list));
       return;
     }
 
@@ -739,7 +759,7 @@ export function startHttpServer(): void {
             res.end(rssFeed(entries));
           } else if (urlPath === "/api/decisions") {
             const q = new URL(req.url ?? "/", "http://x").searchParams.get("day");
-            sendJson(res, 200, { days: daysOf(entries), entries: q ? entries.filter((e) => e.day === q) : entries.slice(0, 100) });
+            sendJson(res, 200, { attribution: ATTRIBUTION, days: daysOf(entries), entries: q ? entries.filter((e) => e.day === q) : entries.slice(0, 100) });
           } else {
             res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
             res.end(day ? dayPage(day, entries, daysOf(entries)) : indexPage(entries));
@@ -827,7 +847,8 @@ export function startHttpServer(): void {
     // The track record since the $50 / $100 caps went live (store/performance.ts): public facts only.
     if (urlPath === "/api/trading/performance" && req.method === "GET") {
       Promise.all([loadPerformanceRuns(), loadPositions(), tradingSelect.ensurePerformanceSince(), morphoNow()])
-        .then(([{ selects, exits }, positions, since, mo]) => {
+        .then(async ([{ selects: kept, exits }, positions, since, mo]) => {
+          const selects = await publicRuns(kept);
           const cfg = tradingSettings();
           res.setHeader("Access-Control-Allow-Origin", "*");
           sendJson(res, 200, buildPerformance({ selects, exits, positions, since, caps: { buyMaxUsd: cfg.buyMaxUsd, heldMaxUsd: cfg.heldMaxUsd, maxTokens: cfg.maxTokens }, morpho: mo.runs.length ? morpho.morphoTotals(mo.runs, mo.assetsUsd, since) : null }));
@@ -895,6 +916,8 @@ export function startHttpServer(): void {
           });
           const total = (v1: Part, v2: Part) => add(v1, v2);
           const byAcc = new Map(ledger.runs.map((a) => [a.runId, a]));
+          // Without Nansen's wallet labels and the tracked wallets' trades (store/nansen-labels.ts).
+          const shownSelects = await publicRuns(selects.slice(0, 40));
           res.setHeader("Access-Control-Allow-Origin", "*");
           sendJson(res, 200, {
             summary: summarizeEvents(runs, reviews),
@@ -909,9 +932,9 @@ export function startHttpServer(): void {
               },
               all: { live: add(ledger.live, tokens.live, sol.live), paper: add(ledger.paper, tokens.paper, sol.paper) },
               positions,
-              selects: selects.slice(0, 40),
+              selects: shownSelects,
               exits: exits.slice(0, 50),
-              attribution: "Data by CoinGecko API and Nansen",
+              attribution: ATTRIBUTION,
             },
             wallets: wallets ? { ...wallets, solana: process.env.CIRCLE_SOLANA_WALLET_ADDRESS ?? selects.find((r) => r.chain === "solana")?.wallets?.x402 ?? null, holdings: eventsMarket.holdings } : null,
             runs: runs.slice(0, 50).map((r) => ({ ...r, review: byRun.get(r.id) ?? null, accounting: byAcc.get(r.id) ?? null })),

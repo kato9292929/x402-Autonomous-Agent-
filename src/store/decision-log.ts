@@ -15,6 +15,9 @@ import type { SelectRunRecord, ExitRunRecord } from "./event-store";
 import type { MorphoRun } from "../trading/morpho";
 
 export const SITE = "https://aa.x402jp.com";
+/** The data sellers' credits, for JSON answers and feeds. */
+export const ATTRIBUTION = "Data by CoinGecko API (https://www.coingecko.com/en/api). Powered by Nansen API (https://www.nansen.ai/)";
+const NANSEN_LINK = `<a href="https://www.nansen.ai/" target="_blank" rel="noopener">Powered by Nansen API</a>`;
 type Chain = "base" | "solana";
 
 export interface LogCite {
@@ -200,6 +203,8 @@ function entryHtml(e: LogEntry): string {
       parts.push(`<ol class="claims">${e.claims
         .map((c) => `<li><p>${esc(c.claim)}</p><ul>${c.cites.map((x) => `<li><code>${esc(x.id)}</code> = <b>${esc(x.value)}</b> <span class="src">${x.paid === "computed" ? "AA の計算（見積り・上限）" : `${esc(x.seller ?? "")}${x.tx ? ` · 決済 ${link(x.txUrl, short(x.tx))}` : x.paid === "free" ? " · 無料" : ""}`}</span></li>`).join("")}</ul></li>`)
         .join("")}</ol>`);
+      // Beside the wallets' trades and flows it quotes.
+      if (e.claims.some((c) => c.cites.some((x) => x.id.startsWith("nansen.")))) parts.push(`<p class="counts">${NANSEN_LINK}</p>`);
     } else if (e.decision?.reason && e.stage?.claude) parts.push(`<p>${esc(e.decision.reason)}</p>`);
     if (e.claude) parts.push(`<p class="counts">Claude：${esc(e.claude.calls)} 回・入力 ${esc(e.claude.inputTokens.toLocaleString("en-US"))} トークン・出力 ${esc(e.claude.outputTokens.toLocaleString("en-US"))} トークン・${esc(e.claude.costUsd === null ? "—" : `$${e.claude.costUsd.toFixed(3)}`)}</p>`);
     if (e.check) parts.push(`<p class="check"><b>引用の照合</b> ${e.check.result === "ok" ? "一致" : "不一致（買わず）"}${e.check.retried ? "・出し直しあり" : ""}${e.check.failures.length ? `：${e.check.failures.map((f) => esc(`${f.kind} ${f.detail}`)).join(" / ")}` : ""}</p>`);
@@ -233,7 +238,7 @@ function page(title: string, body: string): string {
   return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><link rel="alternate" type="application/feed+json" title="AA 判断の記録" href="/decisions/feed.json"><link rel="alternate" type="application/rss+xml" title="AA 判断の記録" href="/decisions/feed.xml"><style>${STYLE}</style></head><body><main>${body}</main></body></html>`;
 }
 
-const INTRO = `<p class="sub">AA（x402 Autonomous Agent）の本番の判断を、出たそばから載せています。Claude は、その回に x402 で買ったデータ（CoinGecko・Nansen・EDINET402）を引用して判断し、コードが引用を照合します。売却と、待機中の USDC の Morpho への預け入れ・引き出しも同じ一覧です。<a href="/decisions/feed.json">JSON Feed</a> · <a href="/decisions/feed.xml">RSS</a> · <a href="/">aa.x402jp.com</a></p>`;
+const INTRO = `<p class="sub">AA（x402 Autonomous Agent）の本番の判断を、出たそばから載せています。Claude は、その回に x402 で買ったデータ（CoinGecko・Nansen・EDINET402）を引用して判断し、コードが引用を照合します。売却と、待機中の USDC の Morpho への預け入れ・引き出しも同じ一覧です。<a href="/decisions/feed.json">JSON Feed</a> · <a href="/decisions/feed.xml">RSS</a> · <a href="/">aa.x402jp.com</a><br>${NANSEN_LINK} · <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">Data by CoinGecko API</a></p>`;
 
 export function dayPage(day: string, entries: LogEntry[], days: string[]): string {
   const list = entries.filter((e) => e.day === day);
@@ -264,7 +269,7 @@ export function jsonFeed(entries: LogEntry[], n = 50): unknown {
     title: "AA 判断の記録",
     home_page_url: `${SITE}/decisions`,
     feed_url: `${SITE}/decisions/feed.json`,
-    description: "AA（x402 Autonomous Agent）の本番の判断・売却・Morpho の預け入れと引き出し。判断ごとに、Claude の主張と引用したデータ（値・売り手・決済 tx）、照合の結果。",
+    description: "AA（x402 Autonomous Agent）の本番の判断・売却・Morpho の預け入れと引き出し。判断ごとに、Claude の主張と引用したデータ（値・売り手・決済 tx）、照合の結果。" + ` ${ATTRIBUTION}`,
     language: "ja",
     items: entries.slice(0, n).map((e) => ({
       id: `${SITE}/decisions/${e.day}#${e.id}`,
@@ -285,5 +290,5 @@ export function rssFeed(entries: LogEntry[], n = 50): string {
     .slice(0, n)
     .map((e) => `<item><title>${x(e.title)}</title><link>${SITE}/decisions/${e.day}#${encodeURIComponent(e.id)}</link><guid isPermaLink="false">${x(e.id)}</guid><pubDate>${new Date(e.at).toUTCString()}</pubDate><description>${x(summary(e))}</description></item>`)
     .join("");
-  return `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>AA 判断の記録</title><link>${SITE}/decisions</link><description>AA（x402 Autonomous Agent）の本番の判断・売却・Morpho の預け入れと引き出し</description><language>ja</language>${items}</channel></rss>`;
+  return `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>AA 判断の記録</title><link>${SITE}/decisions</link><description>AA（x402 Autonomous Agent）の本番の判断・売却・Morpho の預け入れと引き出し。${ATTRIBUTION}</description><language>ja</language>${items}</channel></rss>`;
 }
