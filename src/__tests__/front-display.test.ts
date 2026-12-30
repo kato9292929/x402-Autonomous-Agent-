@@ -46,5 +46,8 @@ test("the server serves every logo the page can ask for, and nothing outside the
     assert.ok(isSiteAsset(`/${f}`), f);
     assert.ok(fs.existsSync(path.join(process.cwd(), "site", f)), f);
   }
+  const hero = [...fs.readFileSync(path.join(process.cwd(), "site", "index.html"), "utf8").matchAll(/\/hero\/[a-z0-9-]+\.webp/g)].map((m) => m[0]);
+  assert.ok(hero.length >= 2);
+  for (const f of hero) assert.ok(isSiteAsset(f) && fs.existsSync(path.join(process.cwd(), "site", f)), f);
   for (const bad of ["/logos/../../package.json", "/logos/a/b.png", "/logos/", "/logos/.env", "/package.json"]) assert.equal(isSiteAsset(bad), false, bad);
 });
