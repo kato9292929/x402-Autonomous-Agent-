@@ -27,10 +27,11 @@ Every token goes through the live filters (`filterPools`, `filterStocks`), the b
 | Exit | Take profit | Stop loss | Profit lock | Limit |
 |---|---|---|---|---|
 | `current` | +20% | −5% | two quotes in a row at +10%, then sold at +5% | 48h |
+| `runner` | +20% | −5% | as `current` | at 48h: sold unless up 2% or more; then kept until 5% below its highest value since, 7 days at most |
 | `short` | +5% | −5% | none | 12h |
 | `stock` | +5% | −3% (also while the market is closed) | none | 5 US trading days |
 
-Every entry but `stock` is bought once and sold both ways: 12 sets, and `stock` makes 13. The live `exitRule` and `lockAfter` decide, with these values (`config/paper-strategies.json`).
+Every entry but `stock` is bought once and sold three ways: 18 sets, and `stock` makes 19. `runner` (since 2026-12-31) asks whether the 48-hour limit sells winners too early. It copies `current`'s buys and takes no part in the choice, so the other 13 sets pick as they did before it; a token it still holds, or a full book, is skipped. The live `exitRule` and `lockAfter` decide, with these values (`config/paper-strategies.json`).
 
 ## Money and records
 
@@ -48,7 +49,7 @@ A cycle whose live run bought data uses that data. When the live run bought none
 
 ## Results
 
-`GET /api/trading/paper` with `Authorization: Bearer $TRADING_TRIGGER_TOKEN` (`?runs=N` for more cycles). For each set: P&L (realized and unrealized), sells, wins and losses, the average per sell, sells by reason, the P&L without the best single trade, and the difference from `random` sold the same way. The data bought for the paper strategies is given apart and is in no P&L.
+`GET /api/trading/paper` with `Authorization: Bearer $TRADING_TRIGGER_TOKEN` (`?runs=N` for more cycles). For each set: P&L (realized and unrealized), sells, wins and losses, the average per sell, sells by reason, the P&L without the best single trade, and the difference from `random` sold the same way. `runnerVsCurrent` compares the buys that `runner` and `current` made together and have both sold. The data bought for the paper strategies is given apart and is in no P&L.
 
 `candidate: true` marks a set that meets all four: 20 sells or more, a positive P&L, still positive without its best trade, and a higher average per sell than `random` sold the same way. `stock` is compared with buying every eligible tokenized stock, the same amount each, whenever it buys one.
 

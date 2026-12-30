@@ -22,7 +22,7 @@ import * as state from "../state";
 import { blocked, exitRule, liveBusy, lockAfter, type AfterSelect } from "../select";
 import { COMBOS, paperConfig, paperDataDailyUsd, paperOn, STOCK_ALL, TOKEN_ENTRIES, type Entry, type ExitName, type PaperConfig } from "./config";
 import { eligibleStocks, pickAll, stockPick, tokensNeedingInfo, type CycleData, type Pick, type Picks } from "./strategies";
-import { BOOKS, openPositions, paperDayPrefix, recordExit, recordRun, savePositions, type PaperPosition, type PaperRun } from "./book";
+import { BOOKS, openPositions, paperDayPrefix, recordExit, recordRun, savePositions, type PaperPosition, type PaperReason, type PaperRun } from "./book";
 
 const r6 = (n: number) => Math.round(n * 1e6) / 1e6;
 const err = (e: unknown) => String(e instanceof Error ? e.message : e).slice(0, 200);
@@ -218,8 +218,10 @@ async function buyFor(entry: Entry, p: Picks, c: BuyCtx): Promise<boolean> {
   const rec: PaperRun["picks"][number] = { entry, candidates: p.order.map((x) => x.token), picked: null, boughtBy: [], note: null, excluded: [...p.excluded] };
   c.run.picks.push(rec);
   const books = await Promise.all(COMBOS.filter((x) => x.entry === entry).map(async (x) => ({ id: x.id, open: await openPositions(x.id) })));
-  const room = books.filter((b) => b.open.length < c.cfg.maxPositions);
-  const full = books.filter((b) => !room.includes(b)).map((b) => b.id);
+  // runner copies what current buys: it takes no part in the choice, so the other sets pick as they would without it.
+  const runner = books.find((b) => b.id === `${entry}-runner`);
+  const room = books.filter((b) => b !== runner && b.open.length < c.cfg.maxPositions);
+  const full = books.filter((b) => b.open.length >= c.cfg.maxPositions).map((b) => b.id);
   if (full.length) rec.note = `full (${c.cfg.maxPositions} held): ${full.join(", ")}`;
   if (!room.length) return false;
   if (!p.order.length) {
@@ -239,7 +241,9 @@ async function buyFor(entry: Entry, p: Picks, c: BuyCtx): Promise<boolean> {
       continue;
     }
     rec.picked = { token: x.token, symbol: x.symbol };
-    for (const b of room) {
+    const current = room.some((b) => b.id === `${entry}-current`);
+    const copies = runner && current && runner.open.length < c.cfg.maxPositions && !runner.open.some((o) => o.chain === c.chain.id && o.token === x.token);
+    for (const b of copies ? [...room, runner] : room) {
       await savePositions(b.id, [...b.open, position(b.id, x, t, c)]);
       rec.boughtBy.push(b.id);
     }
@@ -361,7 +365,7 @@ export function review(nowMs = Date.now()): Promise<void> {
 
 /** The exit rule's settings in the live exitRule's terms. */
 function rules(cfg: PaperConfig, exit: ExitName) {
-  const t = exit === "short" ? cfg.exits.short : cfg.exits.current;
+  const t = exit === "short" ? cfg.exits.short : exit === "runner" ? cfg.exits.runner : cfg.exits.current;
   return {
     takeProfitPct: t.takeProfitPct,
     stopLossPct: t.stopLossPct,
@@ -372,6 +376,22 @@ function rules(cfg: PaperConfig, exit: ExitName) {
     stockStopLossPct: cfg.exits.stock.stopLossPct,
     stockMaxHoldDays: cfg.exits.stock.maxHoldTradingDays,
   };
+}
+
+/**
+ * runner, once exitRule keeps the position: at checkH it is sold as current is unless it is up
+ * minPct or more; from then on it is sold trailPct below the highest value since. Null = keep.
+ */
+export function runnerRule(p: { openedAt: string; runningSince?: string; peakUsd?: number }, valueUsd: number, pnlPct: number, x: PaperConfig["exits"]["runner"], nowMs: number): PaperReason | null {
+  if (nowMs - Date.parse(p.openedAt) < x.checkH * 3_600_000) return null;
+  if (!p.runningSince) {
+    if (pnlPct < x.minPct) return "expiry";
+    p.runningSince = new Date(nowMs).toISOString();
+    p.peakUsd = valueUsd;
+    return null;
+  }
+  p.peakUsd = Math.max(p.peakUsd ?? valueUsd, valueUsd);
+  return valueUsd <= p.peakUsd * (1 - x.trailPct / 100) + 1e-9 ? "trailing_stop" : null;
 }
 
 async function runReview(nowMs: number, s: Signal): Promise<void> {
@@ -424,7 +444,8 @@ async function runReview(nowMs: number, s: Signal): Promise<void> {
       const r = rules(cfg, exit);
       const stock = exit === "stock";
       if (r.lockTriggerPct !== null) Object.assign(p, lockAfter({ ...p, stock }, pnlPct, { lockTriggerPct: r.lockTriggerPct }, nowMs));
-      const why = valueUsd === null ? null : exitRule({ openedAt: p.openedAt, stock, lockedAt: p.lockedAt }, pnlPct, r, nowMs, market);
+      const byRule: PaperReason | null = valueUsd === null ? null : exitRule({ openedAt: p.openedAt, stock, lockedAt: p.lockedAt }, pnlPct, r, nowMs, market);
+      const why = byRule ?? (exit === "runner" && valueUsd !== null ? runnerRule(p, valueUsd, pnlPct!, cfg.exits.runner, nowMs) : null);
       if (!why || valueUsd === null) continue;
       if (paused === null) paused = chain.tokenFacts ? !!(await chain.tokenFacts(token).catch(() => null))?.paused : false;
       if (paused) continue;

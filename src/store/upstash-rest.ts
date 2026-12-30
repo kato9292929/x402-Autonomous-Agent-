@@ -33,6 +33,8 @@ export async function upstashCommand<T = unknown>(
       "Content-Type": "application/json",
     },
     body: JSON.stringify(command),
+    // A request that hangs must not hold up the exit review.
+    signal: AbortSignal.timeout(20_000),
   });
 
   if (!res.ok) {

@@ -814,6 +814,14 @@ export function startHttpServer(): void {
       return;
     }
 
+    // For the watch outside (.github/workflows/trading-watch.yml): from memory, so it answers while Upstash does not.
+    if (urlPath === "/api/trading/health" && req.method === "GET") {
+      res.setHeader("Cache-Control", "no-store");
+      const h = tradingSelect.tradingHealth();
+      sendJson(res, h.ok ? 200 : 503, h);
+      return;
+    }
+
     if (urlPath === "/api/trading/status" && req.method === "GET") {
       Promise.all([trading.status(), tradingSelect.selectStatus()])
         .then(([v1, select]) => ({ ...v1, select }))

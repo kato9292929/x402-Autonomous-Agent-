@@ -7,7 +7,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 export type Entry = "flow" | "trend" | "rebound" | "major" | "random" | "claude" | "stock";
-export type ExitName = "current" | "short" | "stock";
+export type ExitName = "current" | "short" | "runner" | "stock";
 /** An entry sold by one exit rule: "flow-current", …; the stocks have one, "stock". */
 export interface Combo {
   id: string;
@@ -22,6 +22,12 @@ export interface TokenExit {
   lockFloorPct: number | null;
   maxHoldH: number;
 }
+/** Like current, but a position up minPct or more at checkH is kept until trailPct below its highest value since, maxHoldH at the latest. */
+export interface RunnerExit extends TokenExit {
+  checkH: number;
+  minPct: number;
+  trailPct: number;
+}
 
 export interface PaperConfig {
   virtualUsd: number;
@@ -29,7 +35,7 @@ export interface PaperConfig {
   maxPositions: number;
   gasUsdPerSwap: { base: number; solana: number };
   entries: { flow: { minNetflow24hUsd: number }; trend: { maxH24Pct: number }; rebound: { maxH24Pct: number }; major: { minH24Pct: number }; maxRoundTripsTried: number };
-  exits: { current: TokenExit; short: TokenExit; stock: { takeProfitPct: number; stopLossPct: number; maxHoldTradingDays: number } };
+  exits: { current: TokenExit; short: TokenExit; runner: RunnerExit; stock: { takeProfitPct: number; stopLossPct: number; maxHoldTradingDays: number } };
   review: { slowEveryMin: number; slowForMin: number; slowTokensPerChain: number };
   minSells: number;
 }
@@ -43,6 +49,7 @@ export const DEFAULT_PAPER: PaperConfig = {
   exits: {
     current: { takeProfitPct: 20, stopLossPct: 5, lockTriggerPct: 10, lockFloorPct: 5, maxHoldH: 48 },
     short: { takeProfitPct: 5, stopLossPct: 5, lockTriggerPct: null, lockFloorPct: null, maxHoldH: 12 },
+    runner: { takeProfitPct: 20, stopLossPct: 5, lockTriggerPct: 10, lockFloorPct: 5, maxHoldH: 168, checkH: 48, minPct: 2, trailPct: 5 },
     stock: { takeProfitPct: 5, stopLossPct: 3, maxHoldTradingDays: 5 },
   },
   review: { slowEveryMin: 15, slowForMin: 120, slowTokensPerChain: 40 },
@@ -72,10 +79,10 @@ export const paperDataDailyUsd = (env: Record<string, string | undefined> = proc
 };
 
 export const TOKEN_ENTRIES: Entry[] = ["flow", "trend", "rebound", "major", "random", "claude"];
-/** The 13: six entries sold two ways, and the stocks. */
+/** The 19: six entries sold three ways, and the stocks. */
 export const COMBOS: Combo[] = [
-  ...TOKEN_ENTRIES.flatMap((entry) => (["current", "short"] as const).map((exit) => ({ id: `${entry}-${exit}`, entry, exit }))),
+  ...TOKEN_ENTRIES.flatMap((entry) => (["current", "short", "runner"] as const).map((exit) => ({ id: `${entry}-${exit}`, entry, exit }))),
   { id: "stock", entry: "stock", exit: "stock" },
 ];
-/** Every eligible stock bought whenever "stock" buys one: what "stock" is compared with. Not one of the 13. */
+/** Every eligible stock bought whenever "stock" buys one: what "stock" is compared with. Not one of the 19. */
 export const STOCK_ALL: Combo = { id: "stock-all", entry: "stock", exit: "stock" };
