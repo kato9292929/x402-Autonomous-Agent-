@@ -39,21 +39,22 @@
     "@arcium-hq/client": "0.15.0",
     "@circle-fin/developer-controlled-wallets": "^10.8.0",
     "@morpho-org/cli": "0.2.0",
-    "@payai/facilitator": "2.4.3",
-    "@solana/kit": "6.9.0",
+    "@payai/facilitator": "2.4.6",
+    "@solana/kit": "8.7.0",
     "@solana/web3.js": "1.98.4",
     "@types/node": "22.10.7",
     "@types/node-cron": "3.0.11",
     "@worldcoin/idkit-core": "^4.1.8",
-    "@x402/core": "2.13.0",
-    "@x402/evm": "2.13.0",
-    "@x402/fetch": "2.13.0",
-    "@x402/svm": "2.15.0",
+    "@x402/core": "2.35.0",
+    "@x402/evm": "2.35.0",
+    "@x402/fetch": "2.35.0",
+    "@x402/svm": "2.35.0",
     "dotenv": "16.4.7",
     "node-cron": "3.0.3",
     "qrcode": "^1.5.4",
     "typescript": "5.7.3",
-    "zod": "3.25.76"
+    "viem": "2.50.4",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node-cron": "3.0.11",
@@ -62,5 +63,11 @@
   },
   "engines": {
     "node": ">=20.0.0"
+  },
+  "overrides": {
+    "toml": "5.0.1",
+    "viem": {
+      "ws": "8.23.4"
+    }
   }
 }
