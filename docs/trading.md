@@ -2,7 +2,7 @@
 
 AA's trading part runs inside the Railway server, next to the 06:00 run. Since 2026-12-06 (V2) it chooses what to trade from CoinGecko's Base trending pools:
 
-1. **Every 3 hours** (`TRADING_SELECT_EVERY_MIN`, 180) it buys the trending list over x402, filters it in code, checks each token can be sold back, and buys token info for the top three.
+1. **Every 3 hours** (`TRADING_SELECT_EVERY_MIN`, 180), and at once after a sale, it buys the trending list over x402, filters it in code, checks each token can be sold back, and buys token info for the top three.
 2. While the US market is open, the same cycle buys the market data of the **tokenized US stocks on Base** (base.org/stocks, 10 tokens) in one call, and checks those the same way.
 3. **Claude** reads that data and picks one token to buy, or none.
 4. It **buys** with USDC on Uniswap, or through **KyberSwap** when Uniswap has no route, within caps the code enforces.
@@ -13,6 +13,15 @@ AA is an internal test: the company's own money, the company as the buyer. Trade
 The code is in `src/trading/` (`select.ts`, `trending.ts`, `stocks.ts`, `venue.ts`, `kyber.ts`, `pick.ts`); state is kept in Upstash (`src/trading/state.ts`).
 
 **V1 is kept but off.** V1 (2026-12-05) woke on a large swap in the USDC/WETH pool and traded USDC ⇄ WETH (`agent.ts`, `watch.ts`). It runs only with `TRADING_WATCH=true`. Its records stay in `event_runs`, and its P&L is still added to the same total.
+
+## When a cycle runs
+
+Each chain's cycle runs every 3 hours. Since 2026-12-31 a live sale starts one early (`selectDue` in `select.ts`):
+
+- on the chain of the sale, in the same minute. A 48-hour sale comes minutes after the cycle that bought the token, so its place used to stay empty for about 3 hours;
+- on the other chain, 90 minutes after that (half the interval), so the two chains take turns.
+
+Either cycle starts the chain's 3 hours again. What was sold less than 90 minutes ago, or the same stock on the other chain, is left out of the candidates, so a stop loss is not bought straight back. The caps, the reserve and the data limits are the same as in any cycle, and the record's first note says which sale started it.
 
 ## V2: one select cycle
 

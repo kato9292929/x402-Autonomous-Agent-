@@ -18,7 +18,7 @@
 import type { Candidate } from "./pick";
 
 export const RANK_RULE =
-  "after the safety filters and the round trip: candidates the same as a held position left out (the same token, or the same stock on the other chain); a token already up the surge threshold or more in 24h goes after every other one; then by 24h volume ÷ liquidity, highest first, a tie to the smaller round-trip loss, no volume or liquidity last; the best of each source first (tokenized stocks, xStocks, trending, major tokens, Nansen), then the places left by rank";
+  "after the safety filters and the round trip: candidates the same as a held position, or as one sold in the last 90 minutes, left out (the same token, or the same stock on the other chain); a token already up the surge threshold or more in 24h goes after every other one; then by 24h volume ÷ liquidity, highest first, a tie to the smaller round-trip loss, no volume or liquidity last; the best of each source first (tokenized stocks, xStocks, trending, major tokens, Nansen), then the places left by rank";
 
 export type SourceGroup = "stocks" | "xstocks" | "trending" | "major" | "nansen" | "manual";
 
@@ -63,11 +63,13 @@ export function assetKey(symbol: string | null, stock: boolean): string | null {
 
 export function rankCandidates(
   cands: Candidate[],
-  o: { max: number; chain: "base" | "solana"; held: Array<{ token: string; symbol: string | null; stock?: boolean }>; isStock: (c: Candidate) => boolean; surgePct?: number }
+  o: { max: number; chain: "base" | "solana"; held: Array<{ token: string; symbol: string | null; stock?: boolean }>; sold?: Array<{ token: string; symbol: string | null; stock?: boolean }>; isStock: (c: Candidate) => boolean; surgePct?: number }
 ): { chosen: Candidate[]; ranking: Ranking } {
   const surge = o.surgePct ?? 30;
   const heldTokens = new Set(o.held.map((p) => p.token.toLowerCase()));
   const heldKeys = new Map(o.held.map((p) => [assetKey(p.symbol, !!p.stock), p.symbol ?? p.token] as const).filter(([k]) => k));
+  const soldTokens = new Set((o.sold ?? []).map((p) => p.token.toLowerCase()));
+  const soldKeys = new Set((o.sold ?? []).map((p) => assetKey(p.symbol, !!p.stock)).filter(Boolean));
   const row = (c: Candidate, why: string, rank = 0): RankRow => {
     const vol = c.pool.volume24hUsd ?? null;
     const liq = c.pool.reserveUsd ?? null;
@@ -81,6 +83,7 @@ export function rankCandidates(
     const k = assetKey(c.pool.base.symbol, o.isStock(c));
     if (heldTokens.has(c.pool.base.address.toLowerCase())) held.push(row(c, "already held"));
     else if (k && heldKeys.has(k)) held.push(row(c, `same as held ${heldKeys.get(k)}`));
+    else if (soldTokens.has(c.pool.base.address.toLowerCase()) || (k && soldKeys.has(k))) held.push(row(c, "just sold"));
     else open.push(c);
   }
   const scored = open.map((c, i) => ({ c, r: row(c, ""), i }));
