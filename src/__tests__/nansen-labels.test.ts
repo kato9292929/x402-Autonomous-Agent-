@@ -88,6 +88,9 @@ test("a leaderboard label said in words, with or without \"top\"", () => {
     ["a top-100 BBB leaderboard trader bought", "9Yk3mZqT… bought"],
     ["an AAA leaderboard wallet bought", `${REMOVED} bought`],
     ["not Smart Money leaderboard traders", "not Smart Money leaderboard traders"],
+    ["Several leaderboard wallets bought AAA, e.g. one leaderboard wallet net 5 USD", "Several wallets bought AAA, e.g. one wallet net 5 USD"],
+    ["Leaderboard traders bought; two wallets on the leaderboard sold", "traders bought; two wallets sold"],
+    ["a PnL leaderboard trader bought", "a PnL leaderboard trader bought"],
   ])
     assert.equal(redactText(said, ls, o), shown);
 });
