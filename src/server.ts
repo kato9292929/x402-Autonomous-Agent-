@@ -35,6 +35,7 @@ import * as tradingState from "./trading/state";
 import { buildLedger, buildTokenLedger } from "./store/event-ledger";
 import * as trading from "./trading/agent";
 import * as tradingSelect from "./trading/select";
+import { clean, deployCheck } from "./trading/deploy-check";
 import { paperReport } from "./trading/paper/report";
 import * as tradingChains from "./trading/chains";
 import type { SwapEvent } from "./trading/swaps";
@@ -811,6 +812,19 @@ export function startHttpServer(): void {
         .catch((err: unknown) => {
           if (!res.headersSent) sendJson(res, 500, { ok: false, error: String(err) });
         });
+      return;
+    }
+
+    // After a deploy that changes the payment, signing or trading packages (Bearer): once, trading/deploy-check.ts.
+    if (urlPath === "/api/trading/deploy-check" && req.method === "POST") {
+      if (!tradingAuthorized(req)) {
+        sendJson(res, 401, { ok: false, error: "unauthorized" });
+        return;
+      }
+      res.setHeader("Cache-Control", "no-store");
+      deployCheck()
+        .then((r) => sendJson(res, r.status, r.body))
+        .catch((err: unknown) => sendJson(res, 500, { ok: false, error: clean(err) }));
       return;
     }
 

@@ -23,6 +23,12 @@ Each chain's cycle runs every 3 hours. Since 2026-12-31 a live sale starts one e
 
 Either cycle starts the chain's 3 hours again. What was sold less than 90 minutes ago, or the same stock on the other chain, is left out of the candidates, so a stop loss is not bought straight back. The caps, the reserve and the data limits are the same as in any cycle, and the record's first note says which sale started it.
 
+## After a deploy that changes the payment packages
+
+`POST /api/trading/deploy-check` (Bearer) checks the production wallets once (`src/trading/deploy-check.ts`). It buys one answer from EDINET402, our own seller, on Base and one on Solana ($0.005 each), and prepares the sale of each Solana position: Jupiter's transaction, signed by Circle, the signature verified, then simulated. The sale is never sent.
+
+It runs once per `CHECK_ID`; a second request pays nothing and gets the first result. It refuses while a selection or an exit review runs, within 15 minutes before a selection, and while the US market is open or about to open. The answer holds the payments' transaction ids and no signed transaction; the log holds step names.
+
 ## When Upstash does not answer
 
 On 2026-12-31 Upstash refused every command for about five hours (its plan's limit), and nothing was sold in that time: the exit review stopped at its first read. Since then (`holdings.ts`):

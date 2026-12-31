@@ -1343,6 +1343,16 @@ export function selectDue(o: { id: ChainId; nowMs: number; everyMs: number; last
   return { due: false, early: null };
 }
 
+/** Whether a cycle comes due within `ms` on any chain. */
+export async function selectWithin(ms: number, nowMs = Date.now()): Promise<boolean> {
+  const cfg = settings();
+  if (!cfg.select) return false;
+  const last: Partial<Record<ChainId, string | null>> = {};
+  for (const id of cfg.chains) last[id] = await state.getString(lastKey(ops(id)));
+  const sales = await recentSales();
+  return cfg.chains.some((id) => selectDue({ id, nowMs: nowMs + ms, everyMs: cfg.selectEveryMs, last, sales }).due);
+}
+
 /** For the watch outside: when the review last went through every live position, and when each was last quoted. */
 const startedAt = Date.now();
 let reviewedAt: number | null = null;

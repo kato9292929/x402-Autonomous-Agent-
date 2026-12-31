@@ -28,6 +28,15 @@ export async function firstSeen(tx: string): Promise<boolean> {
   return true;
 }
 
+/** True once for a key, ever. */
+export async function claimOnce(key: string): Promise<boolean> {
+  const at = new Date().toISOString();
+  if (up()) return (await upstashCommand<string | null>(["SET", key, at, "NX"])) === "OK";
+  if (mem.kv.has(key)) return false;
+  mem.kv.set(key, at);
+  return true;
+}
+
 export async function getString(key: string): Promise<string | null> {
   if (up()) return upstashCommand<string | null>(["GET", key]);
   return mem.kv.get(key) ?? null;
