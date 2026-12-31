@@ -149,6 +149,11 @@ export function redactText(text: string, own: RunLabel[], o: { rows?: Set<string
     const re = new RegExp(String.raw`(?<![\p{L}\p{N}_])(?:labell?ed (?:as )?)?(?:(?:on|from) )?(?:(?:an?|the) )?(?:top[- ]?(?:\d+ )?(?:on )?(?:the )?)?\$?${escRe(sym)}(?:'s)? leaderboard(?:[- ](?:trader|wallet|holder|account|address)(?:e?s)?)?(?![\p{L}\p{N}_])`, "giu");
     t = t.replace(re, () => (wallets.length ? which(wallets) : REMOVED));
   }
+  // With no token named: "several leaderboard wallets bought" (2027-01-01) → "several wallets bought".
+  const WHO = "(?:trader|wallet|holder|account|address)(?:e?s)?";
+  const PRODUCT = String.raw`(?<!(?:Money|PnL)[- ])`;
+  t = t.replace(new RegExp(String.raw`(?<![\p{L}\p{N}_])${PRODUCT}(?:top[- ])?leaderboard[- ](?=${WHO}(?![\p{L}\p{N}_]))`, "giu"), "");
+  t = t.replace(new RegExp(String.raw`(?<![\p{L}\p{N}_])(${WHO}) (?:on|from|in) (?:the|its|a) leaderboard(?![\p{L}\p{N}_])`, "giu"), "$1");
   // "a wallet labeled 0x12ab34…" reads as "a wallet 0x12ab34…".
   return t.replace(new RegExp(String.raw`labell?ed (?:as )?(?:an? )?(?=(?:${SHORT})…)`, "g"), "");
 }
