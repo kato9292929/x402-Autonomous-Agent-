@@ -7,7 +7,7 @@
  * ★import は pin 済みの `@solana/kit` 一本から取る(原則2)。@solana/addresses など
  *   サブパッケージは未pinの推移的依存で、この repo では直接解決できない。kit が全て再export。
  *
- * 実型(installed: @solana/kit 6.9.0 / @x402/svm 2.15.0 / @circle-fin/dcw 10.8.0)で確認済み:
+ * 実型(installed: @solana/kit 8.7.0 / @x402/svm 2.35.0 / @circle-fin/dcw 10.8.0)で確認済み:
  *   TransactionPartialSigner.signTransactions(txs: readonly Transaction[]): Promise<readonly SignatureDictionary[]>
  *   Transaction = { messageBytes, signatures }
  *   getBase64EncodedWireTransaction(tx): Base64EncodedWireTransaction

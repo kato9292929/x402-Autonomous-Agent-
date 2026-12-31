@@ -168,7 +168,7 @@ async function ethBalance(rpcUrl: string, owner: string): Promise<number> {
 
 /* ── Solana ───────────────────────────────────────────────────────────────── */
 
-async function solRpc<T>(url: string, method: string, params: unknown[], f: typeof fetch = fetch): Promise<T> {
+export async function solRpc<T>(url: string, method: string, params: unknown[], f: typeof fetch = fetch): Promise<T> {
   const r = await f(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), signal: AbortSignal.timeout(20_000) });
   const j = (await r.json()) as { result?: T; error?: { message?: string } };
   // The RPC URL can carry a key (SOLANA_RPC_URL): never put it in an error.
